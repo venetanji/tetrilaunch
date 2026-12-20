@@ -12,6 +12,7 @@ const STROKE_LEAD: u32 = (910 * 120 + 500) / 1000;
 const STROKE: u32 = 267; // 160px at Bay 1's 1.2px / 60Hz frame, rounded to the nearest tick
 const DT: f32 = 1. / 120.;
 const CELL: f32 = 40.;
+const SETTLE_SPEED_SQ: f32 = 192. * 192.;
 const DOT_INTERVAL: usize = 3;
 const SHOT_COST: i32 = 20;
 const TARGET: i32 = 1080;
@@ -361,7 +362,7 @@ impl Sim {
                 b.is_dynamic()
                     && Some(*h) != self.bomb
                     && b.translation().x >= self.open()
-                    && b.linvel().norm_squared() < 192. * 192.
+                    && b.linvel().norm_squared() < SETTLE_SPEED_SQ
             })
             .map(|(h, _)| h)
             .collect();
@@ -489,6 +490,7 @@ impl Sim {
                 .map(|(h, b)| {
                     let p = pose(h, b);
                     Block {
+                        slow: b.linvel().norm_squared() <= SETTLE_SPEED_SQ,
                         x: p.x,
                         y: p.y,
                         angle: p.angle,
@@ -742,7 +744,7 @@ impl Sim {
             }
             let p = *b.translation();
             if (p.x < 582. && p.y >= 385.)
-                || (p.x < back && p.y > 690. && b.linvel().norm_squared() <= 192. * 192.)
+                || (p.x < back && p.y > 690. && b.linvel().norm_squared() <= SETTLE_SPEED_SQ)
             {
                 removed.push(h);
                 self.lost += 1;
@@ -750,7 +752,7 @@ impl Sim {
                 self.chain = 0;
                 continue;
             }
-            if b.linvel().norm_squared() > 192. * 192. {
+            if b.linvel().norm_squared() > SETTLE_SPEED_SQ {
                 continue;
             }
             let col = ((1260. - p.x) / CELL).round();

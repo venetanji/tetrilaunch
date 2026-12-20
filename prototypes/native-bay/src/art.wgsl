@@ -191,6 +191,31 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let uv = (p + half) / (2.0 * half);
             a *= 0.94 * smoothstep(0.0f, 0.40f, uv.x) * smoothstep(0.0f, 0.45f, uv.y);
         }
+        case 8: {
+            // A pixelated furnace behind the scrap. One narrow quad per
+            // occupied column, with the same wave at both sides of a seam.
+            let column = round(v.ink.g * 255.0);
+            let x = floor((column*40.0 + p.x + half.x) / 3.0) * 3.0;
+            let y = floor((half.y-p.y)/3.0)*3.0;
+            let t = v.style.w;
+            let heat = v.ink.r;
+            let edge = bitcast<vec2f>(v.glyph);
+            let height = mix(edge.x,edge.y,0.5+p.x/40.0);
+            let flow = sin(x*0.092-t*4.0)+0.52*sin(x*0.217+t*6.0);
+            let flame = max(0.0,sin(x*0.17+t*3.0+flow));
+            let crest = height-10.0 + (7.0+heat*5.0)*flow + (5.0+16.0*heat)*flame*flame;
+            let d = y-crest;
+            let rolling = sin(y*0.12-t*5.0+flow*1.5);
+            let fire = vec3f(1.0,0.50-heat*0.32,0.10);
+            let coal = vec3f(0.46,0.085,0.105);
+            let band = floor((0.5+0.5*rolling)*4.0)/4.0;
+            c = mix(coal,fire,0.22+band*0.56);
+            if d > -10.0 { c = fire; }
+            if abs(d)<2.5 { c = vec3f(1.0,0.86-heat*0.16,0.39); }
+            let glow = 1.0-smoothstep(1.0f,36.0f,d);
+            a = smoothstep(20.0f,146.0f-44.0*heat,height) * glow *
+                select(0.28+heat*0.18,0.84,d > -10.0);
+        }
         default: {}
     }
     return vec4f(linear(c),a);

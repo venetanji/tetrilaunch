@@ -155,23 +155,16 @@ fn button(x: f32, y: f32, building: bool) -> Option<Key> {
         }
         return None;
     }
-    if (620.0..682.).contains(&y) {
-        return [
-            Key::KeyQ,
-            Key::KeyE,
-            Key::KeyB,
-            Key::KeyX,
-            Key::KeyP,
-            Key::F11,
-        ]
-        .into_iter()
-        .enumerate()
-        .find_map(|(i, key)| ((x - art::key_x(i)).abs() < 42.).then_some(key));
-    }
-    if (34.0..568.).contains(&x) && (558.0..610.).contains(&y) {
-        return Some(Key::Tab);
-    }
-    None
+    let keys = [
+        Key::Tab,
+        Key::KeyQ,
+        Key::KeyE,
+        Key::KeyB,
+        Key::KeyX,
+        Key::KeyP,
+        Key::F11,
+    ];
+    art::control_at(x, y).map(|i| keys[i])
 }
 
 struct Game {
@@ -193,6 +186,7 @@ impl Game {
             sim: sim::Sim::new(SEED),
             audio: audio::Audio::new(),
             view: View {
+                hovered: None,
                 draft: None,
                 paused: false,
                 muted: false,
@@ -366,6 +360,7 @@ impl ApplicationHandler for App {
                     stats.reset();
                 }
                 self.inside = false;
+                g.view.hovered = None;
                 self.suspended = s.width == 0 || s.height == 0;
                 if !self.suspended {
                     d.config.width = s.width;
@@ -397,6 +392,7 @@ impl ApplicationHandler for App {
                 let py = (position.y as f32 - y) * 720. / h;
                 self.inside = (0.0..=1280.).contains(&px) && (0.0..=720.).contains(&py);
                 self.cursor = [px, py];
+                g.view.hovered = art::control_at(px, py);
                 if self.inside
                     && !g.view.paused
                     && !on_console(px, py)
@@ -405,7 +401,10 @@ impl ApplicationHandler for App {
                     g.sim.aim(px, py);
                 }
             }
-            WindowEvent::CursorLeft { .. } => self.inside = false,
+            WindowEvent::CursorLeft { .. } => {
+                self.inside = false;
+                g.view.hovered = None;
+            }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
                 state: ElementState::Pressed,
@@ -478,24 +477,24 @@ fn viewport_stays_inside_surface() {
 }
 
 #[test]
-fn pile_is_aimable_and_console_keys_match_labels() {
+fn pile_is_aimable_and_console_icons_are_clickable() {
     for x in [1220., 1260.] {
         for y in (20..720).step_by(40) {
             assert_eq!(button(x, y as f32, false), None);
         }
     }
-    for (i, key) in [
-        Key::KeyQ,
-        Key::KeyE,
-        Key::KeyB,
-        Key::KeyX,
-        Key::KeyP,
-        Key::F11,
-    ]
-    .iter()
-    .enumerate()
-    {
-        assert_eq!(button(76. + 90. * i as f32, 650., false), Some(*key));
+    for (x, key) in [
+        (66., Key::Tab),
+        (150., Key::KeyQ),
+        (218., Key::KeyE),
+        (300., Key::KeyB),
+        (368., Key::KeyX),
+        (452., Key::KeyP),
+        (520., Key::F11),
+    ] {
+        assert_eq!(button(x, 586., false), Some(key));
+        assert!(on_console(x, 586.));
+        assert_eq!(button(x, 650., false), None);
     }
-    assert_eq!(button(100., 583., false), Some(Key::Tab));
+    assert_eq!(button(256., 586., false), None);
 }

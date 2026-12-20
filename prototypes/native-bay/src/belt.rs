@@ -1,8 +1,40 @@
 use super::{Batch, Scene, COOL, EDGE, GOLD, HOT, IRON, LABEL, NAVY, RECESS, STEEL, WHITE};
 
-pub fn key_x(i: usize) -> f32 {
-    76. + i as f32 * 90.
+// Separate setup, rotation, consumables and window controls by one gutter.
+const CENTERS: [f32; 7] = [72., 154., 222., 304., 372., 454., 522.];
+const RACK_Y: f32 = 586.;
+pub fn control_at(x: f32, y: f32) -> Option<usize> {
+    CENTERS
+        .iter()
+        .position(|cx| (x - cx).abs() < 31. && (y - RACK_Y).abs() < 26.)
 }
+
+// Mirror the app's rotation arrows and pack the controls as glyphs.
+const TURN: [u8; 8] = [0x80, 0xdc, 0xe2, 0xf3, 0x03, 0xc3, 0x66, 0x3c];
+const ICONS: [([u8; 8], &str); 7] = [
+    (
+        [0x20, 0xb0, 0xf0, 0x78, 0x1c, 0x0e, 0x07, 0x02],
+        "TAB  BUILD",
+    ),
+    (TURN, "Q  ROTATE RIGHT"),
+    (
+        [0x01, 0x3b, 0x47, 0xcf, 0xc0, 0xc3, 0x66, 0x3c],
+        "E  ROTATE LEFT",
+    ),
+    (
+        [0x30, 0x18, 0x0c, 0x7e, 0x38, 0x18, 0x0c, 0x04],
+        "B  BOND BREAKER",
+    ),
+    (
+        [0x80, 0x50, 0x0c, 0x3e, 0x77, 0x7f, 0x3e, 0x1c],
+        "X  DEMOLITION",
+    ),
+    ([0x00, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x00], "P  PAUSE"),
+    (
+        [0xe7, 0x81, 0x81, 0, 0, 0x81, 0x81, 0xe7],
+        "F11  FULLSCREEN",
+    ),
+];
 
 const SETUP: [(&str, &str); 10] = [
     ("BAY EXTENSION", "+2 OPEN CELLS"),
@@ -40,69 +72,43 @@ impl Batch {
         self.sprite([53., 334., 90., 90.], [352, 360, 64, 64], 0.);
     }
 
-    pub(super) fn rack(&mut self, s: &Scene) {
-        self.rect(301., 584., 534., 52., RECESS);
-        self.rect(301., 559., 534., 2., EDGE);
-        self.rect(70., 585., 52., 28., GOLD);
-        self.condensed(52., 578., 12., 16., NAVY, "TAB");
-        self.condensed(110., 578., 12., 16., WHITE, "BUILD");
-        for (i, tag) in [
-            "BAY", "COIL", "RAM", "LOAD", "PWR", "GOAL", "LEVY", "TIME", "WIND", "SWEEP",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let x = 195. + (i % 5) as f32 * 74.;
-            let y = 566. + (i / 5) as f32 * 21.;
-            let c = if i < 5 { COOL } else { HOT };
-            self.rect(x, y + 6., 8., 8., if s.mods[i] { c } else { EDGE });
-            self.condensed(x + 10., y, 10., 12., if s.mods[i] { c } else { LABEL }, tag);
+    pub(super) fn rack(&mut self, s: &Scene, hovered: Option<usize>) {
+        let y = RACK_Y;
+        self.rect(300., y, 534., 54., NAVY);
+        self.rect(300., y + 1., 530., 48., RECESS);
+        for x in [113., 263., 413.] {
+            self.rect(x, y, 2., 32., EDGE);
         }
-
-        for (i, (key, label)) in [
-            ("Q", "ROT R"),
-            ("E", "ROT L"),
-            ("B", "BREAK"),
-            ("X", "BLAST"),
-            ("P", "PAUSE"),
-            ("F11", "SCREEN"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let x = key_x(i);
-            let armed = i == 3 && s.active == 1;
+        for (i, (&x, &(bits, hint))) in CENTERS.iter().zip(&ICONS).enumerate() {
+            let selected = hovered == Some(i);
+            let armed = i == 4 && s.active == 1;
+            let stock = match i {
+                3 => Some(s.charges[0]),
+                4 => Some(s.charges[1]),
+                _ => None,
+            };
             let color = match i {
-                2 => GOLD,
-                3 => HOT,
-                0 | 1 => COOL,
+                _ if stock == Some(0) => IRON,
+                1 | 2 => COOL,
+                3 => GOLD,
+                4 => HOT,
                 _ => WHITE,
             };
-            self.rect(x, 651., 84., 62., NAVY);
-            self.rect(x, 650., 78., 56., if armed { 0x733422 } else { STEEL });
-            self.rect(x, 623., 76., 4., if armed { HOT } else { IRON });
-            self.rect(x, 676., 76., 4., EDGE);
-            let mut kx = x;
-            if i == 2 || i == 3 {
-                kx -= 15.;
-                self.condensed(
-                    x + 3.,
-                    634.,
-                    12.,
-                    14.,
-                    color,
-                    &format!("x{}", s.charges[i - 2]),
-                );
+            if selected || armed {
+                self.rect(x, y, 60., 46., if armed { 0x733422 } else { EDGE });
+                self.rect(x, y + 22., 60., 3., color);
             }
-            self.text(kx - key.len() as f32 * 9., 632., 18., color, key);
-            let title = if armed {
-                "ARMED"
-            } else if (i == 2 || i == 3) && s.charges[i - 2] == 0 {
-                "EMPTY"
-            } else {
-                *label
-            };
-            self.condensed(x - title.len() as f32 * 5.5, 657., 11., 12., WHITE, title);
+            let center = if stock.is_some() { x - 8. } else { x };
+            self.glyph([center, y, 24., 24.], color, bits);
+            if let Some(n) = stock {
+                self.condensed(x + 9., y - 7., 12., 14., color, &n.to_string());
+            }
+            if selected {
+                let w = hint.len() as f32 * 12.;
+                let mid = x.clamp(46. + w / 2., 554. - w / 2.);
+                self.rect(mid, y - 41., w + 22., 22., NAVY);
+                self.condensed(mid - w / 2., y - 48., 12., 14., WHITE, hint);
+            }
         }
     }
 

@@ -51,6 +51,7 @@ impl Trial {
             &scene,
             &View {
                 draft: None,
+                hovered: None,
                 beat,
                 time,
                 paused: false,

@@ -29,6 +29,7 @@ pub enum Cue {
     Overload,
 }
 pub struct Block {
+    pub slow: bool,
     pub x: f32,
     pub y: f32,
     pub angle: f32,
@@ -76,6 +77,7 @@ pub struct Beat {
     pub available: bool,
 }
 pub struct View {
+    pub hovered: Option<usize>,
     pub draft: Option<[bool; 10]>,
     pub beat: Beat,
     pub time: f32,

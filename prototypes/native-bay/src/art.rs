@@ -1,8 +1,11 @@
 #[path = "belt.rs"]
 mod belt;
+#[path = "furnace.rs"]
+mod furnace;
+use furnace::Furnace;
 #[path = "junk.rs"]
 mod junk;
-pub use belt::key_x;
+pub use belt::control_at;
 
 use crate::{
     model::{Beat, Event, Scene, View},
@@ -72,6 +75,12 @@ impl Batch {
             self.shape(rect, c, 3.).color[3] = (a * 255.) as u8;
         }
     }
+    fn glyph(&mut self, rect: [f32; 4], color: u32, bits: [u8; 8]) {
+        self.shape(rect, color, 4.).glyph = [
+            u32::from_le_bytes(bits[..4].try_into().unwrap()),
+            u32::from_le_bytes(bits[4..].try_into().unwrap()),
+        ];
+    }
     fn text(&mut self, x: f32, y: f32, size: f32, c: u32, s: &str) {
         self.condensed(x, y, size, size, c, s);
     }
@@ -81,11 +90,7 @@ impl Batch {
                 continue;
             }
             if let Some(bits) = BASIC_FONTS.get(ch) {
-                self.shape([x + w * (i as f32 + 0.5), y + h / 2., w, h], c, 4.)
-                    .glyph = [
-                    u32::from_le_bytes(bits[..4].try_into().unwrap()),
-                    u32::from_le_bytes(bits[4..].try_into().unwrap()),
-                ];
+                self.glyph([x + w * (i as f32 + 0.5), y + h / 2., w, h], c, bits);
             }
         }
     }
@@ -112,6 +117,7 @@ fn follow_music(previous: Beat, target: Beat, dt: f32) -> Beat {
 
 pub struct Art {
     sky: Beat,
+    furnace: Furnace,
     pipeline: wgpu::RenderPipeline,
     atlas: wgpu::BindGroup,
     buffer: wgpu::Buffer,
@@ -170,6 +176,7 @@ impl Art {
         let skyline_len = batch.0.len();
         Self {
             sky: Beat::default(),
+            furnace: Furnace::default(),
             atlas: junk::atlas(device, queue, &pipeline),
             pipeline,
             buffer: Self::buffer(device, 2048),
@@ -192,6 +199,7 @@ impl Art {
 
     pub fn reset(&mut self) {
         self.last_time = 0.;
+        self.furnace = Furnace::default();
         self.bursts.clear();
     }
 
@@ -199,6 +207,7 @@ impl Art {
         if !view.fx || view.time < self.last_time {
             self.bursts.clear();
         }
+        self.furnace.update(scene, view.time - self.last_time);
         self.sky = follow_music(self.sky, view.beat, view.time - self.last_time);
         self.last_time = view.time;
         self.bursts.retain(|(start, _, _)| view.time - *start < 0.6);
@@ -229,6 +238,9 @@ impl Art {
         }
         .to_bits();
         b.rails(scene.overloaded);
+        if view.fx {
+            self.furnace.draw(b, view.time);
+        }
         b.compactor(scene, view.fx, view.beat);
         if scene.overloaded && view.fx {
             b.vent(scene.press_x, view.time);
@@ -236,7 +248,6 @@ impl Art {
         b.guide(scene);
         b.belt(scene);
         b.cannon(scene);
-        b.banner();
         for block in &scene.blocks {
             b.tile(block.x, block.y, 40., block.item, block.angle);
         }
@@ -249,9 +260,15 @@ impl Art {
         for &(start, event, angle) in &self.bursts {
             b.burst(event, view.time - start, angle);
         }
-        b.load_meter(scene);
         b.plant(scene);
-        b.rack(scene);
+        b.rack(
+            scene,
+            if view.paused || scene.over {
+                None
+            } else {
+                view.hovered
+            },
+        );
         if let Some(draft) = view.draft {
             b.setup(draft);
         } else if view.paused || scene.over {
@@ -539,61 +556,6 @@ impl Batch {
         }
     }
 
-    fn load_meter(&mut self, s: &Scene) {
-        let load = s.blocks.len();
-        let ink = if s.overloaded {
-            HOT
-        } else if load >= crate::sim::RESET_LOAD {
-            GOLD
-        } else {
-            COOL
-        };
-        self.casing(1120., 29., 288., 42.);
-        self.condensed(
-            992.,
-            22.,
-            12.,
-            14.,
-            ink,
-            if s.overloaded { "OVERLOAD" } else { "BAY LOAD" },
-        );
-        self.gauge(
-            1102.,
-            29.,
-            8,
-            14.,
-            load as f32 / crate::sim::LOAD_LIMIT as f32,
-            ink,
-        );
-        self.condensed(1223., 22., 12., 14., WHITE, &format!("{load:02}"));
-        if s.overloaded {
-            self.rect(1120., 62., 248., 24., NAVY);
-            self.condensed(
-                1012.,
-                55.,
-                12.,
-                14.,
-                WHITE,
-                &format!("SLOW FEED UNTIL {:2}", crate::sim::RESET_LOAD),
-            );
-        }
-    }
-
-    fn banner(&mut self) {
-        self.casing(153., 29., 278., 42.);
-        self.condensed(32., 23., 12., 14., GOLD, "TIER 1");
-        self.condensed(126., 23., 12., 14., WHITE, "BAY 1/10");
-        for i in 0..10 {
-            self.rect(
-                231. + i as f32 * 5.,
-                29.,
-                3.,
-                12.,
-                if i == 0 { COOL } else { EDGE },
-            );
-        }
-    }
-
     fn casing(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.rect(x, y, w, h, NAVY);
         self.rect(x, y, w - 6., h - 6., EDGE);
@@ -675,19 +637,32 @@ impl Batch {
     }
 
     fn plant(&mut self, s: &Scene) {
-        self.casing(301., 540., 578., 328.);
+        // Keep the machinery behind the base connected to both piston mounts.
+        self.rect(301., 671., 554., 98., NAVY);
+        for x in [74., 301., 528.] {
+            self.rect(x, 671., 62., 98., STEEL);
+            self.rect(x, 671., 46., 98., RECESS);
+            for y in [650., 664., 678., 692., 706.] {
+                self.rect(x, y, 34., 7., NAVY);
+            }
+        }
+        for x in [187., 415.] {
+            for y in [652., 680.] {
+                self.rect(x, y, 164., 18., STEEL);
+                self.rect(x, y - 5., 164., 4., EDGE);
+                for dx in [-66., 66.] {
+                    self.rect(x + dx, y, 12., 22., IRON);
+                    self.rect(x + dx + 2., y + 2., 8., 18., EDGE);
+                }
+            }
+        }
+        self.casing(301., 504., 578., 256.);
         // Matching worn safety rails on the console and the press.
         for x in [21., 581.] {
-            for i in 0..12 {
+            for i in 0..9 {
                 let y = 409. + 24. * i as f32;
                 self.rod([x - 5., y + 4.], [x + 4., y - 4.], 6., 0x995127);
                 self.rod([x - 5., y + 2.], [x + 4., y - 6.], 4., GOLD);
-            }
-        }
-        for x in [98., 504.] {
-            self.rect(x, 692., 116., 8., RECESS);
-            for i in 0..12 {
-                self.rect(x - 49. + 9. * i as f32, 692., 5., 8., NAVY);
             }
         }
         self.casing(390., 373., 394., 44.);
@@ -743,22 +718,35 @@ impl Batch {
         self.condensed(493., 472., 14., 16., GOLD, &format!("${}", s.cost));
 
         let payout = 100 + 15 * i32::from(s.mods[4]) + 10 * s.chain.min(12) as i32;
-        for (x, label, value) in [
-            (43., "NEXT ROW", format!("${}", payout)),
-            (244., "CHAIN", s.chain.to_string()),
-            (431., "SCRAP", s.scrap.to_string()),
-        ] {
-            self.condensed(x, 519., 12., 14., LABEL, label);
-            self.condensed(
-                x + label.len() as f32 * 12. + 12.,
-                515.,
-                16.,
-                20.,
-                GOLD,
-                &value,
-            );
-        }
-        self.gauge(244., 542., 12, 12., s.chain as f32 / 12., GOLD);
+        self.condensed(46., 513., 12., 14., LABEL, "ROW");
+        self.condensed(92., 511., 14., 18., GOLD, &format!("${payout}"));
+        self.condensed(180., 513., 12., 14., LABEL, "CHAIN");
+        self.condensed(250., 511., 14., 18., GOLD, &s.chain.to_string());
+        let load = s.blocks.len();
+        let ink = if s.overloaded {
+            HOT
+        } else if load >= crate::sim::RESET_LOAD {
+            GOLD
+        } else {
+            COOL
+        };
+        self.condensed(
+            308.,
+            513.,
+            12.,
+            14.,
+            ink,
+            if s.overloaded { "OVERLOAD" } else { "BAY LOAD" },
+        );
+        self.gauge(
+            415.,
+            520.,
+            8,
+            11.,
+            load as f32 / crate::sim::LOAD_LIMIT as f32,
+            ink,
+        );
+        self.condensed(513., 513., 12., 14., ink, &format!("{load:02}"));
     }
 
     fn burst(&mut self, event: Event, age: f32, angle: f32) {

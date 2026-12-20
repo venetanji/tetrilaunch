@@ -8,8 +8,8 @@ A standalone, offline Rust experiment for a single bay. Play starts immediately.
 | Trim elevation / power | Up and Down / Left and Right |
 | Rotate either way | Q / E |
 | Bond Breaker / arm Demolition | B / X |
-| Fullscreen | F11 or SCREEN on the console |
-| Change this run | Tab or click the build rack, toggle with 1–9 and 0 or click, Enter restarts with choices, Esc cancels |
+| Fullscreen | F11 or the four corners icon |
+| Change this run | Tab or click the wrench, toggle with 1–9 and 0 or click, Enter restarts with choices, Esc cancels |
 | Fire when ready | Left click or Space |
 | Pause or resume | P (focus loss pauses) |
 | Reset the pile and sequence, keeping music position | R |
@@ -19,11 +19,11 @@ A standalone, offline Rust experiment for a single bay. Play starts immediately.
 
 The dotted line predicts the center in free flight. Short steel plates with brass rivets show which items are still connected. Short shots fall into the factory intake or settle behind the press. Loft pieces over the striped hydraulic press. Its face advances from x=800 to x=960, compressing 12 open columns into 8, then retracts. The direction indicator warns before each stroke. The press moves independently of music, even with FX disabled.
 
-The factory shows power, funds, time, affordable launches, cost, scrap, next payout and chain. The reload ring surrounds the muzzle. The NEXT feed holds two shipments. The lower one enters the cannon first. Each shipment joins four pieces of junk along shared edges. Light impacts leave them connected. A hard hit can shear individual joints, and the advancing press breaks joints at its face. Open the build rack to select Bay Extension, Launcher Coils, Press Hydraulics, Loader Magazine or Reactor Output and the five numeric notches (target, levy, time, wind and sweeper). These apply for the bay and persist through R until changed. The single-bay prototype uses one rung per choice. It omits material contracts, workshop progression and later bays. The ten-segment header shows the opening bay of the original layout.
+The console shows power, funds, time, affordable launches, cost, next payout, chain and bay load. Hover an icon to see its shortcut. The end screen shows scrap earned. The reload ring surrounds the muzzle. The NEXT feed holds two shipments. The lower one enters the cannon first. Each shipment joins four pieces of junk along shared edges. Light impacts leave them connected. A hard hit can shear individual joints, and the advancing press breaks joints at its face. Open the build rack to select Bay Extension, Launcher Coils, Press Hydraulics, Loader Magazine or Reactor Output and the five numeric notches (target, levy, time, wind and sweeper). These apply for the bay and persist through R until changed. The single-bay prototype uses one rung per choice. It omits material contracts, workshop progression and later bays.
 
 Two Bond Breaker and three Demolition charges are stocked for testing. B breaks joints in the settled pile, then shakes and straightens the items. X arms a paid blast shot that preserves the queue. Press X again to disarm.
 
-The upper piston lamp pulses with the beat when FX are on. The two outer lamps turn white before a stroke. The top-right gauge counts live junk, including airborne pieces. Above 32 items the bay overloads. The press vents sparks and smoke, the rails turn red and regular shots take 50% longer to reload. Demolition keeps its normal reload time. Clear rows or blast the pile down to 24 items to restore normal feed.
+The upper piston lamp pulses with the beat when FX are on. The two outer lamps turn white before a stroke. The load gauge counts live junk, including airborne pieces. A band of furnace light follows the height of stacked scrap in front of the press. It cools after clears and brightens to red on overload. F disables the animation and leaves the gauge visible. Above 32 items the bay overloads. The press vents sparks and smoke, the rails turn red and regular shots take 50% longer to reload. Demolition keeps its normal reload time. Clear rows or blast the pile down to 24 items to restore normal feed.
 
 With stock settings, reach $1,080 within three minutes from $160. Each launch costs $20. Each row pays $100 plus $10 for each prior unbroken chain rung (up to 12) and earns one scrap. Each lost cube costs $1 and breaks the chain. These simplified prototype payouts and scrap apply only to this run. An unaffordable next shot gives the last cargo seven seconds to earn a rescue. Hitting the target, running out of time, remaining broke or reaching capacity ends play. There are no saves, Steam integration, controller bindings or progression.
 
