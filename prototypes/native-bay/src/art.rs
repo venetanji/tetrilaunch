@@ -328,6 +328,45 @@ impl Batch {
             self.rect(959., 370. + i as f32 * 20., 2., 10., 0x5ca7b4);
         }
     }
+    fn piston(&mut self, plate: f32, axis: f32) {
+        // Slice the 96×48 piston at the socket and the end cap. The shaft
+        // runs through row 27. Stretch only its opaque chrome cross-section
+        // and tuck both ends under the rigid parts, even at fractional x.
+        const SCALE: f32 = 1.5;
+        let socket = 664.; // Leaves 6 px of exposed shaft with Bay Extension.
+        let joint = plate - 24.;
+        let span = joint - socket + 6.;
+        self.sprite(
+            [(socket + joint) * 0.5, axis, span, 10. * SCALE],
+            [335, 382, 1, 10],
+            0.,
+        );
+        let barrel = 74. * SCALE;
+        self.sprite(
+            [
+                socket - barrel * 0.5,
+                axis - 3. * SCALE,
+                barrel,
+                48. * SCALE,
+            ],
+            [256, 360, 74, 48],
+            0.,
+        );
+        self.sprite(
+            [joint + 6. * SCALE, axis, 12. * SCALE, 14. * SCALE],
+            [340, 380, 12, 14],
+            0.,
+        );
+
+        // Bolt the moving cap to the back of the press.
+        self.rect(plate - 4., axis, 14., 44., NAVY);
+        self.rect(plate - 4., axis, 10., 40., IRON);
+        self.rect(plate - 3., axis + 1., 8., 38., STEEL);
+        for y in [axis - 15., axis + 15.] {
+            self.rect(plate - 5., y, 6., 6., NAVY);
+            self.rect(plate - 5., y - 1., 4., 3., GOLD);
+        }
+    }
     fn compactor(&mut self, scene: &Scene, fx: bool) {
         use crate::sim::{PRESS_TOP, PRESS_WIDTH};
         let x = scene.press_x;
@@ -343,16 +382,9 @@ impl Batch {
         } else {
             COOL
         };
-        // Telescoping hydraulic rods behind the face. Keep its leading edge
-        // exactly coincident with the moving Rapier collider.
+        // Drive both joints from the same interpolated face as the plate.
         for dy in [-86., 86.] {
-            let py = y + dy;
-            let housing = 655.;
-            for (thickness, color) in [(23., NAVY), (13., 0x596887), (4., DIM)] {
-                self.rod([housing, py], [left, py], thickness, color);
-            }
-            self.sprite([628., py, 132., 66.], [256, 360, 96, 48], 0.);
-            self.rect(left - 4., py, 10., 32., STEEL);
+            self.piston(left, y + dy);
         }
         self.rect(mid, y, PRESS_WIDTH, height, NAVY);
         self.rect(mid, y, PRESS_WIDTH - 6., height - 8., STEEL);
@@ -377,6 +409,10 @@ impl Batch {
             );
         }
         // Keep the warning lights off the moving rod and visible with FX off.
+        for x in [610., 636.] {
+            self.rect(x, y - 118., 8., 12., NAVY);
+            self.rect(x, y - 118., 4., 10., STEEL);
+        }
         self.rect(623., y - 127., 58., 16., NAVY);
         self.rect(623., y - 128., 54., 12., STEEL);
         for i in 0..3 {
@@ -737,4 +773,42 @@ fn sky_eases_across_phase_wrap_and_stops_on_pause() {
     assert_eq!(follow_music(sky, next, 0.).weights, sky.weights);
     assert_eq!(follow_music(sky, next, 0.).phase, sky.phase);
     assert!(!follow_music(sky, Beat::default(), 0.1).available);
+}
+
+#[test]
+fn hydraulic_joints_stay_seated_through_the_entire_stroke() {
+    // Bay Extension has the least clearance. Include a subpixel position
+    // between ticks, where an independently rounded end cap would drift.
+    for press_x in [720., 800., 891.25, 960.] {
+        let mut batch = Batch::default();
+        batch.compactor(
+            &Scene {
+                press_x,
+                ..Scene::default()
+            },
+            false,
+        );
+        for axis in [454., 626.] {
+            let mut parts: Vec<_> = batch
+                .0
+                .iter()
+                .filter(|s| s.style[0] == 5. && (s.rect[1] - axis).abs() < 10.)
+                .map(|s| s.rect)
+                .collect();
+            parts.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let [barrel, rod, cap] = parts[..] else {
+                panic!("expected three piston sections")
+            };
+            // The barrel's socket sits three source pixels below its centre.
+            assert_eq!(barrel[1] + barrel[3] * 3. / 48., axis);
+            assert_eq!((rod[1], cap[1]), (axis, axis));
+            let socket = barrel[0] + barrel[2] / 2.;
+            let joint = cap[0] - cap[2] / 2.;
+            assert_eq!(socket, 664.);
+            assert_eq!(joint, press_x - crate::sim::PRESS_WIDTH - 24.);
+            assert!(socket < joint);
+            assert!(rod[0] - rod[2] / 2. < socket);
+            assert!(rod[0] + rod[2] / 2. > joint);
+        }
+    }
 }
