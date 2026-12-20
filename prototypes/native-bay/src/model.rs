@@ -5,6 +5,8 @@ pub enum Event {
     Sound(Cue),
     Blast(f32, f32),
     Impact(f32, f32),
+    Snap(f32, f32),
+    Overload(f32),
     Clear(f32),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +25,8 @@ pub enum Cue {
     TimeLow,
     TimeUp,
     Broke,
+    Snap,
+    Overload,
 }
 pub struct Block {
     pub x: f32,
@@ -52,7 +56,8 @@ pub struct Scene {
     pub pressing: bool,
     pub warning: bool,
     pub blocks: Vec<Block>,
-    pub flights: Vec<[[f32; 2]; 4]>,
+    pub joints: Vec<[[f32; 2]; 2]>,
+    pub overloaded: bool,
     pub serial: u32,
     pub guide: Vec<[f32; 2]>,
     pub angle: f32,

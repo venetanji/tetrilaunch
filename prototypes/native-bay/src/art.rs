@@ -228,8 +228,11 @@ impl Art {
             -1.0
         }
         .to_bits();
-        b.rails();
-        b.compactor(scene, view.fx);
+        b.rails(scene.overloaded);
+        b.compactor(scene, view.fx, view.beat);
+        if scene.overloaded && view.fx {
+            b.vent(scene.press_x, view.time);
+        }
         b.guide(scene);
         b.belt(scene);
         b.cannon(scene);
@@ -237,8 +240,8 @@ impl Art {
         for block in &scene.blocks {
             b.tile(block.x, block.y, 40., block.item, block.angle);
         }
-        for points in &scene.flights {
-            b.clamps(points, 40.);
+        for joint in &scene.joints {
+            b.clamp(*joint, 40.);
         }
         if let Some([x, y]) = scene.bomb {
             b.bomb(x, y);
@@ -246,6 +249,7 @@ impl Art {
         for &(start, event, angle) in &self.bursts {
             b.burst(event, view.time - start, angle);
         }
+        b.load_meter(scene);
         b.plant(scene);
         b.rack(scene);
         if let Some(draft) = view.draft {
@@ -310,7 +314,7 @@ impl Batch {
         }
     }
 
-    fn rails(&mut self) {
+    fn rails(&mut self, overloaded: bool) {
         // Fade distant detail across the full press travel, including the extended bay.
         self.shape([940., 420., 680., 600.], 0x090b1d, 7.);
         for i in 0..9 {
@@ -319,13 +323,19 @@ impl Batch {
         }
         for i in 0..8 {
             let x = 980. + 40. * i as f32;
-            self.rect(x, 717., 34., 5., COOL);
+            self.rect(x, 717., 34., 5., if overloaded { HOT } else { COOL });
             for dir in [-1., 1.] {
                 self.rod([x + dir * 6., 687.], [x, 693.], 2., 0x377588);
             }
         }
         for i in 0..18 {
-            self.rect(959., 370. + i as f32 * 20., 2., 10., 0x5ca7b4);
+            self.rect(
+                959.,
+                370. + i as f32 * 20.,
+                2.,
+                10.,
+                if overloaded { HOT } else { 0x5ca7b4 },
+            );
         }
     }
     fn piston(&mut self, plate: f32, axis: f32) {
@@ -367,7 +377,7 @@ impl Batch {
             self.rect(plate - 5., y - 1., 4., 3., GOLD);
         }
     }
-    fn compactor(&mut self, scene: &Scene, fx: bool) {
+    fn compactor(&mut self, scene: &Scene, fx: bool, beat: Beat) {
         use crate::sim::{PRESS_TOP, PRESS_WIDTH};
         let x = scene.press_x;
         let left = x - PRESS_WIDTH;
@@ -415,15 +425,39 @@ impl Batch {
         }
         self.rect(623., y - 127., 58., 16., NAVY);
         self.rect(623., y - 128., 54., 12., STEEL);
-        for i in 0..3 {
-            let px = 607. + i as f32 * 16.;
-            self.rect(
-                px,
-                y - 128.,
-                12.,
-                6.,
-                if scene.warning { signal } else { EDGE },
-            );
+        // The sky eases across callbacks. The lamp needs the audible beat.
+        let lamp = if fx && beat.available && (beat.phase * 16.).cos() > 0.72 {
+            if scene.overloaded {
+                HOT
+            } else {
+                GOLD
+            }
+        } else {
+            EDGE
+        };
+        let side = if scene.warning { WHITE } else { lamp };
+        for (x, color) in [(607., side), (623., lamp), (639., side)] {
+            self.rect(x, y - 128., 12., 6., color);
+        }
+    }
+
+    fn vent(&mut self, face: f32, time: f32) {
+        // Confine exhaust and embers to the hot press. These short plumes
+        // never wash out the cargo or pulse the whole screen.
+        let x = face - crate::sim::PRESS_WIDTH * 0.5;
+        let y = crate::sim::PRESS_TOP;
+        self.light([x, y, 110., 98.], HOT, 0.55);
+        for i in 0..12 {
+            let t = (time * 1.3 + i as f32 / 12.).fract();
+            let drift = (t * 6. + i as f32 * 2.4).sin();
+            let px = x - 32. * t + drift * t * 20.;
+            let py = y - 6. - t * 84.;
+            if i % 3 == 0 {
+                let w = 8. + (t * 6.).floor() * 4.;
+                self.shape([px, py, w, w * 0.75], IRON, 0.).color[3] = (170. * (1. - t)) as u8;
+            } else {
+                self.rect(px, py, 3., 5., if t < 0.4 { GOLD } else { HOT });
+            }
         }
     }
 
@@ -502,6 +536,46 @@ impl Batch {
         self.circle(x, y, 14., 0., 0x733422);
         for d in [-1., 1.] {
             self.rod([x - 7., y - d * 7.], [x + 7., y + d * 7.], 4., WHITE);
+        }
+    }
+
+    fn load_meter(&mut self, s: &Scene) {
+        let load = s.blocks.len();
+        let ink = if s.overloaded {
+            HOT
+        } else if load >= crate::sim::RESET_LOAD {
+            GOLD
+        } else {
+            COOL
+        };
+        self.casing(1120., 29., 288., 42.);
+        self.condensed(
+            992.,
+            22.,
+            12.,
+            14.,
+            ink,
+            if s.overloaded { "OVERLOAD" } else { "BAY LOAD" },
+        );
+        self.gauge(
+            1102.,
+            29.,
+            8,
+            14.,
+            load as f32 / crate::sim::LOAD_LIMIT as f32,
+            ink,
+        );
+        self.condensed(1223., 22., 12., 14., WHITE, &format!("{load:02}"));
+        if s.overloaded {
+            self.rect(1120., 62., 248., 24., NAVY);
+            self.condensed(
+                1012.,
+                55.,
+                12.,
+                14.,
+                WHITE,
+                &format!("SLOW FEED UNTIL {:2}", crate::sim::RESET_LOAD),
+            );
         }
     }
 
@@ -695,9 +769,16 @@ impl Batch {
                 HOT,
                 10,
             ),
-            Event::Impact(x, y) | Event::BondBreak(x, y) => {
-                // Broken straps tumble away in a short gravity arc.
-                for i in 0..7 {
+            Event::Impact(x, y) => (x, y, DIM, 4),
+            Event::Overload(face) => (face, crate::sim::PRESS_TOP, HOT, 20),
+            Event::Snap(x, y) | Event::BondBreak(x, y) => {
+                // Individual seams shed fewer fragments than a whole pile.
+                let count = if matches!(event, Event::Snap(..)) {
+                    3
+                } else {
+                    7
+                };
+                for i in 0..count {
                     let a = i as f32 * 2.4;
                     let px = x + a.cos() * age * 152.;
                     let py = y - (200. + a.sin() * 130.) * age + 470. * age * age;
@@ -787,6 +868,7 @@ fn hydraulic_joints_stay_seated_through_the_entire_stroke() {
                 ..Scene::default()
             },
             false,
+            Beat::default(),
         );
         for axis in [454., 626.] {
             let mut parts: Vec<_> = batch
@@ -811,4 +893,40 @@ fn hydraulic_joints_stay_seated_through_the_entire_stroke() {
             assert!(rod[0] + rod[2] / 2. > joint);
         }
     }
+}
+
+#[test]
+fn lamp_tracks_the_beat_without_hiding_the_stroke_warning() {
+    let lights = |phase, fx, available, warning| {
+        let mut batch = Batch::default();
+        batch.compactor(
+            &Scene {
+                press_x: 800.,
+                warning,
+                ..Scene::default()
+            },
+            fx,
+            Beat {
+                phase,
+                available,
+                ..Beat::default()
+            },
+        );
+        [607., 623., 639.].map(|x| {
+            let s = batch
+                .0
+                .iter()
+                .find(|s| s.rect == [x, 412., 12., 6.])
+                .unwrap();
+            u32::from_be_bytes([0, s.color[0], s.color[1], s.color[2]])
+        })
+    };
+    for beat in 0..16 {
+        let phase = beat as f32 * TAU / 16.;
+        assert_eq!(lights(phase, true, true, false), [GOLD; 3]);
+        assert_eq!(lights(phase + TAU / 32., true, true, false), [EDGE; 3]);
+    }
+    assert_eq!(lights(0., true, true, true), [WHITE, GOLD, WHITE]);
+    assert_eq!(lights(0., false, true, true), [WHITE, EDGE, WHITE]);
+    assert_eq!(lights(0., true, false, false), [EDGE; 3]);
 }

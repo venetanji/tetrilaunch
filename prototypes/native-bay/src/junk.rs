@@ -1,4 +1,4 @@
-use super::{Batch, GOLD, NAVY, WHITE};
+use super::{Batch, GOLD, IRON, NAVY, STEEL, WHITE};
 use wgpu::util::DeviceExt;
 
 fn decode() -> Vec<u8> {
@@ -75,29 +75,30 @@ impl Batch {
         size: f32,
     ) {
         let items = crate::model::shipment(shape, serial);
-        let points = crate::sim::offsets(shape, rotation)
-            .map(|[x, y]| [pos[0] + x * size / 40., pos[1] + y * size / 40.]);
+        let offsets = crate::sim::offsets(shape, rotation);
+        let points = offsets.map(|[x, y]| [pos[0] + x * size / 40., pos[1] + y * size / 40.]);
         for ([x, y], item) in points.into_iter().zip(items) {
             self.tile(x, y, size, item, 0.);
         }
-        self.clamps(&points, size);
+        for (i, j) in crate::sim::seams(&offsets) {
+            self.clamp([points[i], points[j]], size);
+        }
     }
 
-    // Brass straps span shared edges only. A diagonal gap never gets a tie.
-    pub(super) fn clamps(&mut self, points: &[[f32; 2]; 4], size: f32) {
-        for (i, &[x, y]) in points.iter().enumerate() {
-            for &[u, v] in &points[..i] {
-                let (dx, dy) = (u - x, v - y);
-                if dx * dx + dy * dy > 1.3 * size * size {
-                    continue;
-                }
-                let mid = [(x + u) * 0.5, (y + v) * 0.5];
-                let a = [mid[0] - dx * 0.19, mid[1] - dy * 0.19];
-                let b = [mid[0] + dx * 0.19, mid[1] + dy * 0.19];
-                self.rod(a, b, size * 0.21, NAVY);
-                self.rod(a, b, size * 0.12, GOLD);
-                self.rect(mid[0], mid[1], size * 0.08, size * 0.08, WHITE);
-            }
+    // A short steel fishplate and two brass rivets turn with the seam.
+    // Use plain rotated quads here so small previews get no machinery padding.
+    pub(super) fn clamp(&mut self, [[x, y], [u, v]]: [[f32; 2]; 2], size: f32) {
+        let (dx, dy) = (u - x, v - y);
+        let len = dx.hypot(dy).max(0.01);
+        let (cx, cy) = ((x + u) * 0.5, (y + v) * 0.5);
+        let (c, s) = (dx / len, dy / len);
+        for (w, h, color) in [(0.46, 0.20, NAVY), (0.39, 0.14, IRON), (0.30, 0.09, STEEL)] {
+            self.shape([cx, cy, size * w, size * h], color, 0.).style = [0., c, s, 0.];
+        }
+        let pin = (size * 0.08).max(2.);
+        for sign in [-1., 1.] {
+            let d = size * 0.125 * sign;
+            self.rect(cx + c * d, cy + s * d, pin, pin, GOLD);
         }
     }
 }
@@ -135,7 +136,7 @@ fn four_loads_per_shape_cover_the_sheet_and_survive_rotation() {
                     assert_eq!(face.glyph, pile.0[0].glyph);
                 }
                 let joins = if shape == 1 { 4 } else { 3 };
-                assert_eq!(b.0.len(), 4 + 3 * joins);
+                assert_eq!(b.0.len(), 4 + 5 * joins);
             }
         }
     }

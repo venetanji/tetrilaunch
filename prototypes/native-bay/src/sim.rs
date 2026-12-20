@@ -17,12 +17,27 @@ const SHOT_COST: i32 = 20;
 const TARGET: i32 = 1080;
 const RELOAD_TICKS: u32 = 54;
 const LIMIT: usize = 160;
+// First congestion tier from app/src/game/level.ts. Require a row of
+// headroom to reset so a marginal clear cannot chatter the alarm.
+pub const LOAD_LIMIT: usize = 32;
+pub const RESET_LOAD: usize = LOAD_LIMIT - 8;
+const BREAK_SPEED: f32 = 200.;
 const PIVOT: [f32; 2] = [150., 288.];
 const BARREL: f32 = 64.;
 const MIN: f32 = 9. * 60.;
 const RANGE: f32 = (28. - 9.) * 60.;
 
-// Loose shipments stay together in free flight, then fracture on contact.
+// Share exactly the same seams between the two previews and physical joints.
+pub fn seams(points: &[[f32; 2]; 4]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    (0..4).flat_map(move |i| {
+        (0..i).filter_map(move |j| {
+            let [x, y] = points[i];
+            let [u, v] = points[j];
+            ((x - u).abs() + (y - v).abs() == CELL).then_some((i, j))
+        })
+    })
+}
+
 // Centering here keeps rotation independent of both cursor and guide.
 pub fn offsets(color: u8, rotation: u8) -> [[f32; 2]; 4] {
     let shape: [[f32; 2]; 4] = match color {
@@ -107,6 +122,8 @@ pub struct Sim {
     next: u8,
     seed: u64,
     reload: u32,
+    reload_duration: u32,
+    overloaded: bool,
     lines: u32,
     funds: i32,
     chain: u32,
@@ -335,8 +352,8 @@ impl Sim {
         if self.over || self.charges[0] == 0 {
             return None;
         }
-        // This loose-cube prototype has no persistent welds. Give the
-        // settled pile one bounded kick and square its tilted faces.
+        // Release settled joints before kicking the pile. A shot still
+        // crossing the sky keeps its fasteners.
         let eligible: Vec<_> = self
             .bodies
             .iter()
@@ -350,6 +367,15 @@ impl Sim {
             .collect();
         if eligible.len() < 2 {
             return None;
+        }
+        let links: Vec<_> = self
+            .impulse
+            .iter()
+            .filter(|(_, j)| eligible.contains(&j.body1) || eligible.contains(&j.body2))
+            .map(|(id, _)| id)
+            .collect();
+        for id in links {
+            self.impulse.remove(id, true);
         }
         let mut center = Vector::zeros();
         for (i, h) in eligible.iter().enumerate() {
@@ -380,7 +406,8 @@ impl Sim {
         }
         let (p, v) = self.launch();
         self.funds -= self.cost();
-        if self.armed {
+        let demolition = self.armed;
+        if demolition {
             let h = self
                 .bodies
                 .insert(RigidBodyBuilder::dynamic().translation(p).linvel(v).build());
@@ -399,13 +426,27 @@ impl Sim {
                 let [dx, dy] = points[i];
                 self.spawn_item(p + vector![dx, dy], v, self.next, items[i])
             });
+            for (i, j) in seams(&points) {
+                let [x, y] = points[i];
+                let [u, v] = points[j];
+                let half = vector![(u - x) * 0.5, (v - y) * 0.5];
+                let clamp = FixedJointBuilder::new()
+                    .local_anchor1(half.into())
+                    .local_anchor2((-half).into())
+                    .contacts_enabled(false);
+                self.impulse.insert(group[i], group[j], clamp, true);
+            }
             self.serial += 1;
             self.in_flight.push(group);
             self.next = self.draw();
             self.rotation = 0;
         }
         self.launches += 1;
-        self.reload = self.reload_ticks();
+        self.reload_duration = self.reload_ticks();
+        if self.overloaded && !demolition {
+            self.reload_duration += self.reload_duration / 2;
+        }
+        self.reload = self.reload_duration;
         Some(Event::Shot)
     }
     fn ready(&self) -> bool {
@@ -472,7 +513,7 @@ impl Sim {
             cost: self.cost(),
             scrap: self.lines,
             chain: self.chain,
-            reload: 1. - self.reload as f32 / self.reload_ticks() as f32,
+            reload: 1. - self.reload as f32 / self.reload_duration.max(1) as f32,
             lost: self.lost,
             won: !self.fixture && self.funds >= self.target(),
             queue: std::array::from_fn(|_| Self::take(&mut seed)),
@@ -481,13 +522,12 @@ impl Sim {
             pressing: (WARN..WARN + self.stroke()).contains(&self.tick),
             blocks,
             serial: self.serial,
-            // Reuse the exact contact lifetime that drives the impact sound.
-            flights: self
-                .in_flight
+            overloaded: self.overloaded,
+            joints: self
+                .impulse
                 .iter()
-                .filter(|group| group.iter().all(|h| self.bodies.contains(*h)))
-                .map(|group| {
-                    group.map(|h| {
+                .map(|(_, joint)| {
+                    [joint.body1, joint.body2].map(|h| {
                         let body = pose(h, &self.bodies[h]);
                         [body.x, body.y]
                     })
@@ -584,11 +624,21 @@ impl Sim {
             }
             true
         });
+        self.fracture(face, &mut events);
         self.detonate_on_contact(&mut events);
         let lost_before = self.lost;
         self.settle(&mut events);
         if self.lost != lost_before {
             events.push(Event::Sound(Cue::PieceLost));
+        }
+        // Count live cargo anywhere in the bay, excluding the press and
+        // demolition round. A clear or blast relieves the load immediately.
+        let load = self.bodies.len() - 1 - usize::from(self.bomb.is_some());
+        if load <= RESET_LOAD {
+            self.overloaded = false;
+        } else if load > LOAD_LIMIT && !self.overloaded {
+            self.overloaded = true;
+            events.push(Event::Overload(face));
         }
         self.remaining = self.remaining.saturating_sub(1);
         // Keep the last shipment alive through flight and a complete press cycle.
@@ -618,6 +668,31 @@ impl Sim {
             }
         }
         events
+    }
+
+    fn fracture(&mut self, face: f32, events: &mut Vec<Event>) {
+        let advancing = (WARN..=WARN + self.stroke()).contains(&self.tick);
+        let mut torn = Vec::new();
+        for (id, joint) in self.impulse.iter() {
+            let a = &self.bodies[joint.body1];
+            let b = &self.bodies[joint.body2];
+            let pressed =
+                |p: &Vector<f32>| advancing && p.y > PRESS_TOP && (p.x - face).abs() <= CELL * 0.55;
+            // Normalize the linear impulse by one item's mass. Angular
+            // impulse uses different units and would snap a glancing hit.
+            let stress = joint.impulses.xy().norm_squared();
+            if stress > (BREAK_SPEED * a.mass()).powi(2)
+                || pressed(a.translation())
+                || pressed(b.translation())
+            {
+                let mid = (a.translation() + b.translation()) * 0.5;
+                torn.push(id);
+                events.push(Event::Snap(mid.x, mid.y));
+            }
+        }
+        for id in torn {
+            self.impulse.remove(id, true);
+        }
     }
 
     fn detonate_on_contact(&mut self, events: &mut Vec<Event>) {
@@ -752,7 +827,7 @@ mod tests {
         assert_eq!(fresh.mods, [false; 10]);
     }
     #[test]
-    fn scrap_keeps_its_identity_when_the_straps_break() {
+    fn interpolated_seams_follow_the_scrap_until_impact() {
         use crate::model::shipment;
         let mut sim = Sim::empty(140);
         sim.rotate();
@@ -765,7 +840,7 @@ mod tests {
             shipment(scene.next, scene.serial),
             shipment(before.queue[0], before.serial + 1)
         );
-        assert_eq!(scene.flights.len(), 1);
+        assert_eq!(scene.joints.len(), 4);
         for _ in 0..300 {
             let impact = sim.step().iter().any(|e| matches!(e, Event::Impact(..)));
             let s = sim.render_scene(0.5);
@@ -774,11 +849,12 @@ mod tests {
                 expected
             );
             if impact {
-                assert!(s.flights.is_empty());
+                assert!(sim.in_flight.is_empty());
                 return;
             }
-            for (item, [x, y]) in s.blocks.iter().zip(s.flights[0]) {
-                assert_eq!([item.x, item.y], [x, y]);
+            assert_eq!(s.joints.len(), 4);
+            for [x, y] in s.joints.into_iter().flatten() {
+                assert!(s.blocks.iter().any(|b| [b.x, b.y] == [x, y]));
             }
         }
         panic!("shipment never landed")
@@ -1116,5 +1192,110 @@ mod tests {
             (p.interpolate(Pose { angle: -3.1, ..p }, 0.5).angle - std::f32::consts::PI).abs()
                 < 0.001
         );
+    }
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+
+    #[test]
+    fn soft_landing_keeps_the_square_until_bond_breaker() {
+        let mut sim = Sim::empty(140);
+        sim.fire();
+        for (i, h) in sim.in_flight[0].into_iter().enumerate() {
+            let [dx, dy] = offsets(1, 0)[i];
+            let b = &mut sim.bodies[h];
+            b.set_translation(vector![1160. + dx, 675. + dy], true);
+            b.set_linvel(vector![0., 30.], true);
+        }
+        for _ in 0..80 {
+            sim.step();
+        }
+        assert!(sim.in_flight.is_empty());
+        assert_eq!(sim.impulse.iter().count(), 4);
+        assert!(sim.bond().is_some());
+        assert_eq!(sim.impulse.iter().count(), 0);
+    }
+
+    #[test]
+    fn random_volley_load() {
+        let mut reached = 0;
+        for seed in 1..=12 {
+            let mut sim = Sim::new(seed);
+            let mut rng = seed;
+            let mut peak = 0;
+            let mut alarm = false;
+            for tick in 0..1800 {
+                if tick % 72 == 0 && sim.ready() {
+                    let x = 965. + 48. * Sim::take(&mut rng) as f32;
+                    let y = 362. + 53. * Sim::take(&mut rng) as f32;
+                    sim.aim(x, y);
+                    for _ in 0..Sim::take(&mut rng) % 4 {
+                        sim.rotate();
+                    }
+                    sim.fire();
+                }
+                sim.step();
+                peak = peak.max(sim.bodies.len() - 1);
+                alarm |= sim.overloaded;
+                if sim.over {
+                    break;
+                }
+            }
+            eprintln!(
+                "seed={seed} peak={peak} shots={} lines={} lost={}",
+                sim.launches, sim.lines, sim.lost
+            );
+            reached += u32::from(alarm);
+        }
+        assert!(
+            reached >= 9,
+            "only {reached}/12 random volleys triggered overload"
+        );
+    }
+
+    #[test]
+    fn hard_offset_landing_tears_only_the_stressed_seam() {
+        let mut sim = Sim::empty(140);
+        sim.next = 3;
+        sim.fire();
+        for (i, h) in sim.in_flight[0].into_iter().enumerate() {
+            let [dx, dy] = offsets(3, 0)[i];
+            let b = &mut sim.bodies[h];
+            b.set_translation(vector![1160. + dx, 600. + dy], true);
+            b.set_linvel(vector![0., 1280.], true);
+        }
+        let snaps = (0..40)
+            .flat_map(|_| sim.step())
+            .filter(|e| matches!(e, Event::Snap(..)))
+            .count();
+        assert_eq!(snaps, 1);
+        assert_eq!(sim.scene().joints.len(), 2);
+    }
+
+    #[test]
+    fn overload_sounds_once_and_clears_with_headroom() {
+        let mut s = Sim::empty(140);
+        let mut handles = Vec::new();
+        for i in 0..=LOAD_LIMIT {
+            handles.push(s.spawn(
+                vector![1000. + (i % 6) as f32 * 45., 650. - (i / 6) as f32 * 45.],
+                Vector::zeros(),
+                0,
+            ));
+        }
+        let alarm = |s: &mut Sim| s.step().iter().any(|e| matches!(e, Event::Overload(_)));
+        assert!(alarm(&mut s));
+        assert!(!alarm(&mut s));
+        assert!(s.scene().overloaded);
+        s.fire().unwrap();
+        assert_eq!(s.reload, RELOAD_TICKS * 3 / 2);
+        s.remove_and_wake(handles.split_off(RESET_LOAD - 3));
+        assert!(!alarm(&mut s));
+        assert!(s.scene().overloaded);
+        s.remove_and_wake(vec![handles.pop().unwrap()]);
+        assert!(!alarm(&mut s));
+        assert!(!s.scene().overloaded);
     }
 }

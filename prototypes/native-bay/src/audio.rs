@@ -186,6 +186,8 @@ impl Event {
         match self {
             Self::Shot => Cue::Shoot,
             Self::Impact(..) => Cue::Impact,
+            Self::Snap(..) => Cue::Snap,
+            Self::Overload(_) => Cue::Overload,
             Self::Blast(..) => Cue::Explosion,
             Self::Clear(_) => Cue::LineClear,
             Self::BondBreak(..) => Cue::BondBreak,
@@ -235,6 +237,8 @@ impl Effects {
             (Cue::TimeLow, fx!("timeLow"), 0.8, 1.),
             (Cue::TimeUp, fx!("timeUp"), 1., 1.),
             (Cue::Broke, fx!("broke"), 1., 1.),
+            (Cue::Snap, fx!("bondBreak2"), 0.52, 0.88),
+            (Cue::Overload, fx!("incinerate"), 0.86, 0.72),
         ];
         let mut voices = Vec::with_capacity(bank.len());
         for &(cue, bytes, gain, pitch) in bank {
@@ -441,7 +445,7 @@ mod tests {
     fn shipped_effects_decode_overlap_and_expire() {
         let mut effects = Effects::load(48000).unwrap();
         let bits = effects.voices.iter().fold(0, |bits, v| bits | v.cue.bit());
-        assert_eq!(bits.count_ones(), 14);
+        assert_eq!(bits.count_ones(), 16);
         assert!(effects
             .voices
             .iter()
