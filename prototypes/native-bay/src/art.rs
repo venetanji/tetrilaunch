@@ -5,6 +5,8 @@ mod furnace;
 use furnace::Furnace;
 #[path = "junk.rs"]
 mod junk;
+#[path = "traffic.rs"]
+mod traffic;
 pub use belt::control_at;
 #[path = "ui.rs"]
 mod ui;
@@ -118,6 +120,23 @@ fn follow_music(previous: Beat, target: Beat, dt: f32) -> Beat {
     }
 }
 
+fn location(scene: &Scene, view: &View) -> usize {
+    if let Some(session) = view.session {
+        // Settlement advances the run before the player leaves the old bay.
+        if scene.over && scene.won {
+            if let Some(receipt) = session.receipt {
+                return usize::from(receipt.bay);
+            }
+        }
+        return usize::from(session.run.bay);
+    }
+    match view.practice_track {
+        n @ 0..=9 => n + 1,
+        n @ 10..=12 => n - 8,
+        _ => 1,
+    }
+}
+
 pub struct Art {
     sky: Beat,
     furnace: Furnace,
@@ -226,6 +245,9 @@ impl Art {
         }
         let b = &mut self.batch;
         b.0.truncate(self.skyline_len);
+        let bay = location(scene, view);
+        // Only Launch Bay uses the original transparent yard silhouette.
+        b.0[1].color[3] = if bay == 1 { 255 } else { 0 };
         let sky = &mut b.0[0];
         sky.style[3] = self.sky.phase;
         // The fullscreen quad does not rotate. Its two rotation channels
@@ -233,13 +255,18 @@ impl Art {
         let [moon, eclipse, twins] = if view.fx { self.sky.weights } else { [0.; 3] };
         sky.style[1] = moon;
         sky.style[2] = eclipse;
-        sky.glyph[1] = twins.to_bits();
+        sky.color = [bay as u8, (twins * 255.).round() as u8, 0, 255];
+        sky.glyph[1] = view.time.to_bits();
         sky.glyph[0] = if view.fx && self.sky.available {
             self.sky.energy
         } else {
             -1.0
         }
         .to_bits();
+        if view.fx {
+            b.weather(bay, view.time, self.sky.energy);
+            b.traffic(bay, view.time, self.sky);
+        }
         b.rails(scene);
         if view.fx {
             self.furnace.draw(b, view.time);
@@ -287,10 +314,10 @@ impl Art {
             self.uploaded = false;
         }
         if self.uploaded {
-            // Only the sky's beat value and the dynamic suffix can change.
+            // Only the sky, silhouette and the dynamic suffix can change.
             let offset = self.skyline_len * size_of::<Shape>();
             gpu.queue
-                .write_buffer(&self.buffer, 0, &bytes[..size_of::<Shape>()]);
+                .write_buffer(&self.buffer, 0, &bytes[..2 * size_of::<Shape>()]);
             gpu.queue
                 .write_buffer(&self.buffer, offset as u64, &bytes[offset..]);
         } else {
@@ -335,6 +362,35 @@ impl Batch {
             }
             self.rect(x, 654., 62., 8., STEEL);
             self.rect(x, 651., 60., 2., EDGE);
+        }
+    }
+
+    fn weather(&mut self, bay: usize, time: f32, energy: f32) {
+        let (dx, dy, w, h, color) = match bay {
+            2 => (-58., 230., 2., 12., 0x7fcbd9),
+            3 => (73., -6., 6., 2., 0xf9c287),
+            5 | 10 => (8., -72., 2., 5., 0xff8843),
+            6 => (-14., 29., 4., 4., 0xc3f1ff),
+            7 => (-4., -28., 3., 3., 0xadff41),
+            8 => (-106., 47., 14., 2., 0xffdec2),
+            _ => return,
+        };
+        let n = if bay == 8 { 8 } else { 70 };
+        for i in 0..n {
+            let r = i as f32;
+            let speed = 0.55 + (r * 0.618).fract();
+            let y = (r * 197.3 + dy * time * speed).rem_euclid(620.);
+            let x = (r * 317.4 + dx * time * speed + (y * 0.02 + r).sin() * 13.).rem_euclid(1280.);
+            let alpha = (0.48 + energy * 0.4) * (y * 0.005067).sin() * speed;
+            let shape = self.shape([x.round(), y.round(), w, h], color, 0.);
+            shape.color[3] = (alpha * 155.) as u8;
+            let angle: f32 = match bay {
+                2 => 0.23,
+                8 => -0.42,
+                _ => 0.,
+            };
+            shape.style[1] = angle.cos();
+            shape.style[2] = angle.sin();
         }
     }
 

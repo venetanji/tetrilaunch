@@ -27,7 +27,44 @@ fn decode() -> Vec<u8> {
         rgba.extend_from_slice(row);
         rgba.extend_from_slice(&[0; 64 * 4]);
     }
+    // The remaining columns beside the first factory strip hold the luxury load.
+    let bytes = include_bytes!("../assets/luxury.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .unwrap();
+    let mut luxury = [0; 48 * 48 * 4];
+    let frame = reader.next_frame(&mut luxury).unwrap();
+    assert_eq!(
+        (frame.width, frame.height, frame.color_type),
+        (48, 48, png::ColorType::Rgba)
+    );
+    for (i, row) in luxury.as_chunks::<{ 48 * 4 }>().0.iter().enumerate() {
+        let start = ((456 + i) * 640 + 576) * 4;
+        rgba[start..start + row.len()].copy_from_slice(row);
+    }
+    // Nine 640 x 360 scenes below the factory strips. Direct decoding into
+    // the atlas avoids a second full-size copy during startup.
+    let offset = rgba.len();
+    rgba.resize(offset + 640 * 360 * 9 * 4, 0);
+    let bytes = include_bytes!("../assets/locations.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .unwrap();
+    let frame = reader.next_frame(&mut rgba[offset..]).unwrap();
+    assert_eq!(
+        (frame.width, frame.height, frame.color_type),
+        (640, 3240, png::ColorType::Rgba)
+    );
     rgba
+}
+
+fn item_origin(item: u8) -> [u32; 2] {
+    let id = u32::from(item);
+    if id < 16 {
+        [24 * (id % 4), 360 + 24 * (id / 4)]
+    } else {
+        [576 + 24 * (id % 2), 456 + 24 * ((id - 16) / 2)]
+    }
 }
 
 pub(super) fn atlas(
@@ -42,7 +79,7 @@ pub(super) fn atlas(
             label: Some("Scrapyard"),
             size: wgpu::Extent3d {
                 width: 640,
-                height: 600,
+                height: 600 + 360 * 9,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -73,12 +110,8 @@ impl Batch {
         face.glyph = [x | (y << 16), w | (h << 16)];
     }
     pub(super) fn tile(&mut self, x: f32, y: f32, size: f32, item: u8, angle: f32) {
-        let id = u32::from(item);
-        self.sprite(
-            [x, y, size, size],
-            [24 * (id % 4), 360 + 24 * (id / 4), 24, 24],
-            angle,
-        );
+        let [u, v] = item_origin(item);
+        self.sprite([x, y, size, size], [u, v, 24, 24], angle);
     }
 
     pub(super) fn preview(
@@ -119,17 +152,16 @@ impl Batch {
 }
 
 #[test]
-fn four_loads_per_shape_cover_the_sheet_and_survive_rotation() {
+fn five_loads_per_shape_cover_the_sheet_and_survive_rotation() {
     let pixels = decode();
     for shape in 0..7 {
         let mut seen = std::collections::HashSet::new();
-        for serial in 0..4 {
+        for serial in 0..5 {
             let mut b = Batch::default();
             let items = crate::model::shipment(shape, serial);
             for id in items {
-                assert!(id < 16 && seen.insert(id));
-                let x = 24 * (id % 4) as usize;
-                let y = 360 + 24 * (id / 4) as usize;
+                assert!(id < 20 && seen.insert(id));
+                let [x, y] = item_origin(id).map(|coord| coord as usize);
                 let opaque = (y..y + 24)
                     .map(|row| {
                         pixels[4 * (row * 640 + x)..4 * (row * 640 + x + 24)]
@@ -181,7 +213,7 @@ fn cutouts_keep_dark_ink_along_transparency() {
 #[test]
 fn every_factory_pose_is_present_in_the_gameplay_texture() {
     let pixels = decode();
-    assert_eq!(pixels.len(), 640 * (456 + 3 * 48) * 4);
+    assert_eq!(pixels.len(), 640 * (456 + 3 * 48 + 360 * 9) * 4);
     for row in 0..3 {
         for col in 0..12 {
             let mut ink = 0;

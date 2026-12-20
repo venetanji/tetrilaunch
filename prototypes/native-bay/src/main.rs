@@ -279,6 +279,7 @@ impl Game {
             },
             audio: audio::Audio::new(),
             view: View {
+                practice_track: usize::from(sim::DEFAULT_TIER - 1),
                 session,
                 pointer: None,
                 hovered: None,
@@ -358,6 +359,7 @@ impl Game {
                 }
                 Enter => {
                     self.view.session = None;
+                    self.view.practice_track = usize::from(draft.tier - 1);
                     self.build = draft;
                     self.restart(d);
                 }
@@ -394,6 +396,11 @@ impl Game {
             }
             KeyR => self.restart(d),
             _ if self.view.paused => (),
+            PageUp | PageDown if self.view.session.is_none() && !self.sim.scene().over => {
+                let n = audio::TRACK_NAMES.len();
+                let step = if k == PageUp { n - 1 } else { 1 };
+                self.view.practice_track = (self.view.practice_track + step) % n;
+            }
             Space => self.fire(),
             KeyQ => self.sim.rotate(),
             KeyE => {
@@ -442,9 +449,6 @@ impl Game {
             }
         }
         self.last = now;
-        self.view.beat = self
-            .audio
-            .update(self.view.paused, self.view.muted, &self.events);
         let scene = self.sim.render_scene((self.carry / STEP) as f32);
         if scene.over && !self.intermission() {
             if let Some(s) = &mut self.view.session {
@@ -454,6 +458,10 @@ impl Game {
                 self.menu_clicks_after = now + std::time::Duration::from_millis(280);
             }
         }
+        self.audio.route(&scene, &self.view);
+        self.view.beat = self
+            .audio
+            .update(self.view.paused, self.view.muted, &self.events);
         display.draw(frame, &scene, &self.view, &self.events);
         self.events.clear();
     }

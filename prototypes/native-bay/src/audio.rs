@@ -7,28 +7,24 @@ struct Clock {
     energy: Vec<f32>,
 }
 
-// Section entrances measured on Fire inside's 140 BPM grid (+147 ms).
-// Bass enters at 32, the drums drop out for just eight beats at 336.
-// Look up the current mix directly, so pause, stalls and looping cannot
-// miss a transition or replay a queue of them.
+#[path = "congestion.rs"]
+mod congestion;
+#[path = "music.rs"]
+mod music;
+#[path = "timing.rs"]
+mod timing;
+pub(crate) use music::TRACK_NAMES;
+use music::{Library, Music, Score};
+
 pub(super) fn fire_inside_sky(beat: f64) -> [f32; 3] {
-    const DUSK: [f32; 3] = [0.; 3];
-    const MOON: [f32; 3] = [1., 0., 0.];
-    const ECLIPSE: [f32; 3] = [0., 1., 0.];
-    const TWINS: [f32; 3] = [0., 0., 1.];
-    const CUES: [(f64, [f32; 3]); 9] = [
-        (32., MOON),
-        (64., ECLIPSE),
-        (128., TWINS),
-        (192., ECLIPSE),
-        (256., MOON),
-        (288., ECLIPSE),
-        (336., MOON),
-        (344., TWINS),
-        (400., DUSK),
-    ];
-    let mut from = DUSK;
-    for (entrance, to) in CUES {
+    song_sky(0, beat)
+}
+
+fn song_sky(track: usize, beat: f64) -> [f32; 3] {
+    const SKIES: [[f32; 3]; 4] = [[0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    let mut from = SKIES[0];
+    for &(entrance, palette) in timing::grid(track).2 {
+        let to = SKIES[palette];
         // Anticipate by two beats, then settle one beat after the downbeat.
         let t = ((beat - entrance + 2.) / 3.) as f32;
         if t <= 0. {
@@ -76,7 +72,7 @@ impl Clock {
         Self { energy }
     }
 
-    fn read(&self, frame: Option<u64>, rate: u32, length: u64) -> Beat {
+    fn read(&self, track: usize, frame: Option<u64>, rate: u32, length: u64) -> Beat {
         let Some(frame) = frame else {
             return Beat::default();
         };
@@ -85,33 +81,22 @@ impl Clock {
         let i = x as usize;
         let a = self.energy[i];
         let b = self.energy[(i + 1) % self.energy.len()];
-        // Fire inside starts at +147 ms. Follow its 140 BPM grid, easing the
-        // fractional final beat into a whole beat over the last four bars so
-        // the next loop starts in phase with no jump in the sky.
-        let bps = 140. / 60.;
-        let beats = length as f64 / rate as f64 * bps;
+        // Ease the fractional last beat into a whole beat at the loop seam.
+        let duration = length as f64 / rate as f64;
+        let beats = timing::beat(track, duration) - timing::beat(track, 0.);
+        let local = timing::beat(track, progress * duration);
         let t = (1. - (1. - progress) * beats / 16.).max(0.);
         let position = (frame / length) as f64 * beats.round()
-            + progress * beats
-            + (beats.round() - beats) * t * t * (3. - 2. * t)
-            - 0.147 * bps;
+            + local
+            + (beats.round() - beats) * t * t * (3. - 2. * t);
         Beat {
             phase: (position.rem_euclid(16.) * std::f64::consts::TAU / 16.) as f32,
             energy: a + (b - a) * x.fract() as f32,
-            weights: fire_inside_sky(progress * beats - 0.147 * bps),
+            weights: song_sky(track, local),
             available: true,
         }
     }
 }
-fn advance(position: &mut u64, paused: bool, muted: bool) -> Option<u64> {
-    if paused {
-        return None;
-    }
-    let current = *position;
-    *position += 1;
-    (!muted).then_some(current)
-}
-
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use std::io::{Cursor, ErrorKind};
@@ -124,11 +109,13 @@ use symphonia::core::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const BED: &[u8] = include_bytes!("../../../app/public/audio/music/bay-1.mp3");
-// Decode the shipped MP3s once at startup (~66 MiB PCM for the bed).
-// No file access, allocation, locks or MP3 work in the audio callback.
+// Assets stay compressed in the binary. Only the worker decodes long beds.
 struct Clip(Vec<[f32; 2]>);
 impl Clip {
+    fn length(&self, rate: u32) -> u64 {
+        (self.0.len() as u64 * rate as u64).div_ceil(44100)
+    }
+
     fn decode(bytes: &'static [u8]) -> Result<Self> {
         let input = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
         let opts = FormatOptions {
@@ -225,6 +212,8 @@ impl Effects {
         let bank: &[(Cue, &[u8], f32, f64)] = &[
             (Cue::Shoot, fx!("shoot"), 1., 1.),
             (Cue::LineClear, fx!("lineClear"), 1., 1.),
+            (Cue::Excellent, fx!("excellentClear"), 0.55, 1.),
+            (Cue::Settle, fx!("settleStart"), 1., 1.),
             (Cue::Impact, fx!("impact"), 0.73, 1.),
             (Cue::Explosion, fx!("explosion"), 1., 1.),
             (Cue::BondBreak, fx!("bondBreak"), 1., 1.),
@@ -301,9 +290,8 @@ struct Transport {
 }
 
 struct Mixer {
-    bed: Clip,
-    length: u64,
-    cursor: u64,
+    music: Music,
+    audible: u64,
     effects: Effects,
     transport: Arc<Transport>,
 }
@@ -322,18 +310,29 @@ impl Mixer {
                 let shared = &self.transport;
                 let paused = shared.paused.load(Relaxed);
                 let muted = shared.muted.load(Relaxed);
+                self.music.begin_buffer();
                 let stamp = info.timestamp();
                 let queued = stamp
                     .playback
                     .duration_since(&stamp.callback)
                     .unwrap_or_default();
                 let ahead = (queued.as_secs_f64() * rate as f64).round() as u64;
-                // Publish the estimated audible buffer start. Clamp driver jitter
-                // so changing latency cannot retrigger a cue or reverse a loop.
+                // Publish track and compensated position together. Reset the
+                // monotonic clock at song changes and on a genuine restart.
                 if !paused {
-                    shared
-                        .played
-                        .fetch_max(self.cursor.saturating_sub(ahead), Relaxed);
+                    let cursor = self.music.cursor;
+                    if let Some(id) = self.music.playing() {
+                        let last = shared.played.load(Relaxed);
+                        if last & 255 != id as u64 + 1 || self.audible > cursor {
+                            self.audible = 0;
+                        }
+                        self.audible = self.audible.max(cursor.saturating_sub(ahead));
+                        shared
+                            .played
+                            .store((self.audible << 8) | (id as u64 + 1), Relaxed);
+                    } else {
+                        shared.played.store(0, Relaxed);
+                    }
                 }
                 let cues = shared.cues.swap(0, Relaxed);
                 if muted {
@@ -343,14 +342,11 @@ impl Mixer {
                 }
                 for frame in output.chunks_exact_mut(channels) {
                     frame.fill_with(|| T::from_sample(0.));
-                    let Some(pos) = advance(&mut self.cursor, paused, muted) else {
+                    let Some([left, right]) = self.music.output(paused, muted) else {
                         continue;
                     };
-                    let [left, right] = self.bed.sample(pos % self.length, rate);
                     let fx = self.effects.sample();
-                    // Shipped music and effect buses, with a hard ceiling on overlaps.
-                    let mix =
-                        |value: f32| T::from_sample((value * 0.55 + fx * 0.45).clamp(-1., 1.));
+                    let mix = |value: f32| T::from_sample((value + fx * 0.45).clamp(-1., 1.));
                     if channels == 1 {
                         frame[0] = mix((left + right) * 0.5);
                     } else {
@@ -369,8 +365,9 @@ impl Mixer {
 pub struct Audio {
     stream: Option<Stream>,
     rate: u32,
-    length: u64,
-    clock: Clock,
+    library: Arc<Library>,
+    loader: Option<std::sync::mpsc::Sender<usize>>,
+    score: Option<Score>,
     transport: Arc<Transport>,
 }
 impl Audio {
@@ -388,14 +385,12 @@ impl Audio {
         let output = device.default_output_config()?;
         let config = output.config();
         let rate = config.sample_rate.0;
-        let bed = Clip::decode(BED)?;
-        let clock = Clock::analyze(&bed.0);
-        let length = (bed.0.len() as u64 * rate as u64).div_ceil(44100);
+        let library = Arc::new(Library::default());
+        let loader = Some(library.loader(rate)?);
         let transport = Arc::new(Transport::default());
         let mixer = Mixer {
-            bed,
-            length,
-            cursor: 0,
+            music: Music::new(library.clone(), rate),
+            audible: 0,
             effects: Effects::load(rate)?,
             transport: transport.clone(),
         };
@@ -409,18 +404,29 @@ impl Audio {
             _ => return Err("unsupported device format".into()),
         }?;
         stream.play()?;
-        eprintln!(
-            "Audio: {} {:?}, {length} frames/loop",
-            device.name().unwrap_or_default(),
-            output
-        );
+        eprintln!("Audio: {} {:?}", device.name().unwrap_or_default(), output);
         Ok(Self {
             stream: Some(stream),
             rate,
-            length,
+            library,
+            loader,
+            score: None,
             transport,
-            clock,
         })
+    }
+
+    pub fn route(&mut self, scene: &crate::model::Scene, view: &crate::model::View) {
+        let score = Score::for_scene(scene, view);
+        if self.score == Some(score) {
+            return;
+        }
+        self.library.scores.force_push(score);
+        if self.score.is_none_or(|s| s.track != score.track) {
+            if let Some(loader) = &self.loader {
+                let _ = loader.send(score.track);
+            }
+        }
+        self.score = Some(score);
     }
 
     pub fn update(&mut self, paused: bool, muted: bool, events: &[Event]) -> Beat {
@@ -428,17 +434,34 @@ impl Audio {
         shared.paused.store(paused, Relaxed);
         shared.muted.store(muted, Relaxed);
         if !paused && !muted {
-            let cues = events.iter().fold(0, |bits, e| bits | e.cue().bit());
+            let cues = events.iter().fold(0, |bits, e| {
+                let bits = bits | e.cue().bit();
+                if matches!(
+                    e,
+                    Event::Clear {
+                        grade: "EXCELLENT",
+                        ..
+                    }
+                ) {
+                    bits | Cue::Excellent.bit()
+                } else {
+                    bits
+                }
+            });
             if cues != 0 {
                 shared.cues.fetch_or(cues, Relaxed);
             }
         }
         let live = self.stream.is_some() && !shared.failed.load(Relaxed);
-        self.clock.read(
-            live.then(|| shared.played.load(Relaxed)),
-            self.rate,
-            self.length,
-        )
+        let stamp = shared.played.load(Relaxed);
+        let Some(id) = ((stamp & 255) as usize).checked_sub(1).filter(|_| live) else {
+            return Beat::default();
+        };
+        self.library.clocks[id]
+            .get()
+            .map_or_else(Beat::default, |(clock, length)| {
+                clock.read(id, Some(stamp >> 8), self.rate, *length)
+            })
     }
 }
 #[cfg(test)]
@@ -448,7 +471,7 @@ mod tests {
     fn shipped_effects_decode_overlap_and_expire() {
         let mut effects = Effects::load(48000).unwrap();
         let bits = effects.voices.iter().fold(0, |bits, v| bits | v.cue.bit());
-        assert_eq!(bits.count_ones(), 19);
+        assert_eq!(bits.count_ones(), 21);
         assert!(effects
             .voices
             .iter()
@@ -495,7 +518,7 @@ mod tests {
             let length = rate as u64 * 1936 / 10;
             let sky = |beat: f64| {
                 let frame = ((beat * 60. / 140. + 0.147) * rate as f64).round() as u64;
-                clock.read(Some(frame), rate, length).weights
+                clock.read(0, Some(frame), rate, length).weights
             };
             assert_eq!(sky(0.), [0.; 3]);
             assert_eq!(sky(36.), [1., 0., 0.]);
@@ -508,8 +531,8 @@ mod tests {
             assert_eq!(sky(348.), [0., 0., 1.]);
             assert_eq!(sky(404.), [0.; 3]);
             assert_eq!(
-                clock.read(Some(length - 1), rate, length).weights,
-                clock.read(Some(length), rate, length).weights
+                clock.read(0, Some(length - 1), rate, length).weights,
+                clock.read(0, Some(length), rate, length).weights
             );
             let transition = sky(64.);
             assert!(transition[0] > 0. && transition[1] > 0.);
@@ -523,7 +546,7 @@ mod tests {
         samples[44100 * 3..44100 * 6].fill([0.25; 2]);
         samples[44100] = [1.; 2];
         let clock = Clock::analyze(&samples);
-        let at = |ms| clock.read(Some(ms), 1000, 8000);
+        let at = |ms| clock.read(0, Some(ms), 1000, 8000);
         assert!(at(1000).energy < 0.01);
         assert!(at(4500).energy > 0.99);
         assert!((at(7999).energy - at(8000).energy).abs() < 0.01);
@@ -534,23 +557,11 @@ mod tests {
     #[test]
     fn sky_phase_tracks_output_without_restart_on_pause_or_loop() {
         let clock = Clock { energy: vec![0.4] };
-        let at = |ms| clock.read(Some(ms), 1000, 193600).phase;
+        let at = |ms| clock.read(0, Some(ms), 1000, 193600).phase;
         assert!(at(147).cos() > 0.99999);
         assert!((at(147 + 3000) - 7. * std::f32::consts::TAU / 16.).abs() < 0.0001);
-        let mut position = 3500;
-        let held = at(position);
-        advance(&mut position, true, false);
-        assert_eq!(at(position), held);
         assert!((at(193599) - at(193600)).abs() < 0.002);
         assert!((at(193747) - std::f32::consts::FRAC_PI_2).abs() < 0.0001);
-        assert!(!clock.read(None, 0, 0).available);
-    }
-    #[test]
-    fn mute_advances_while_pause_holds() {
-        let mut pos = 0;
-        assert_eq!(advance(&mut pos, true, false), None);
-        assert_eq!(advance(&mut pos, false, false), Some(0));
-        assert_eq!(advance(&mut pos, false, true), None);
-        assert_eq!(advance(&mut pos, false, false), Some(2));
+        assert!(!clock.read(0, None, 0, 0).available);
     }
 }

@@ -50,6 +50,8 @@ impl Trial {
             texture,
             &scene,
             &View {
+                // Warm up in Launch Bay, then measure each new location.
+                practice_track: self.n / WARM,
                 session: None,
                 pointer: None,
                 draft: None,

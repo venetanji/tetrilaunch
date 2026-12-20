@@ -18,6 +18,8 @@ pub enum Event {
 pub enum Cue {
     Shoot,
     LineClear,
+    Excellent,
+    Settle,
     Impact,
     Explosion,
     BondBreak,
@@ -79,6 +81,8 @@ pub struct Scene {
     pub rotation: u8,
     pub next: u8,
     pub settling: bool,
+    pub overtime: bool,
+    pub broke: bool,
     pub over: bool,
 }
 #[derive(Default, Clone, Copy)]
@@ -94,6 +98,7 @@ pub struct Build {
     pub mods: [bool; 10],
 }
 pub struct View {
+    pub practice_track: usize,
     pub session: Option<crate::session::Session>,
     pub pointer: Option<[f32; 2]>,
     pub hovered: Option<usize>,
@@ -105,15 +110,16 @@ pub struct View {
     pub fx: bool,
 }
 
-// Rotate through all four salvage families without advancing the physics RNG.
+// Rotate through all five salvage families without advancing the physics RNG.
 pub fn shipment(shape: u8, serial: u32) -> [u8; 4] {
-    const LOADS: [[u8; 4]; 4] = [
-        [0, 1, 6, 12],  // TV, washer, armchair, radio
-        [4, 5, 13, 14], // carton, bag, crushed can, crate
-        [8, 9, 10, 11], // gearbox, motor, fuel can, cable
-        [7, 2, 15, 3],  // microwave, drum, fan, tire
+    const LOADS: [[u8; 4]; 5] = [
+        [0, 1, 6, 12],    // TV, washer, armchair, radio
+        [16, 17, 18, 19], // throne, wreck, safe, piano
+        [4, 5, 13, 14],   // carton, bag, crushed can, crate
+        [8, 9, 10, 11],   // gearbox, motor, fuel can, cable
+        [7, 2, 15, 3],    // microwave, drum, fan, tire
     ];
     let mut load = LOADS[serial as usize % LOADS.len()];
-    load.rotate_left(((serial / 4 + shape as u32) % 4) as usize);
+    load.rotate_left(((serial / LOADS.len() as u32 + shape as u32) % 4) as usize);
     load
 }

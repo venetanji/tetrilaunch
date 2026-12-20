@@ -750,6 +750,8 @@ impl Sim {
             ready: self.ready(),
             next: self.next,
             rotation: self.rotation,
+            overtime: self.overtime_since.is_some(),
+            broke: self.broke_since.is_some() && self.quota_since.is_none(),
             settling: !self.over && (self.overtime_since.is_some() || self.quota_since.is_some()),
             over: self.over,
         }
@@ -902,8 +904,9 @@ impl Sim {
     }
 
     fn campaign_finished(&mut self, events: &mut Vec<Event>) -> bool {
-        if self.funds >= self.target() {
-            self.quota_since.get_or_insert(self.elapsed);
+        if self.funds >= self.target() && self.quota_since.is_none() {
+            self.quota_since = Some(self.elapsed);
+            events.push(Event::Sound(Cue::Settle));
         }
         if let Some(start) = self.quota_since {
             return self.elapsed - start > 4 * 120

@@ -2165,6 +2165,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "cpal",
+ "crossbeam-queue",
  "font8x8",
  "png",
  "pollster",

@@ -143,6 +143,109 @@ fn stamp(bits: vec2u, uv: vec2u) -> bool {
 
 @group(0) @binding(0) var atlas: texture_2d<f32>;
 
+// The background strip holds the nine locations after Launch Bay. Keep
+// sampling on the native pixel grid, including in water and illuminated fog.
+fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec3f) -> vec3f {
+    let uv = p / vec2f(1280.,720.);
+    let x = uv.x;
+    let y = uv.y;
+    let energy = max(0.,level);
+    let motion = select(0.,1.,level >= 0.);
+    let t = time * motion;
+    let beat = phase * motion;
+    let sea = (bay == 2u && y > 0.79) || (bay == 6u && y > 0.74);
+    var pixel = vec2u(p*0.5);
+    if sea {
+        // Reflections shear more near the quay. Buildings stay stationary.
+        let shift = sin(y*437. + t*2. + sin(beat)*2.) + sin(y*90. + t*3.);
+        pixel.x = u32(clamp(f32(pixel.x)+round(shift*(1.+energy)*motion),0.,639.));
+    }
+    let tile = vec2u(0u,600u+360u*(bay-2u));
+    let paint = textureLoad(atlas, tile+pixel, 0).rgb;
+    let light = max(paint.r,max(paint.g,paint.b));
+    let a = sin(x*5.5 + beat) + 0.45*sin(x*9.5 - beat*2.);
+    let b = sin(x*3.6 - beat) + 0.28*cos(x*10. + beat*3.);
+    let wave = 0.30 + a*(0.038 + energy*0.044);
+    let ridge = ribbon((y-wave)*720.,56.) + 0.7*ribbon((y-0.27-b*0.055)*720.,39.);
+    let glow = 0.45 + 0.55*energy;
+    var accent = vec3f(0.31,0.86,0.96);
+    var fx = vec3f(0.);
+    switch bay {
+        case 2u: {
+            // Hotel searchlights open over the dock on the chorus.
+            let spread = 0.14+0.15*sin(beat)+sections.y*0.25;
+            let shaft = abs(abs(x-0.5)-(0.16+(0.65-y)*spread));
+            let beam = 1.-smoothstep(0.,0.008+0.035*max(0.,0.66-y),shaft);
+            fx += vec3f(0.72,0.88,1.)*beam*max(0.,0.65-y)*0.54;
+            if sea { fx += vec3f(0.9,0.7,0.27)*light*0.27*(0.5+0.5*sin(y*680.+t*3.)); }
+        }
+        case 3u: {
+            // Backlit sand sweeps along the railway in two banks.
+            accent = vec3f(1.,0.65,0.34);
+            let dust = abs(y-0.48-0.06*sin(x*8.-t*0.64)-b*0.08);
+            let drift = 0.5+0.5*sin(x*14.-t*1.2+5.*sin(y*19.-t));
+            fx += accent*(1.-smoothstep(0.,0.31,dust))*(0.10+drift*0.27);
+        }
+        case 4u: {
+            // Twin laser planes cross the assembly hall on long beats.
+            accent = vec3f(0.98,0.21,0.65);
+            let arm = abs(x-0.5);
+            let plane = y - 0.085 - arm*(0.9+0.54*cos(beat));
+            fx += vec3f(0.14,0.84,1.)*ribbon(plane*720.,74.)*0.57;
+            fx += accent*pow(max(0.,cos(y*40.-beat*6.)),20.)*light*0.39;
+        }
+        case 5u, 10u: {
+            accent = vec3f(1.,0.41,0.12);
+            if bay==5u {
+                // Flow follows only the molten yellow metal.
+                let lava = smoothstep(0.53,0.97,paint.r)*smoothstep(0.15,0.78,paint.g);
+                fx += accent*lava*(0.29+0.22*sin(87.*y-8.*t+sin(x*107.)));
+            } else {
+                let radius = length((uv-vec2f(0.50,0.59))*vec2f(1.78,1.));
+                let breath = 1.-smoothstep(0.,0.53+0.13*sin(beat*2.),radius);
+                fx += vec3f(1.,0.11,0.04)*breath*breath*(0.48+0.42*sin(beat*2.));
+                fx += accent * ribbon((radius-0.1-0.43*fract(beat/6.283185))*-540.,42.) * breath*0.32;
+            }
+        }
+        case 6u: {
+            // Aurora over the glacier. Falling snow is drawn below.
+            accent = vec3f(0.25,1.,0.84);
+            let curtain = ribbon((y-wave+0.13)*720.,145.);
+            fx += mix(accent,vec3f(0.56,0.34,1.),0.5+0.5*b*0.7)*curtain*(0.38+0.18*sin(x*175.+a*8.));
+        }
+        case 7u: {
+            accent = vec3f(0.68,1.,0.21);
+            let mist = abs(y-0.71-0.10*b-0.07*sin(t*0.8+16.*x));
+            fx += accent*(1.-smoothstep(0.,0.23,mist))*0.25;
+            fx += accent*max(0.,paint.g-paint.r)*(0.5+0.5*cos(26.*y+t*2.))*0.66;
+        }
+        case 8u: {
+            // Raking glints travel across the chrome spires.
+            accent = vec3f(0.94,0.48,0.86);
+            let glint = pow(max(0.,cos(13.*x-3.*y-beat*2.)),24.);
+            fx += vec3f(0.67,0.83,1.)*glint*light*light*0.61;
+        }
+        default: {
+            // Two arcs of light orbit the gravity well at different rates.
+            accent = vec3f(0.73,0.29,1.);
+            let q = uv-vec2f(0.50,0.48);
+            let z = vec2f(q.x*1.78,q.y+0.29*q.x);
+            let dir = z / max(length(z),0.001);
+            let core = length(z*vec2f(1.,3.4));
+            let arc = dot(dir,vec2f(sin(beat*2.),cos(beat*2.)));
+            fx += vec3f(1.,0.58,0.18)*ribbon((core-0.4)*170.,27.)*arc*arc*0.65;
+            fx += accent*ribbon((length(z)-0.31-0.04*a)*630.,40.)*max(0.,-arc)*0.63;
+        }
+    }
+    // New sections shift the atmosphere without lifting the dark floor.
+    let wash = vec3f(0.72,0.95,1.24)*sections.x + vec3f(1.28,0.64,0.89)*sections.y + vec3f(1.08,1.20,0.77)*sections.z;
+    let grade = wash + vec3f(max(0.,1.-dot(sections,vec3f(1.))));
+    let shade = 0.57 + 0.08*energy - 0.13*smoothstep(0.35,0.91,y);
+    let ground = vec3f(0.021,0.025,0.076) + paint*grade*shade;
+    fx += accent * ridge*0.32;
+    return min(vec3f(0.79),ground+fx*glow*motion);
+}
+
 @fragment
 fn fs(v: Varyings) -> @location(0) vec4f {
     let p = v.local;
@@ -153,7 +256,14 @@ fn fs(v: Varyings) -> @location(0) vec4f {
     switch style {
         case 1: {
             let sky = floor((p + half) * 0.5) * 2.0 + 1.0;
-            c = dusk(sky, v.style.w, bitcast<f32>(v.glyph.x), vec3f(v.style.yz, bitcast<f32>(v.glyph.y)));
+            let bay = u32(round(v.ink.r*255.));
+            let weights = vec3f(v.style.yz, v.ink.g);
+            let level = bitcast<f32>(v.glyph.x);
+            if bay<=1u {
+                c = dusk(sky, v.style.w, level, weights);
+            } else {
+                c = location(bay, sky, bitcast<f32>(v.glyph.y),v.style.w,level,weights);
+            }
         }
         case 2: {
             let unit = select(1.0,2.0,half.x>=10.0);

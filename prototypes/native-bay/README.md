@@ -27,6 +27,7 @@ Each new shift gets a fresh seed. Use `--seed 140` to replay the test sequence. 
 | Bond Breaker / arm Demolition in practice | B / X |
 | Fullscreen | F11 or the four corners icon |
 | Practice setup | Tab or click the wrench, toggle with 1–9 and 0 or click, Enter leaves the shift for practice, Esc cancels |
+| Cycle practice soundtracks and locations without restarting | Page Up / Page Down |
 | Fire when ready | Left click or Space |
 | Pause or resume | P (focus loss pauses) |
 | Toggle the music-driven sky and impact effects | F |
@@ -36,6 +37,27 @@ Each new shift gets a fresh seed. Use `--seed 140` to replay the test sequence. 
 The dotted line predicts the center in free flight. Short steel plates with brass rivets show which items are still connected. Short shots fall into the factory intake or settle behind the press. Loft pieces over the striped hydraulic press. Its face advances from x=800 to x=960, compressing 12 open columns into 8, then retracts. The direction indicator warns before each stroke. The press moves independently of music, even with FX disabled.
 
 The console shows power, funds, time, affordable launches, cost, base row payout, chain and bay load. Hover an icon to see its shortcut. The shift receipt shows scrap earned. The ring around the loaded shipment turns red during a congested reload. The NEXT feed holds two shipments. The lower one enters the cannon first. Each shipment joins four pieces of junk along shared edges. Light impacts leave them connected. A hard hit can shear individual joints, and the advancing press breaks joints at its face.
+
+## Locations and music
+
+The shift visits the first four locations in order. For a tour of all ten, press **Tab**, choose tier 1 with Left and press **Enter** to switch to practice. **Page Down** advances the recording and scenery while keeping your current pile, difficulty and equipment. **Page Up** goes back. Changing the practice tier in setup resets the selection to that tier’s number.
+
+| Bay | Track | Look for |
+| --- | --- | --- |
+| 1 · Launch Bay | Fire inside | The sunset turning into an eclipse |
+| 2 · Cargo Dock | Ecstasy of the Senses | A scrap barge drifting past a gold hotel in the rain |
+| 3 · Freight Yard | Oasis in Paradise | Cable cars crossing the towers |
+| 4 · Assembly Line | Level Four on the Floor | A moving gantry above the neon works |
+| 5 · Foundry | Level 5 | A ladle over molten metal |
+| 6 · Cryo Bay | Raggae Circuit | Discarded appliances below the ice palace |
+| 7 · Reactor Deck | Chipdisco | A drone above the glowing waste |
+| 8 · Orbital Ramp | Neon Circuit | A shuttle crossing the launch site |
+| 9 · Gravity Well | Neon Static | Wreckage circling the black hole |
+| 10 · Compactor Core | Neon Pixel Pulse | A crusher in the golden furnace |
+
+The three contract tracks (Chill Beginning, 2 Chill and Threes) and the menu track (Pixel Dreams) follow bay 10 in the practice rotation. They reuse scenery from bays 2–4 and 1 respectively. **Tab** then **N** starts a fresh shift.
+
+The factory shows the installed systems and accumulated hazard notches. The second regular shipment includes a throne, a wrecked car, a dented safe and a broken piano. All five junk sets use the same joints, shot cost and collision rules.
 
 ## Single-bay practice
 
@@ -95,7 +117,7 @@ Extract the entire archive. The binary contains the shaders, font, sprite sheet,
 
 ## Build from this checkout
 
-Install Rust 1.90.0 with rustup. Build inside `prototypes/native-bay`. The 19 source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and ALSA development files (Debian packages `build-essential pkg-config libasound2-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
+Install Rust 1.90.0 with rustup. Build inside `prototypes/native-bay`. The 43 source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and ALSA development files (Debian packages `build-essential pkg-config libasound2-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
 
 ```sh
 cargo fmt --check
@@ -118,14 +140,15 @@ The cross-built binary lands under `target/x86_64-pc-windows-gnu/release/`. No p
 
 - The renderer interpolates cargo, bomb and press poses between fixed ticks. This keeps motion smooth on a 144 Hz screen without changing collision timing or aiming. The simulation uses Rapier 2D for rounded contacts, angular impulses, friction and sleeping under a hard 160-cube budget. It runs at 120 Hz, with up to 100 ms of elapsed time admitted per redraw. The launcher, 40 px cells, 1280 × 720 world and velocity range follow the shipping cannon and engine.
 - winit feeds pointer positions through the same letterbox as the wgpu renderer. An instanced quad pipeline draws the sky, tiles, glyphs, rails and bursts. The shader uses local coordinates for rotating faces. Game events reach the renderer and mixer only after simulation decisions.
-- The sky uses a 640×360 pixel grid with fixed dithering. The 640×456 RGBA sheet in `assets/scrapyard.png` holds the yard above sixteen 24×24 scrap sprites and the machinery. The BFL Studio artwork in `assets/refit.png` adds four poses each for Reactor Output, Fuel Levy and Shift Cut. The two sheets are decoded once into one texture. Previews, airborne loads and loose items use the same integer texels. All seven shapes cycle through four salvage families, advancing only when a regular shipment fires. Motion and aiming stay at full precision.
-- CPAL drives a native output stream. Symphonia decodes Fire inside and 18 one-shots at startup. Cues cover firing, reload, contact, joint snaps, overload, compactor travel and impact, loss, clear, Bond Breaker, arming and disarming (lower pitch), explosion, low time, timeout, insolvency, selection, confirmation and installation. Different cues can overlap. The audio callback only mixes active effects with the music.
-- The rails stay still. Three sine waves behind the guide follow the music over eight and sixteen beats. A 1.6-second triangular window measures the recording’s RMS level at startup. Its 5th and 95th percentiles set the quiet blue and intense coral ends of the palette, wave height and sunset position. Playback frames adjusted for device queue latency drive the sky, with 85 ms of smoothing between audio callbacks. Pause freezes it, mute keeps it moving, and disabling FX or losing audio leaves the static sunset.
+- The sky uses a 640×360 pixel grid. The original yard and sixteen scrap sprites share one GPU texture with the BFL Studio artwork in `assets/refit.png`, `assets/luxury.png` and `assets/locations.png`. The renderer selects one of nine additional backdrops and draws weather and distant machinery behind the aiming guide. Previews, airborne loads and loose items use the same integer texels. Motion and aiming stay at full precision.
+- CPAL drives a native output stream. Symphonia decodes 20 effect recordings, six stingers and three congestion loops at startup. A worker loads the selected music and calculates its energy curve. On each track change it also retires the old recording outside the audio callback. Music fades over 450 ms. Each congestion step raises the machinery noise and muffles the song while leaving gameplay cues clear.
+- A sale triggers the clear, refit or shift-complete stinger. The refit cue continues through hazard selection. Loss, overtime and the last-chance rescue each have their own cue. If a rescue succeeds, the song returns in time.
+- The rails stay still. The waves, lamp and changes in lighting use playback frames adjusted for device latency, with 85 ms of smoothing between audio callbacks. A 1.6-second triangular window measures each recording’s RMS level. Its 5th and 95th percentiles set the quiet and intense ends of the palette. Pause freezes playback. Mute leaves the clock running. F turns off the animated sky, traffic and weather.
 - Fire inside is 193.600 seconds at 44.1 kHz. A 12 kHz mono check with 40 ms Hann windows and 2 ms hops found high-band spectral flux peaks spaced 428 ms apart. Folded at 140 BPM, the strongest high-band onset was around +150 ms in all three segments (0–60, 60–120, 120–end). The +147 ms cue leads that peak by about 3 ms. Device latency still needs listening tests.
 
 ## Sky transitions
 
-The nine cues belong to **Fire inside**. They follow playback even when you restart the bay. Each transformation starts two beats before its entrance and finishes one beat after it. The slower sine waves keep following the recording’s energy between cues. The border stays still.
+Each recording has a tempo, downbeat offset and section changes in `src/timing.rs`. Tracks with drift use additional timing anchors. These nine cues belong to **Fire inside**. They follow playback even when you restart the bay. Each transformation starts two beats before its entrance and finishes one beat after it. The slower sine waves keep following the recording’s energy between cues. The border stays still.
 
 | Music time | Change |
 | --- | --- |
@@ -145,7 +168,7 @@ Launch `./target/release/tetrilaunch-bay --fullscreen --fps` on a high-refresh d
 
 ## Compare effects
 
-Launch the release binary with `--bench` from a terminal. Keep the window visible. It runs FX off then on with seed 140, fresh simulation and effect state, one 120 Hz tick per redraw, no economy end condition and a synthetic 140 BPM phase spanning the first eclipse transition in place of audio. Each pass warms up 60 frames and measures 540, covering one full press cycle including warm-up. The printed checksum covers cube transforms, shape IDs, press position and lines across both warm-up and measurement. The run fails on mismatched states or a resize.
+Launch the release binary with `--bench` from a terminal. Keep the window visible. It runs FX off then on with seed 140, fresh simulation and effect state, one 120 Hz tick per redraw, no economy end condition and a synthetic 140 BPM phase spanning the first eclipse transition in place of audio. Each pass warms up for 60 frames in Launch Bay and measures 60 frames in each of the nine other locations (540 total), covering one full press cycle including warm-up. The printed checksum covers cube transforms, shape IDs, press position and lines across both warm-up and measurement. The run fails on mismatched states or a resize.
 
 Timing spans acquisition, simulation, drawing, submit, present and a blocking device poll. These serialized wall times exclude event loop delays, startup, audio and scanout. They include any presentation backpressure. No explicit sleep or FPS limit. The benchmark prefers Immediate, then Mailbox, then FIFO. Play uses FIFO. The initial filled rows may clear in warm-up. These numbers sample ongoing pile activity. Fixed order can introduce thermal and scheduler bias. Repeat several times at the same size, power profile and refresh rate.
 
