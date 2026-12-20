@@ -377,8 +377,15 @@ impl Sim {
         (STROKE as f32 / (1. + 0.08 * (u8::from(self.mods[2]) + u8::from(self.mods[9])) as f32))
             .round() as u32
     }
+    fn scrap_count(&self) -> usize {
+        // The press and an airborne Demolition charge occupy no scrap slots.
+        self.bodies.len() - 1 - usize::from(self.bomb.is_some())
+    }
+    fn fits_shipment(&self) -> bool {
+        self.scrap_count() + 4 <= LIMIT
+    }
     fn load(&self) -> Load {
-        let count = self.bodies.len() - 1 - usize::from(self.bomb.is_some());
+        let count = self.scrap_count();
         let limit = load_limit(self.mods[0]);
         if count > limit + 16 {
             Load::Critical
@@ -639,7 +646,7 @@ impl Sim {
             && !self.over
             && self.overtime_since.is_none()
             && self.quota_since.is_none()
-            && self.bodies.len() - 1 + 4 <= LIMIT
+            && self.fits_shipment()
     }
     pub fn scene(&self) -> Scene {
         self.render_scene(1.)
@@ -873,7 +880,7 @@ impl Sim {
             } else {
                 0
             };
-            self.over = self.bodies.len() - 1 + 4 > LIMIT
+            self.over = !self.fits_shipment()
                 || (!self.fixture
                     && (self.grace >= 840 || self.remaining == 0 || self.funds >= self.target()));
             if self.over && self.funds < self.target() {
@@ -912,7 +919,7 @@ impl Sim {
             return self.elapsed - start > 4 * 120
                 || (self.last_full_advance > start && self.cargo_at_rest());
         }
-        if self.bodies.len() - 1 + 4 > LIMIT {
+        if !self.fits_shipment() {
             return true;
         }
 
@@ -1371,6 +1378,39 @@ mod tests {
             }
         }
         panic!("shipment never landed")
+    }
+
+    #[test]
+    fn demolition_can_rescue_the_last_available_shipment() {
+        for count in [LIMIT - 4, LIMIT - 3] {
+            let mut s = Sim::empty(140);
+            for i in 0..count {
+                s.spawn(
+                    vector![
+                        1260. - (i % 10) as f32 * CELL,
+                        700. - (i / 10) as f32 * CELL
+                    ],
+                    Vector::zeros(),
+                    1,
+                );
+            }
+            s.toggle_bomb().unwrap();
+            if count > LIMIT - 4 {
+                assert!(!s.ready());
+                s.step();
+                assert!(s.over);
+                continue;
+            }
+            s.fire().unwrap();
+            s.step();
+            assert!(s.bomb.is_some() && !s.over, "the bomb counted as scrap");
+            assert!((0..300).any(|_| s
+                .step()
+                .iter()
+                .any(|event| matches!(event, Event::Blast(..)))));
+            assert!(s.bomb.is_none() && !s.over);
+            assert!(s.scene().blocks.len() < count);
+        }
     }
 
     #[test]
