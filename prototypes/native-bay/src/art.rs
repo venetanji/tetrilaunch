@@ -6,6 +6,9 @@ use furnace::Furnace;
 #[path = "junk.rs"]
 mod junk;
 pub use belt::control_at;
+#[path = "ui.rs"]
+mod ui;
+pub use ui::{menu_click, menu_key};
 
 use crate::{
     model::{Beat, Event, Scene, View},
@@ -263,14 +266,23 @@ impl Art {
         b.plant(scene);
         b.rack(
             scene,
+            view.session.is_some(),
             if view.paused || scene.over {
                 None
             } else {
                 view.hovered
             },
         );
+        if let Some(s) = view
+            .session
+            .filter(|s| s.phase == crate::session::Phase::Playing)
+        {
+            b.run_plate(scene, s.run, view);
+        }
         if let Some(draft) = view.draft {
             b.setup(draft);
+        } else if let Some(s) = view.session.filter(|_| scene.over && !view.paused) {
+            b.station(s, scene, view);
         } else if view.paused || scene.over {
             b.overlay(scene, view);
         }
@@ -573,7 +585,9 @@ impl Batch {
     }
     fn overlay(&mut self, s: &Scene, v: &View) {
         self.shape([640., 360., 1280., 720.], NAVY, 0.).color[3] = 190;
-        let title = if s.won {
+        let title = if v.paused && v.session.is_some() {
+            "PAUSED"
+        } else if s.won {
             "TARGET MET"
         } else if s.over {
             if s.seconds == 0 {
@@ -589,7 +603,15 @@ impl Batch {
         let accent = if s.over && !s.won { HOT } else { COOL };
         self.casing(640., 360., 620., 348.);
         self.text(640. - 20. * title.len() as f32, 218., 40., accent, title);
-        let rows = if s.over {
+        let rows = if v.session.is_some() {
+            [
+                "MOUSE AIM        CLICK / SPACE FIRE".into(),
+                "Q / E ROTATE     R RETRY BAY".into(),
+                "TAB PRACTICE     ESC EXIT".into(),
+                "M MUSIC          F FX".into(),
+                "LEFT / RIGHT     CHOOSE OR REFIT".into(),
+            ]
+        } else if s.over {
             [
                 format!("FUNDS   ${} / ${}", s.funds, s.target),
                 format!("LINES   {}     SCRAP   {}", s.lines, s.scrap),
@@ -620,7 +642,11 @@ impl Batch {
             self.condensed(380., 286. + i as f32 * 31., 14., 16., WHITE, row);
         }
         self.rect(640., 452., 524., 2., STEEL);
-        let action = if s.over { "R RESTART" } else { "P RESUME" };
+        let action = if s.over && v.session.is_none() {
+            "R RESTART"
+        } else {
+            "P RESUME"
+        };
         self.text(640. - 11. * action.len() as f32, 477., 22., accent, action);
     }
 
@@ -705,7 +731,12 @@ impl Batch {
             22.,
             30.,
             cash,
-            &(s.funds.max(0) / s.cost.max(1)).to_string(),
+            &if s.settling {
+                0
+            } else {
+                s.funds.max(0) / s.cost.max(1)
+            }
+            .to_string(),
         );
         self.gauge(
             46.,
@@ -715,8 +746,12 @@ impl Batch {
             s.funds as f32 / s.target.max(1) as f32,
             cash,
         );
-        self.condensed(371., 472., 12., 14., LABEL, "COST");
-        self.condensed(493., 472., 14., 16., GOLD, &format!("${}", s.cost));
+        if s.settling {
+            self.condensed(371., 472., 14., 16., GOLD, "SETTLING");
+        } else {
+            self.condensed(371., 472., 12., 14., LABEL, "COST");
+            self.condensed(493., 472., 14., 16., GOLD, &format!("${}", s.cost));
+        }
 
         let payout = s.row_pay;
         self.condensed(46., 513., 12., 14., LABEL, "BASE");

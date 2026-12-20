@@ -238,6 +238,9 @@ impl Effects {
             (Cue::TimeUp, fx!("timeUp"), 1., 1.),
             (Cue::Broke, fx!("broke"), 1., 1.),
             (Cue::Snap, fx!("bondBreak2"), 0.52, 0.88),
+            (Cue::Pick, fx!("uiClick"), 0.55, 1.),
+            (Cue::Accept, fx!("transactionConfirm"), 0.7, 1.),
+            (Cue::Mount, fx!("systemMount"), 0.8, 1.),
             (Cue::Overload, fx!("incinerate"), 0.86, 0.72),
         ];
         let mut voices = Vec::with_capacity(bank.len());
@@ -445,7 +448,7 @@ mod tests {
     fn shipped_effects_decode_overlap_and_expire() {
         let mut effects = Effects::load(48000).unwrap();
         let bits = effects.voices.iter().fold(0, |bits, v| bits | v.cue.bit());
-        assert_eq!(bits.count_ones(), 16);
+        assert_eq!(bits.count_ones(), 19);
         assert!(effects
             .voices
             .iter()

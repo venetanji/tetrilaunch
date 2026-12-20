@@ -72,7 +72,7 @@ impl Batch {
         self.sprite([53., 334., 90., 90.], [352, 360, 64, 64], 0.);
     }
 
-    pub(super) fn rack(&mut self, s: &Scene, hovered: Option<usize>) {
+    pub(super) fn rack(&mut self, s: &Scene, campaign: bool, hovered: Option<usize>) {
         let y = RACK_Y;
         self.rect(300., y, 534., 54., NAVY);
         self.rect(300., y + 1., 530., 48., RECESS);
@@ -80,6 +80,14 @@ impl Batch {
             self.rect(x, y, 2., 32., EDGE);
         }
         for (i, (&x, &(bits, hint))) in CENTERS.iter().zip(&ICONS).enumerate() {
+            if campaign && (i == 3 || i == 4) {
+                continue;
+            }
+            let hint = if campaign && i == 0 {
+                "TAB  PRACTICE"
+            } else {
+                hint
+            };
             let selected = hovered == Some(i);
             let armed = i == 4 && s.active == 1;
             let stock = match i {
@@ -116,7 +124,7 @@ impl Batch {
         let draft = build.mods;
         self.shape([640., 360., 1280., 720.], NAVY, 0.).color[3] = 198;
         self.casing(640., 360., 1020., 562.);
-        self.text(178., 117., 28., WHITE, "RUN BUILD");
+        self.text(178., 117., 28., WHITE, "PRACTICE");
         let economy = crate::sim::Economy::for_tier(build.tier);
         self.condensed(
             525.,
@@ -163,6 +171,7 @@ impl Batch {
             );
         }
         self.condensed(178., 578., 14., 16., LABEL, "ESC  CANCEL");
-        self.condensed(827., 578., 14., 16., COOL, "ENTER  RESTART BAY");
+        self.condensed(477., 578., 14., 16., GOLD, "N  NEW SHIFT");
+        self.condensed(830., 578., 14., 16., COOL, "ENTER  PRACTICE");
     }
 }

@@ -717,7 +717,9 @@ impl Sim {
                     .map_or_else(|| Self::take(&mut seed), Bag::draw)
             }),
             press_x: pose(self.press, &self.bodies[self.press]).x + PRESS_WIDTH * 0.5,
-            warning: self.tick <= self.dwell(),
+            // A continuous press warns during the end of retraction.
+            warning: self.tick <= self.dwell()
+                || (self.config.is_some() && self.tick + WARN >= 2 * self.stroke()),
             pressing: self.pressing(),
             blocks,
             serial: self.serial,
@@ -1208,6 +1210,24 @@ mod tests {
         sim.step();
         assert!(sim.over && !sim.scene().won);
         assert_eq!(time_up, 1);
+    }
+
+    #[test]
+    fn continuous_press_warns_before_reversing() {
+        let mut sim = Sim::from_config(140, &crate::rules::derive(1, 1, 0, 0, 0));
+        let warn = 2 * sim.stroke() - WARN;
+        for _ in 0..warn - 1 {
+            sim.step();
+        }
+        assert!(!sim.scene().warning);
+        sim.step();
+        assert!(sim.scene().warning);
+        assert!(!sim.scene().pressing);
+        for _ in 0..=WARN {
+            sim.step();
+        }
+        assert!(sim.scene().pressing);
+        assert!(!sim.scene().warning);
     }
 
     #[test]

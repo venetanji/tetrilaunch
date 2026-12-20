@@ -1,10 +1,16 @@
 mod art;
 mod audio;
 mod bench;
+mod draft;
 mod model;
+mod refit;
+mod rules;
+mod run;
+mod session;
 mod sim;
 
 use model::*;
+use session::{Action, Phase, Session};
 use std::{collections::HashSet, sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
@@ -17,6 +23,22 @@ use winit::{
 
 const STEP: f64 = 1. / 120.;
 const SEED: u64 = 140;
+
+fn shift_seed() -> u32 {
+    let mut args = std::env::args();
+    let seed = if args.any(|s| s == "--seed") {
+        args.next()
+            .and_then(|n| n.parse().ok())
+            .expect("--seed requires a 32-bit unsigned integer")
+    } else {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u32
+    };
+    eprintln!("Shift seed {seed}");
+    seed
+}
 
 pub struct GpuFrame<'a> {
     pub device: &'a wgpu::Device,
@@ -159,7 +181,13 @@ fn button(x: f32, y: f32, building: bool) -> Option<Key> {
             return Some(DIGITS[i]);
         }
         if (562.0..625.).contains(&y) && (154.0..1126.).contains(&x) {
-            return Some(if x < 640. { Key::Escape } else { Key::Enter });
+            return Some(if x < 455. {
+                Key::Escape
+            } else if x < 790. {
+                Key::KeyN
+            } else {
+                Key::Enter
+            });
         }
         return None;
     }
@@ -184,19 +212,31 @@ struct Game {
     events: Vec<Event>,
     last: Instant,
     carry: f64,
+    started: bool,
+    block_click_until: Instant,
     held: HashSet<Key>,
 }
 impl Game {
     fn new() -> Self {
+        let session =
+            (!std::env::args().any(|a| a == "--practice")).then(|| Session::new(shift_seed()));
         Self {
             build: Build {
                 mods: [false; 10],
                 tier: sim::DEFAULT_TIER,
             },
             was_paused: false,
-            sim: sim::Sim::configured(SEED, [false; 10], sim::DEFAULT_TIER),
+            started: session.is_none(),
+            block_click_until: Instant::now(),
+            sim: if let Some(s) = session {
+                sim::Sim::from_config(s.run.seed, &s.run.config())
+            } else {
+                sim::Sim::configured(SEED, [false; 10], sim::DEFAULT_TIER)
+            },
             audio: audio::Audio::new(),
             view: View {
+                session,
+                pointer: None,
                 hovered: None,
                 draft: None,
                 paused: false,
@@ -212,13 +252,45 @@ impl Game {
         }
     }
     fn restart(&mut self, display: &mut Display) {
-        self.sim = sim::Sim::configured(SEED, self.build.mods, self.build.tier);
+        self.sim = if let Some(s) = self.view.session {
+            sim::Sim::from_config(s.run.seed, &s.run.config())
+        } else {
+            sim::Sim::configured(SEED, self.build.mods, self.build.tier)
+        };
+        self.started = self.view.session.is_none();
+        self.view.hovered = None;
+        self.view.pointer = None;
+        self.block_click_until = Instant::now() + std::time::Duration::from_millis(280);
         self.events.clear();
         self.carry = 0.;
         self.view.time = 0.;
         self.view.draft = None;
         display.art.reset();
         self.pause(false);
+    }
+    fn intermission(&self) -> bool {
+        self.view.session.is_some_and(|s| s.phase != Phase::Playing)
+    }
+    fn choose(&mut self, action: Action, d: &mut Display) {
+        let Some(s) = &mut self.view.session else {
+            return;
+        };
+        let old = s.phase;
+        let launch = s.dispatch(action, self.view.time);
+        if launch {
+            if action == Action::New {
+                s.run.seed = shift_seed();
+            }
+            self.restart(d);
+        } else if old == s.phase {
+            return;
+        }
+        let cue = match (old, action) {
+            (Phase::Refit(1..), Action::Confirm) => Cue::Mount,
+            (_, Action::Confirm | Action::New | Action::Retry) => Cue::Accept,
+            _ => Cue::Pick,
+        };
+        self.events.push(Event::Sound(cue));
     }
     fn action(&mut self, k: Key, d: &mut Display, el: &ActiveEventLoop) {
         use Key::*;
@@ -227,6 +299,10 @@ impl Game {
                 Escape | Tab => {
                     self.view.draft = None;
                     self.pause(self.was_paused);
+                }
+                KeyN => {
+                    self.view.session = Some(Session::new(shift_seed()));
+                    self.restart(d);
                 }
                 ArrowLeft | ArrowRight => {
                     draft.tier = if k == ArrowLeft {
@@ -237,6 +313,7 @@ impl Game {
                     self.view.draft = Some(draft);
                 }
                 Enter => {
+                    self.view.session = None;
                     self.build = draft;
                     self.restart(d);
                 }
@@ -264,6 +341,13 @@ impl Game {
             KeyP => self.pause(!self.view.paused),
             KeyF => self.view.fx = !self.view.fx,
             KeyM => self.view.muted = !self.view.muted,
+            _ if self.intermission() => {
+                if !self.view.paused {
+                    if let Some(action) = art::menu_key(self.view.session.unwrap().phase, k) {
+                        self.choose(action, d);
+                    }
+                }
+            }
             KeyR => self.restart(d),
             _ if self.view.paused => (),
             Space => self.fire(),
@@ -273,14 +357,17 @@ impl Game {
                     self.sim.rotate()
                 }
             }
-            KeyX => self.events.extend(self.sim.toggle_bomb()),
-            KeyB => self.events.extend(self.sim.bond()),
+            KeyX if self.view.session.is_none() => self.events.extend(self.sim.toggle_bomb()),
+            KeyB if self.view.session.is_none() => self.events.extend(self.sim.bond()),
             _ => (),
         }
     }
     fn fire(&mut self) {
-        if !self.view.paused {
-            self.events.extend(self.sim.fire());
+        if !self.view.paused && !self.intermission() {
+            if let Some(event) = self.sim.fire() {
+                self.started = true;
+                self.events.push(event);
+            }
         }
     }
     fn pause(&mut self, paused: bool) {
@@ -297,10 +384,14 @@ impl Game {
             let angle = down(Key::ArrowDown) - down(Key::ArrowUp);
             let power = down(Key::ArrowRight) - down(Key::ArrowLeft);
             while self.carry >= STEP {
-                if angle != 0. || power != 0. {
-                    self.sim.trim(angle * 0.0175, power * 0.01);
+                if !self.intermission() {
+                    if angle != 0. || power != 0. {
+                        self.sim.trim(angle * 0.0175, power * 0.01);
+                    }
+                    if self.started {
+                        self.events.extend(self.sim.step());
+                    }
                 }
-                self.events.extend(self.sim.step());
                 self.view.time += STEP as f32;
                 self.carry -= STEP;
             }
@@ -310,6 +401,14 @@ impl Game {
             .audio
             .update(self.view.paused, self.view.muted, &self.events);
         let scene = self.sim.render_scene((self.carry / STEP) as f32);
+        if scene.over && !self.intermission() {
+            if let Some(s) = &mut self.view.session {
+                s.observe(&scene, self.view.time);
+                self.held.clear();
+                self.view.pointer = None;
+                self.block_click_until = now + std::time::Duration::from_millis(280);
+            }
+        }
         display.draw(frame, &scene, &self.view, &self.events);
         self.events.clear();
     }
@@ -380,6 +479,7 @@ impl ApplicationHandler for App {
                 }
                 self.inside = false;
                 g.view.hovered = None;
+                g.view.pointer = None;
                 self.suspended = s.width == 0 || s.height == 0;
                 if !self.suspended {
                     d.config.width = s.width;
@@ -411,8 +511,10 @@ impl ApplicationHandler for App {
                 let py = (position.y as f32 - y) * 720. / h;
                 self.inside = (0.0..=1280.).contains(&px) && (0.0..=720.).contains(&py);
                 self.cursor = [px, py];
+                g.view.pointer = Some([px, py]);
                 g.view.hovered = art::control_at(px, py);
                 if self.inside
+                    && !g.intermission()
                     && !g.view.paused
                     && !on_console(px, py)
                     && button(px, py, false).is_none()
@@ -423,6 +525,7 @@ impl ApplicationHandler for App {
             WindowEvent::CursorLeft { .. } => {
                 self.inside = false;
                 g.view.hovered = None;
+                g.view.pointer = None;
             }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
@@ -430,7 +533,19 @@ impl ApplicationHandler for App {
                 ..
             } if self.inside => {
                 let [x, y] = self.cursor;
-                if let Some(key) = button(x, y, g.view.draft.is_some()) {
+                if Instant::now() < g.block_click_until {
+                    return;
+                }
+                if g.view.draft.is_none() && g.intermission() {
+                    if g.view.paused {
+                        g.pause(false);
+                    } else if let Some(action) =
+                        art::menu_click(g.view.session.unwrap().phase, x, y)
+                    {
+                        g.choose(action, d);
+                    }
+                    d.window.request_redraw();
+                } else if let Some(key) = button(x, y, g.view.draft.is_some()) {
                     g.action(key, d, el);
                     d.window.request_redraw();
                 } else if !on_console(x, y) {

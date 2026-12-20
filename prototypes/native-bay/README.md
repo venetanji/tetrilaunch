@@ -1,31 +1,51 @@
 # Tetrilaunch · Dusk Terminal
 
-An offline Rust prototype for a single bay. Play starts with an empty floor on **Tier 5**. Aim above the advancing press at a low spot in the pile. Fill every marked slot in a row before the press retreats. Open **Build** with Tab and use Left or Right to try tiers 1–10. Enter starts a fresh run at that tier.
+An offline Rust playtest of the first four bays in **Tier 1**. Aim at a low spot over the striped piston. Fill a row across the marked slots during its advance. Your first shot starts the press and the three-minute clock. Reach the dollar target to sell the bay.
+
+| Bay | Quota | Base row with Reactor I |
+| --- | ---: | ---: |
+| Launch Bay | $1,080 | $115 |
+| Cargo Dock | $1,260 | $125 |
+| Freight Yard | $1,440 | $135 |
+| Assembly Line | $1,620 | $145 |
+
+Start with $220, $20 launches and a mounted Reactor I. You earn two scrap per row and ten per sale. Up to $150 above quota carries into the next bay. Each sale before Assembly Line adds a permanent hazard. Repeated Fuel Levies add a cumulative $1, $2, then $4 per shot. Repeated Shift Cuts remove a cumulative 1, 3, then 6 seconds.
+
+After Freight Yard, spend 35 scrap on Reactor II and optionally another 55 on III. Each step adds $60 starting funds and $15 per row. Check the quote, install or skip, then pick the last hazard. Assembly Line adds gusts. A final shot can still pay out after time expires. If funds run short, the press has time to rescue the bay after the pile settles.
+
+Each new shift gets a fresh seed. Use `--seed 140` to replay the test sequence. The shift ends after Assembly Line. Progress lives in memory only.
 
 | Action | Input |
 | --- | --- |
 | Aim through a point | Move the mouse |
 | Trim elevation / power | Up and Down / Left and Right |
 | Rotate either way | Q / E |
-| Bond Breaker / arm Demolition | B / X |
+| Select Fuel Levy / Shift Cut | 1 / 2 or Left / Right, then Enter |
+| Stage / undo an upgrade | + / - or Right / Left, then Enter to install or skip |
+| Retry current bay with the same seed and equipment | R during play or Enter after loss |
+| Start a new shift | Tab then N, or Enter after completing a shift |
+| Bond Breaker / arm Demolition in practice | B / X |
 | Fullscreen | F11 or the four corners icon |
-| Change this run | Tab or click the wrench, toggle with 1–9 and 0 or click, Enter restarts with choices, Esc cancels |
+| Practice setup | Tab or click the wrench, toggle with 1–9 and 0 or click, Enter leaves the shift for practice, Esc cancels |
 | Fire when ready | Left click or Space |
 | Pause or resume | P (focus loss pauses) |
-| Reset the pile and sequence, keeping music position | R |
 | Toggle the music-driven sky and impact effects | F |
 | Mute while playback advances | M |
 | Quit | Esc |
 
 The dotted line predicts the center in free flight. Short steel plates with brass rivets show which items are still connected. Short shots fall into the factory intake or settle behind the press. Loft pieces over the striped hydraulic press. Its face advances from x=800 to x=960, compressing 12 open columns into 8, then retracts. The direction indicator warns before each stroke. The press moves independently of music, even with FX disabled.
 
-The console shows power, funds, time, affordable launches, cost, base row payout, chain and bay load. Hover an icon to see its shortcut. The end screen shows scrap earned. The ring around the loaded shipment turns red during a congested reload. The NEXT feed holds two shipments. The lower one enters the cannon first. Each shipment joins four pieces of junk along shared edges. Light impacts leave them connected. A hard hit can shear individual joints, and the advancing press breaks joints at its face. Open the build rack to select Bay Extension, Launcher Coils, Press Hydraulics, Loader Magazine or Reactor Output and the five numeric notches (target, levy, time, wind and sweeper). These apply for the bay and persist through R until changed. The single-bay prototype uses one rung per choice. It omits material contracts, workshop progression and later bays.
+The console shows power, funds, time, affordable launches, cost, base row payout, chain and bay load. Hover an icon to see its shortcut. The shift receipt shows scrap earned. The ring around the loaded shipment turns red during a congested reload. The NEXT feed holds two shipments. The lower one enters the cannon first. Each shipment joins four pieces of junk along shared edges. Light impacts leave them connected. A hard hit can shear individual joints, and the advancing press breaks joints at its face.
+
+## Single-bay practice
+
+Use `--practice` to open the original Tier 5 setup directly. Use Left or Right in the practice rack to try tiers 1–10. Select Bay Extension, Launcher Coils, Press Hydraulics, Loader Magazine or Reactor Output and the five numeric notches (target, levy, time, wind and sweeper). These apply for the bay and persist through R until changed. Practice uses one rung per choice.
 
 Two Bond Breaker and three Demolition charges are stocked for testing. B breaks joints in the settled pile, then shakes and straightens the items. X arms a paid blast shot that preserves the queue. Press X again to disarm.
 
 The upper piston lamp pulses with the beat when FX are on. The two outer lamps turn white before a stroke. The load gauge counts live junk, including airborne pieces. A band of furnace light follows the height of stacked scrap in front of the press. It cools after clears and brightens to red on overload. F disables the animation and leaves the gauge visible.
 
-## Pressure and timing
+### Practice pressure and timing
 
 On Tier 5, start with $192 and reach $1,224 in 2:44. Losing a cube costs $12 and breaks the chain. You have seven seconds to recover if the next shot is unaffordable. The run ends at the target, at timeout, after that rescue window expires or when the next shipment would exceed capacity.
 
@@ -39,7 +59,7 @@ Crossing either threshold upward resets the chain. Bay Extension raises both thr
 
 A row starts at $100. A landing within 100 ms of a clear earns **Excellent** ($150), and a landing in the same half-cycle earns **Good** ($120). Both require a clean bay and the latest shipment in the row or resting directly on it. **Swept** pays $100. A row waiting three or more full advances since its closing landing earns **Lucky** ($70). Effects show each row's final payment after the chain or congestion adjustment.
 
-## How Bay 1 maps to the native prototype
+## Reference and tests
 
 Reference files under `app/src/game` at staging `18b5bcf`. The native simulation runs at 120 Hz.
 
@@ -50,9 +70,11 @@ Reference files under `app/src/game` at staging `18b5bcf`. The native simulation
 | `lineClear.ts` · `zoneGrid`, `settleZoneCubes`, `updateLineClear` | `slots`, `Sim::settle` | Advance only, changing row width, one slow aligned item per slot, limited to rows within reach. |
 | `lineClear.ts` · `stampLandings`, `newestLanding`, `rowClaim`, `grades.ts`, `level.ts` · `payoutMult` | `grades.rs`, `Load::pay`, `Sim::step` | First slow tick, press half-cycle, impact assists, per-row grading, chain and pre-clear load. |
 
-The native bay retains Rapier contacts, a 0.4 s press warning, seeded independent piece draws, test charges and the seven-second rescue window. Demolition has no salvage refund. Later bays, material rules, campaign progression, saves, Steam and controller bindings remain outside this experiment.
+Practice retains independent piece draws, a 0.4 s press warning, test charges and a seven-second rescue window. Demolition has no salvage refund. The shift uses the original seeded seven-bag sequence, continuous press motion, bay-specific weather and no free charges. Rapier uses impact impulses scaled by the original joint stretch ratios. Contact outcomes differ from Matter. Later bays, material rules, saves, Steam and controller bindings remain outside this playtest.
 
-Run `cargo test --release --locked balance_sweep -- --ignored --nocapture` for 240 full simulations. Each policy fires whenever ready with stock equipment on seeds 1–15 and 140 (the playable seed). Fixed aim repeats the opening shot. Random aim samples the bay with rotations. Pile-aware aim targets the least occupied adjacent column pair after the opener. These are bot wins out of 16, not estimates of human success.
+From `app/`, run `./node_modules/.bin/tsx sim/native-reference.ts > /tmp/native-reference.json` for 200 bare and stock cases from the original rules. From the native crate, run `cargo test --release --locked first_shift_playthrough -- --ignored --nocapture` to play four bays through the simulator, take three levies and install Reactor II with earned scrap. The run uses seed 140 and aims at gaps. It does not grant money, scrap or clears.
+
+Run `cargo test --release --locked balance_sweep -- --ignored --nocapture` for 240 practice simulations. Each policy fires whenever ready with stock equipment on seeds 1–15 and 140 (the playable seed). Fixed aim repeats the opening shot. Random aim samples the bay with rotations. Pile-aware aim targets the least occupied adjacent column pair after the opener. These are bot wins out of 16, not estimates of human success.
 
 | Tier | Fixed | Random | Pile-aware |
 | --- | ---: | ---: | ---: |
@@ -73,7 +95,7 @@ Extract the entire archive. The binary contains the shaders, font, sprite sheet,
 
 ## Build from this checkout
 
-Install Rust 1.90.0 with rustup. Build inside `prototypes/native-bay`. The 16 source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and ALSA development files (Debian packages `build-essential pkg-config libasound2-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
+Install Rust 1.90.0 with rustup. Build inside `prototypes/native-bay`. The 19 source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and ALSA development files (Debian packages `build-essential pkg-config libasound2-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
 
 ```sh
 cargo fmt --check
@@ -96,8 +118,8 @@ The cross-built binary lands under `target/x86_64-pc-windows-gnu/release/`. No p
 
 - The renderer interpolates cargo, bomb and press poses between fixed ticks. This keeps motion smooth on a 144 Hz screen without changing collision timing or aiming. The simulation uses Rapier 2D for rounded contacts, angular impulses, friction and sleeping under a hard 160-cube budget. It runs at 120 Hz, with up to 100 ms of elapsed time admitted per redraw. The launcher, 40 px cells, 1280 × 720 world and velocity range follow the shipping cannon and engine.
 - winit feeds pointer positions through the same letterbox as the wgpu renderer. An instanced quad pipeline draws the sky, tiles, glyphs, rails and bursts. The shader uses local coordinates for rotating faces. Game events reach the renderer and mixer only after simulation decisions.
-- The sky uses a 640×360 pixel grid with fixed dithering. The 640×456 RGBA sheet in `assets/scrapyard.png` holds the yard above sixteen 24×24 scrap sprites and the machinery. It is decoded once. Previews, airborne loads and loose items use the same integer texels. All seven shapes cycle through four salvage families, advancing only when a regular shipment fires. Motion and aiming stay at full precision.
-- CPAL drives a native output stream. Symphonia decodes Fire inside and 15 one-shots at startup. Cues cover firing, reload, contact, joint snaps, overload, compactor travel and impact, loss, clear, Bond Breaker, arming and disarming (lower pitch), explosion, low time, timeout and insolvency. Different cues can overlap. The audio callback only mixes active effects with the music.
+- The sky uses a 640×360 pixel grid with fixed dithering. The 640×456 RGBA sheet in `assets/scrapyard.png` holds the yard above sixteen 24×24 scrap sprites and the machinery. The BFL Studio artwork in `assets/refit.png` adds four poses each for Reactor Output, Fuel Levy and Shift Cut. The two sheets are decoded once into one texture. Previews, airborne loads and loose items use the same integer texels. All seven shapes cycle through four salvage families, advancing only when a regular shipment fires. Motion and aiming stay at full precision.
+- CPAL drives a native output stream. Symphonia decodes Fire inside and 18 one-shots at startup. Cues cover firing, reload, contact, joint snaps, overload, compactor travel and impact, loss, clear, Bond Breaker, arming and disarming (lower pitch), explosion, low time, timeout, insolvency, selection, confirmation and installation. Different cues can overlap. The audio callback only mixes active effects with the music.
 - The rails stay still. Three sine waves behind the guide follow the music over eight and sixteen beats. A 1.6-second triangular window measures the recording’s RMS level at startup. Its 5th and 95th percentiles set the quiet blue and intense coral ends of the palette, wave height and sunset position. Playback frames adjusted for device queue latency drive the sky, with 85 ms of smoothing between audio callbacks. Pause freezes it, mute keeps it moving, and disabling FX or losing audio leaves the static sunset.
 - Fire inside is 193.600 seconds at 44.1 kHz. A 12 kHz mono check with 40 ms Hann windows and 2 ms hops found high-band spectral flux peaks spaced 428 ms apart. Folded at 140 BPM, the strongest high-band onset was around +150 ms in all three segments (0–60, 60–120, 120–end). The +147 ms cue leads that peak by about 3 ms. Device latency still needs listening tests.
 

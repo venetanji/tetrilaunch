@@ -50,6 +50,8 @@ impl Trial {
             texture,
             &scene,
             &View {
+                session: None,
+                pointer: None,
                 draft: None,
                 hovered: None,
                 beat,

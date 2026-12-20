@@ -32,6 +32,9 @@ pub enum Cue {
     Broke,
     Snap,
     Overload,
+    Pick,
+    Mount,
+    Accept,
 }
 pub struct Block {
     pub slow: bool,
@@ -75,6 +78,7 @@ pub struct Scene {
     pub ready: bool,
     pub rotation: u8,
     pub next: u8,
+    pub settling: bool,
     pub over: bool,
 }
 #[derive(Default, Clone, Copy)]
@@ -90,6 +94,8 @@ pub struct Build {
     pub mods: [bool; 10],
 }
 pub struct View {
+    pub session: Option<crate::session::Session>,
+    pub pointer: Option<[f32; 2]>,
     pub hovered: Option<usize>,
     pub draft: Option<Build>,
     pub beat: Beat,

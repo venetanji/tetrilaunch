@@ -12,6 +12,21 @@ fn decode() -> Vec<u8> {
         (frame.width, frame.height, frame.color_type),
         (640, 456, png::ColorType::Rgba)
     );
+    // The three four-pose UI strips share the gameplay texture and draw call.
+    let bytes = include_bytes!("../assets/refit.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .unwrap();
+    let mut parts = vec![0; 576 * 48 * 4];
+    let frame = reader.next_frame(&mut parts).unwrap();
+    assert_eq!(
+        (frame.width, frame.height, frame.color_type),
+        (576, 48, png::ColorType::Rgba)
+    );
+    for row in parts.as_chunks::<{ 576 * 4 }>().0 {
+        rgba.extend_from_slice(row);
+        rgba.extend_from_slice(&[0; 64 * 4]);
+    }
     rgba
 }
 
@@ -27,7 +42,7 @@ pub(super) fn atlas(
             label: Some("Scrapyard"),
             size: wgpu::Extent3d {
                 width: 640,
-                height: 456,
+                height: 504,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -147,7 +162,7 @@ fn four_loads_per_shape_cover_the_sheet_and_survive_rotation() {
 #[test]
 fn cutouts_keep_dark_ink_along_transparency() {
     let pixels = decode();
-    let rgba = pixels.as_chunks::<4>().0;
+    let rgba = pixels[..640 * 456 * 4].as_chunks::<4>().0;
     for (i, &[r, g, b, a]) in rgba.iter().enumerate() {
         assert!(matches!(a, 0 | 255));
         if a == 0 || r.min(g).min(b) < 100 {
