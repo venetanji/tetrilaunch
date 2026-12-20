@@ -1,0 +1,123 @@
+use super::{Batch, Scene, GOLD, HOT};
+
+// Fourteen columns cover the widest configured bay. Only count slow
+// cargo supported from the floor, including an overhang one cell across.
+const COLS: usize = 14;
+#[derive(Default)]
+pub(super) struct Furnace {
+    height: [f32; COLS],
+    heat: f32,
+}
+impl Furnace {
+    pub(super) fn update(&mut self, scene: &Scene, dt: f32) {
+        let mut rows = [0u16; 9];
+        for b in &scene.blocks {
+            if b.slow
+                && b.x >= scene.press_x.max(720.)
+                && b.x < 1280.
+                && (360.0..720.).contains(&b.y)
+            {
+                rows[((b.y - 360.) / 40.) as usize] |= 1 << ((b.x - 720.) / 40.) as usize;
+            }
+        }
+        let mut supported = u16::MAX;
+        let mut target = [0.; COLS];
+        for (row, mask) in rows.into_iter().rev().enumerate() {
+            supported = mask & (supported | supported << 1 | supported >> 1);
+            if supported == 0 {
+                break;
+            }
+            for (col, h) in target.iter_mut().enumerate() {
+                if supported & (1 << col) != 0 && row > 0 {
+                    *h = 40. * (row + 1) as f32;
+                }
+            }
+        }
+        let ease = 1. - (-dt.max(0.) / 0.18).exp();
+        for (h, goal) in self.height.iter_mut().zip(target) {
+            *h += (goal - *h) * ease;
+        }
+        self.heat += (f32::from(scene.overloaded) - self.heat) * ease;
+    }
+
+    pub(super) fn draw(&self, b: &mut Batch, time: f32) {
+        // Edge heights are shared by adjacent strips. Keep the texture
+        // anchored in world space while a clear lowers the entire crest.
+        let mut left = 0.;
+        for (i, &h) in self.height.iter().enumerate() {
+            let x = 720. + 40. * i as f32;
+            let right = if i + 1 == COLS {
+                h
+            } else {
+                (h + self.height[i + 1]) * 0.5
+            };
+            let high = f32::max(left, right);
+            if high > 2. {
+                let span = (high + 64.).ceil();
+                let strip = b.shape([x + 20., 720. - span * 0.5, 40., span], HOT, 8.);
+                strip.style[3] = time;
+                strip.glyph = [left.to_bits(), right.to_bits()];
+                // The shader reads normalized heat and the world column index.
+                strip.color = [(self.heat * 255.) as u8, i as u8, 0, 255];
+                for j in 0..3 {
+                    let seed = (3 * i + j) as f32;
+                    let t = (time * (0.67 + 0.12 * (seed * 2.3).sin()) + seed * 0.618).fract();
+                    let u = 0.5 + 0.35 * (seed * 4.1).sin();
+                    let y = 720. - (left + (right - left) * u) + 8. - t * (48. + self.heat * 44.);
+                    let px = x + u * 40. + (seed + t * 5.).sin() * 8.;
+                    let a = (high / 140.).min(1.) * (1. - t * t);
+                    let ink = if t < 0.55 { GOLD } else { HOT };
+                    b.shape(
+                        [px.round(), y.round(), 3., if j == 1 { 6. } else { 3. }],
+                        ink,
+                        0.,
+                    )
+                    .color[3] = (a * 235.) as u8;
+                }
+            }
+            left = right;
+        }
+    }
+}
+
+#[test]
+fn furnace_follows_supported_stacks_and_cools_after_a_clear() {
+    let mut f = Furnace::default();
+    let mut scene = Scene {
+        press_x: 800.,
+        ..Scene::default()
+    };
+    let block = |x, y, slow| crate::model::Block {
+        x,
+        y,
+        slow,
+        angle: 0.,
+        item: 0,
+        color: 0,
+    };
+    scene.blocks = vec![
+        block(1260., 700., true),
+        block(1260., 660., false), // falling onto the floor
+        block(1260., 620., true),  // no slow support yet
+        block(780., 700., true),   // behind the plate
+        block(780., 660., true),
+    ];
+    f.update(&scene, 1.);
+    assert_eq!(f.height, [0.; COLS]);
+    scene.blocks[1].slow = true;
+    scene.overloaded = true;
+    f.update(&scene, 1.);
+    assert!(f.height[13] > 119. && f.heat > 0.99);
+    assert_eq!(f.height[1], 0.);
+    let before = f.height;
+    scene.blocks.clear();
+    scene.overloaded = false;
+    f.update(&scene, 0.);
+    assert_eq!(f.height, before);
+    f.update(&scene, 0.1);
+    assert!(f.height[13] > 0. && f.height[13] < before[13]);
+    f.update(&scene, 1.);
+    let mut batch = Batch::default();
+    f.draw(&mut batch, 1.);
+    assert!(batch.0.is_empty());
+}
