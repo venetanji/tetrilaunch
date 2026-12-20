@@ -1,0 +1,17 @@
+[package]
+name="tetrilaunch-bay"
+version="0.1.0"
+edition="2021"
+publish=false
+
+[dependencies]
+wgpu="24"
+winit={version="0.30",default-features=false,features=["x11","rwh_06"]}
+bytemuck={version="1",features=["derive"]}
+pollster="0.4"
+rapier2d="0.23"
+cpal="0.15"
+symphonia={version="0.5",default-features=false,features=["mp3"]}
+font8x8="0.3"
+[profile.release]
+opt-level=2
