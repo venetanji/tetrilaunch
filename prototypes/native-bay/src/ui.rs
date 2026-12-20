@@ -392,3 +392,36 @@ fn receipt_hit_boxes_and_keys_agree() {
     assert_eq!(menu_click(Phase::Draft(None), 783., 553.), None);
     assert_eq!(menu_key(Phase::Draft(None), Key::Space), None);
 }
+
+#[test]
+fn receipt_clicks_stay_with_the_button_until_the_player_aims() {
+    use crate::{accept_pointer, LaunchClick, LaunchControl};
+    for (phase, area, action) in [
+        (Phase::Draft(Some(Hazard::Time)), GO, Action::Confirm),
+        (Phase::Lost, AGAIN, Action::Retry),
+        (Phase::Complete, AGAIN, Action::New),
+    ] {
+        let point = [area.0, area.1];
+        let guard = Some(LaunchClick {
+            control: LaunchControl::Campaign(phase, action),
+            point,
+        });
+        let mut delayed = guard;
+        // No deadline can re-arm an unmoved pointer, even with minor jitter.
+        assert!(!accept_pointer(&mut delayed, point));
+        assert!(!accept_pointer(&mut delayed, [point[0] + 1., point[1]]));
+        assert!(!accept_pointer(&mut delayed, point));
+
+        let mut immediate = guard;
+        assert!(accept_pointer(&mut immediate, [1180., 560.]));
+        assert!(accept_pointer(&mut immediate, point));
+        let mut aimed_inside = guard;
+        assert!(accept_pointer(
+            &mut aimed_inside,
+            [point[0] + 20., point[1]]
+        ));
+
+        // Keyboard confirmation did not use the pointer.
+        assert!(accept_pointer(&mut None, point));
+    }
+}

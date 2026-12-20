@@ -203,6 +203,48 @@ fn button(x: f32, y: f32, building: bool) -> Option<Key> {
     art::control_at(x, y).map(|i| keys[i])
 }
 
+// Keep the click that opened a bay associated with its original control until
+// the player leaves it or makes a visible aiming gesture. Time alone cannot
+// distinguish a second menu click from a shot.
+#[derive(Clone, Copy)]
+enum LaunchControl {
+    Campaign(Phase, Action),
+    Practice(Key),
+}
+#[derive(Clone, Copy)]
+struct LaunchClick {
+    control: LaunchControl,
+    point: [f32; 2],
+}
+impl LaunchClick {
+    fn still_on_control(self, [x, y]: [f32; 2]) -> bool {
+        let on_control = match self.control {
+            LaunchControl::Campaign(phase, action) => art::menu_click(phase, x, y) == Some(action),
+            LaunchControl::Practice(key) => button(x, y, true) == Some(key),
+        };
+        on_control && (x - self.point[0]).hypot(y - self.point[1]) < 8.
+    }
+}
+
+fn accept_pointer(launch: &mut Option<LaunchClick>, point: [f32; 2]) -> bool {
+    *launch = launch.filter(|click| click.still_on_control(point));
+    launch.is_none()
+}
+
+fn actionable_key(
+    held: &mut HashSet<Key>,
+    key: Key,
+    state: ElementState,
+    repeat: bool,
+    synthetic: bool,
+) -> bool {
+    if !state.is_pressed() {
+        held.remove(&key);
+        return false;
+    }
+    !synthetic && !repeat && held.insert(key)
+}
+
 struct Game {
     build: Build,
     was_paused: bool,
@@ -213,7 +255,8 @@ struct Game {
     last: Instant,
     carry: f64,
     started: bool,
-    block_click_until: Instant,
+    menu_clicks_after: Instant,
+    launch_click: Option<LaunchClick>,
     held: HashSet<Key>,
 }
 impl Game {
@@ -227,7 +270,8 @@ impl Game {
             },
             was_paused: false,
             started: session.is_none(),
-            block_click_until: Instant::now(),
+            menu_clicks_after: Instant::now(),
+            launch_click: None,
             sim: if let Some(s) = session {
                 sim::Sim::from_config(s.run.seed, &s.run.config())
             } else {
@@ -260,7 +304,7 @@ impl Game {
         self.started = self.view.session.is_none();
         self.view.hovered = None;
         self.view.pointer = None;
-        self.block_click_until = Instant::now() + std::time::Duration::from_millis(280);
+        self.launch_click = None;
         self.events.clear();
         self.carry = 0.;
         self.view.time = 0.;
@@ -386,6 +430,7 @@ impl Game {
             while self.carry >= STEP {
                 if !self.intermission() {
                     if angle != 0. || power != 0. {
+                        self.launch_click = None;
                         self.sim.trim(angle * 0.0175, power * 0.01);
                     }
                     if self.started {
@@ -406,7 +451,7 @@ impl Game {
                 s.observe(&scene, self.view.time);
                 self.held.clear();
                 self.view.pointer = None;
-                self.block_click_until = now + std::time::Duration::from_millis(280);
+                self.menu_clicks_after = now + std::time::Duration::from_millis(280);
             }
         }
         display.draw(frame, &scene, &self.view, &self.events);
@@ -490,18 +535,17 @@ impl ApplicationHandler for App {
                     g.pause(true);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
                 let PhysicalKey::Code(k) = event.physical_key else {
                     return;
                 };
-                if !event.state.is_pressed() {
-                    g.held.remove(&k);
+                if !actionable_key(&mut g.held, k, event.state, event.repeat, is_synthetic) {
                     return;
                 }
-                if event.repeat {
-                    return;
-                }
-                g.held.insert(k);
                 g.action(k, d, el);
                 d.window.request_redraw();
             }
@@ -511,9 +555,11 @@ impl ApplicationHandler for App {
                 let py = (position.y as f32 - y) * 720. / h;
                 self.inside = (0.0..=1280.).contains(&px) && (0.0..=720.).contains(&py);
                 self.cursor = [px, py];
+                let aimed = accept_pointer(&mut g.launch_click, self.cursor);
                 g.view.pointer = Some([px, py]);
                 g.view.hovered = art::control_at(px, py);
                 if self.inside
+                    && aimed
                     && !g.intermission()
                     && !g.view.paused
                     && !on_console(px, py)
@@ -523,6 +569,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorLeft { .. } => {
+                g.launch_click = None;
                 self.inside = false;
                 g.view.hovered = None;
                 g.view.pointer = None;
@@ -533,22 +580,45 @@ impl ApplicationHandler for App {
                 ..
             } if self.inside => {
                 let [x, y] = self.cursor;
-                if Instant::now() < g.block_click_until {
+                let receipt = g.view.draft.is_none() && g.intermission();
+                if !receipt
+                    && g.view.draft.is_none()
+                    && !accept_pointer(&mut g.launch_click, self.cursor)
+                {
                     return;
                 }
-                if g.view.draft.is_none() && g.intermission() {
+                if receipt {
+                    let phase = g.view.session.unwrap().phase;
+                    if Instant::now() < g.menu_clicks_after {
+                        return;
+                    }
                     if g.view.paused {
                         g.pause(false);
-                    } else if let Some(action) =
-                        art::menu_click(g.view.session.unwrap().phase, x, y)
-                    {
+                    } else if let Some(action) = art::menu_click(phase, x, y) {
                         g.choose(action, d);
+                        if !g.intermission() {
+                            g.launch_click = Some(LaunchClick {
+                                control: LaunchControl::Campaign(phase, action),
+                                point: self.cursor,
+                            });
+                        }
                     }
                     d.window.request_redraw();
                 } else if let Some(key) = button(x, y, g.view.draft.is_some()) {
+                    let from_workshop =
+                        g.view.draft.is_some() && matches!(key, Key::Enter | Key::KeyN);
                     g.action(key, d, el);
+                    if from_workshop {
+                        g.launch_click = Some(LaunchClick {
+                            control: LaunchControl::Practice(key),
+                            point: self.cursor,
+                        });
+                    }
                     d.window.request_redraw();
                 } else if !on_console(x, y) {
+                    if !g.started && g.view.pointer.is_none() {
+                        g.sim.aim(x, y);
+                    }
                     g.fire();
                 }
             }
@@ -634,4 +704,48 @@ fn pile_is_aimable_and_console_icons_are_clickable() {
     assert_eq!(button(1070., 130., true), Some(Key::ArrowRight));
     assert_eq!(button(1070., 130., false), None);
     assert_eq!(button(256., 586., false), None);
+}
+
+#[test]
+fn focus_replayed_keys_never_dispatch_and_their_releases_clear_held_state() {
+    let mut held = HashSet::new();
+    for key in [Key::Tab, Key::KeyP, Key::KeyR, Key::Space, Key::ArrowRight] {
+        assert!(!actionable_key(
+            &mut held,
+            key,
+            ElementState::Pressed,
+            false,
+            true
+        ));
+        assert!(!held.contains(&key));
+        assert!(actionable_key(
+            &mut held,
+            key,
+            ElementState::Pressed,
+            false,
+            false
+        ));
+        assert!(!actionable_key(
+            &mut held,
+            key,
+            ElementState::Pressed,
+            true,
+            false
+        ));
+        assert!(!actionable_key(
+            &mut held,
+            key,
+            ElementState::Released,
+            false,
+            true
+        ));
+        assert!(!held.contains(&key));
+        assert!(actionable_key(
+            &mut held,
+            key,
+            ElementState::Pressed,
+            false,
+            false
+        ));
+    }
 }

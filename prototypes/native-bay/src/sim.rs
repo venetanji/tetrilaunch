@@ -220,6 +220,7 @@ pub struct Sim {
     grace: u32,
     broke_since: Option<u32>,
     overtime_since: Option<u32>,
+    quota_since: Option<u32>,
     last_full_advance: u32,
     last_clear: u32,
     fixture: bool,
@@ -637,6 +638,7 @@ impl Sim {
             && self.funds >= self.cost()
             && !self.over
             && self.overtime_since.is_none()
+            && self.quota_since.is_none()
             && self.bodies.len() - 1 + 4 <= LIMIT
     }
     pub fn scene(&self) -> Scene {
@@ -711,7 +713,11 @@ impl Sim {
             chain: self.chain,
             reload: (self.since_shot as f32 / self.reload_ticks() as f32).min(1.),
             lost: self.lost,
-            won: !self.fixture && self.funds >= self.target(),
+            won: if self.config.is_some() {
+                self.over && self.quota_since.is_some()
+            } else {
+                !self.fixture && self.funds >= self.target()
+            },
             queue: std::array::from_fn(|_| {
                 bag.as_mut()
                     .map_or_else(|| Self::take(&mut seed), Bag::draw)
@@ -744,7 +750,7 @@ impl Sim {
             ready: self.ready(),
             next: self.next,
             rotation: self.rotation,
-            settling: self.overtime_since.is_some() && !self.over,
+            settling: !self.over && (self.overtime_since.is_some() || self.quota_since.is_some()),
             over: self.over,
         }
     }
@@ -896,7 +902,14 @@ impl Sim {
     }
 
     fn campaign_finished(&mut self, events: &mut Vec<Event>) -> bool {
-        if self.funds >= self.target() || self.bodies.len() - 1 + 4 > LIMIT {
+        if self.funds >= self.target() {
+            self.quota_since.get_or_insert(self.elapsed);
+        }
+        if let Some(start) = self.quota_since {
+            return self.elapsed - start > 4 * 120
+                || (self.last_full_advance > start && self.cargo_at_rest());
+        }
+        if self.bodies.len() - 1 + 4 > LIMIT {
             return true;
         }
 
@@ -1111,6 +1124,49 @@ impl Sim {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quota_waits_for_the_next_crush_and_keeps_its_income() {
+        let cfg = crate::rules::derive(1, 1, 0, 0, 0);
+        let mut sim = Sim::from_config(140, &cfg);
+        // Twelve slots span the opening bay. Only eight are needed at full
+        // advance. The upper row can sell only after the press narrows the bay.
+        for col in 0..12 {
+            sim.spawn(vector![1260. - col as f32 * CELL, 700.], Vector::zeros(), 0);
+            if col < 8 {
+                sim.spawn(vector![1260. - col as f32 * CELL, 660.], Vector::zeros(), 0);
+            }
+        }
+        sim.funds = cfg.target - 1;
+        sim.step();
+        let crossing = sim.scene();
+        assert_eq!(crossing.lines, 1);
+        assert!(crossing.settling && !crossing.over && !crossing.won);
+        assert!(sim.fire().is_none());
+        for _ in 0..=4 * 120 {
+            sim.step();
+        }
+        let paid = sim.scene();
+        assert!(paid.over && paid.won);
+        assert_eq!(paid.lines, 2);
+        assert!(paid.funds > crossing.funds);
+    }
+
+    #[test]
+    fn quota_stays_won_after_a_spill_in_the_settlement_window() {
+        let cfg = crate::rules::derive(1, 1, 0, 0, 0);
+        let mut sim = Sim::from_config(140, &cfg);
+        sim.funds = cfg.target;
+        sim.step();
+        assert!(sim.scene().settling);
+        sim.spawn(vector![400., 490.], Vector::zeros(), 0);
+        for _ in 0..=4 * 120 {
+            sim.step();
+        }
+        let scene = sim.scene();
+        assert_eq!((scene.lost, scene.funds), (1, cfg.target - cfg.fine));
+        assert!(scene.over && scene.won && !scene.settling);
+    }
+
     #[test]
     fn campaign_clock_keeps_the_last_paid_shipment_in_play() {
         let cfg = crate::rules::derive(1, 1, 0, 0, 0);
