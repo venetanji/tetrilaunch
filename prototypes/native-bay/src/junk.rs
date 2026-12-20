@@ -12,16 +12,16 @@ fn decode() -> Vec<u8> {
         (frame.width, frame.height, frame.color_type),
         (640, 456, png::ColorType::Rgba)
     );
-    // The three four-pose UI strips share the gameplay texture and draw call.
+    // Nine four-pose UI strips share the gameplay texture and draw call.
     let bytes = include_bytes!("../assets/refit.png");
     let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
         .read_info()
         .unwrap();
-    let mut parts = vec![0; 576 * 48 * 4];
+    let mut parts = vec![0; 576 * 144 * 4];
     let frame = reader.next_frame(&mut parts).unwrap();
     assert_eq!(
         (frame.width, frame.height, frame.color_type),
-        (576, 48, png::ColorType::Rgba)
+        (576, 144, png::ColorType::Rgba)
     );
     for row in parts.as_chunks::<{ 576 * 4 }>().0 {
         rgba.extend_from_slice(row);
@@ -42,7 +42,7 @@ pub(super) fn atlas(
             label: Some("Scrapyard"),
             size: wgpu::Extent3d {
                 width: 640,
-                height: 504,
+                height: 600,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -174,6 +174,23 @@ fn cutouts_keep_dark_ink_along_transparency() {
             for u in x.saturating_sub(1)..=(x + 1).min(639) {
                 assert_ne!(rgba[v * 640 + u][3], 0, "pale fringe at {x},{y}");
             }
+        }
+    }
+}
+
+#[test]
+fn every_factory_pose_is_present_in_the_gameplay_texture() {
+    let pixels = decode();
+    assert_eq!(pixels.len(), 640 * (456 + 3 * 48) * 4);
+    for row in 0..3 {
+        for col in 0..12 {
+            let mut ink = 0;
+            for y in 456 + row * 48..456 + (row + 1) * 48 {
+                for x in col * 48..(col + 1) * 48 {
+                    ink += usize::from(pixels[(640 * y + x) * 4 + 3] == 255);
+                }
+            }
+            assert!(ink > 100, "empty factory pose {col}, {row}");
         }
     }
 }

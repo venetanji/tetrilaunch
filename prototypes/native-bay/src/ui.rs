@@ -1,7 +1,7 @@
 use super::{Batch, Scene, View, COOL, EDGE, GOLD, HOT, LABEL, NAVY, RECESS, STEEL, WHITE};
 use crate::{
     draft::Hazard,
-    run::{Run, LAST, PER_LINE},
+    run::{LAST, PER_LINE},
     session::{Action, Phase, Session},
     Key,
 };
@@ -64,13 +64,47 @@ enum Part {
     Reactor,
     Fuel,
     Watch,
+    Bay,
+    Launcher,
+    Press,
+    Magazine,
+    Wind,
+    Sweeper,
+    Target,
 }
+// Same ordering as the practice build toggles and the live Scene::mods.
+const PARTS: [Part; 10] = [
+    Part::Bay,
+    Part::Launcher,
+    Part::Press,
+    Part::Magazine,
+    Part::Reactor,
+    Part::Target,
+    Part::Fuel,
+    Part::Watch,
+    Part::Wind,
+    Part::Sweeper,
+];
 impl Batch {
     fn part(&mut self, p: Part, x: f32, y: f32, size: f32, age: f32) {
         let (strip, edges, frames) = match p {
             Part::Reactor => (0, [500, 720, 900, 1180], [0, 1, 2, 3]),
             Part::Fuel => (1, [460, 630, 790, 1030], [0, 1, 2, 3]),
             Part::Watch => (2, [410, 590, 800, 990], [0, 3, 2, 1]),
+            Part::Bay => (3, [540, 710, 930, 1110], [0, 1, 2, 3]),
+            Part::Launcher => (4, [560, 740, 890, 1080], [3, 0, 1, 2]),
+            Part::Press => (5, [640, 760, 940, 1080], [0, 1, 2, 3]),
+            Part::Magazine => (6, [600, 750, 920, 1060], [0, 2, 3, 2]),
+            Part::Wind => (7, [210, 450, 630, 840], [0, 1, 2, 3]),
+            Part::Sweeper => (8, [620, 750, 940, 1120], [3, 0, 1, 2]),
+            Part::Target => {
+                // Target Rise is a practice-only notch with no strip in the yard kit.
+                for (radius, ink) in [(17., HOT), (13., NAVY), (10., WHITE), (7., NAVY), (4., HOT)]
+                {
+                    self.circle(x, y, radius * size / 48., 0., ink);
+                }
+                return;
+            }
         };
         let frame = edges
             .iter()
@@ -78,7 +112,12 @@ impl Batch {
             .map_or(0, |i| frames[i]);
         self.sprite(
             [x, y, size, size],
-            [192 * strip + 48 * frame, 456, 48, 48],
+            [
+                192 * (strip % 3) + 48 * frame,
+                456 + 48 * (strip / 3),
+                48,
+                48,
+            ],
             0.,
         );
     }
@@ -97,40 +136,94 @@ impl Batch {
         self.rect(r.0, r.1, r.2, r.3, paint);
         self.center(r.0, r.1 - 9., 18., ink, label);
     }
-    pub(super) fn run_plate(&mut self, s: &Scene, run: Run, v: &View) {
-        self.casing(300., 667., 534., 66.);
-        self.condensed(
-            52.,
-            659.,
-            14.,
-            17.,
-            COOL,
-            &format!("BAY {}/{}", run.bay, LAST),
-        );
-        self.condensed(165., 659., 13., 17., WHITE, run.name());
-        self.condensed(
-            427.,
-            659.,
-            12.,
-            17.,
-            GOLD,
-            &format!("SCRAP {:03}", run.scrap + s.lines * PER_LINE),
-        );
-        self.part(
-            Part::Reactor,
-            305.,
-            586.,
-            44.,
-            if v.fx { v.time } else { 0. },
-        );
-        for i in 0..3 {
-            self.rect(
-                344. + i as f32 * 18.,
-                586.,
-                12.,
+    pub(super) fn setup_part(&mut self, index: usize, x: f32, y: f32) {
+        self.part(PARTS[index], x, y, 48., 0.);
+    }
+
+    // The factory uses a fixed row beneath the controls. Its two rails stay
+    // in place even before the first notch or with a bare practice build.
+    pub(super) fn factory(&mut self, s: &Scene, v: &View) {
+        for (x, label, color) in [(34., "SYSTEMS", COOL), (306., "NOTCHES", HOT)] {
+            self.rect(x + 130., 649., 260., 56., EDGE);
+            self.rect(x + 130., 649., 256., 52., NAVY);
+            self.rect(x + 130., 622., 254., 2., color);
+            self.rect(x + 56., 622., 96., 16., NAVY);
+            self.condensed(x + 15., 616., 12., 14., color, label);
+        }
+        // Use the simulation clock so pause freezes the exact pose. Run each
+        // strip once with a long idle and stagger neighbouring mechanisms.
+        let age = |offset: f32| if v.fx { (v.time + offset) % 5. } else { 0. };
+        let y = 652.;
+        self.rect(300., 693., 532., 24., NAVY);
+        if let Some(session) = v.session {
+            let run = session.run;
+            self.light([77., y, 74., 56.], COOL, 0.24);
+            self.part(Part::Reactor, 77., y, 58., age(0.));
+            self.condensed(
+                120.,
+                634.,
+                15.,
                 18.,
-                if i < run.reactor { GOLD } else { EDGE },
+                WHITE,
+                &format!("REACTOR {}", rank(run.reactor)),
             );
+            self.gauge(120., 662., 3, 50., f32::from(run.reactor) / 3., GOLD);
+
+            if run.levy + run.cut == 0 {
+                self.condensed(398., 645., 13., 16., LABEL, "CLEAR");
+            } else {
+                for (x, part, count) in [(350., Part::Fuel, run.levy), (470., Part::Watch, run.cut)]
+                {
+                    if count > 0 {
+                        self.part(part, x, y, 50., age(2.));
+                        self.condensed(x + 32., y - 8., 15., 18., HOT, &format!("x{count}"));
+                    } else {
+                        self.socket(x + 20., y);
+                    }
+                }
+            }
+            // A sale already settled these rows and advanced to the next bay.
+            if session.phase != Phase::Playing {
+                return;
+            }
+            self.condensed(
+                46.,
+                685.,
+                14.,
+                17.,
+                COOL,
+                &format!("BAY {}/{}", run.bay, LAST),
+            );
+            self.condensed(165., 685., 13., 17., WHITE, run.name());
+            let scrap = run.scrap + s.lines * PER_LINE;
+            self.condensed(427., 685., 12., 17., GOLD, &format!("SCRAP {scrap:03}"));
+        } else {
+            for (i, &part) in PARTS.iter().enumerate() {
+                let x = if i < 5 { 64. } else { 336. } + 50. * (i % 5) as f32;
+                if s.mods[i] {
+                    let ink = if i < 5 { COOL } else { HOT };
+                    self.light([x, y, 50., 48.], ink, 0.24);
+                    self.part(part, x, y, 48., age(0.5 * i as f32));
+                    self.rect(x, 673., 26., 2., ink);
+                } else {
+                    self.socket(x, y);
+                }
+            }
+            let title = crate::audio::TRACK_NAMES[v.practice_track];
+            self.glyph(
+                [54., 693., 16., 16.],
+                COOL,
+                [0x78, 0x48, 0x48, 0x48, 0x6e, 0x6e, 0x06, 0],
+            );
+            self.condensed(74., 685., 14., 17., WHITE, title);
+            self.condensed(418., 686., 12., 15., GOLD, "PGUP / PGDN");
+        }
+    }
+
+    fn socket(&mut self, x: f32, y: f32) {
+        self.rect(x, y, 44., 38., RECESS);
+        for dy in [-8., 0., 8.] {
+            self.rect(x, y + dy, 30., 4., NAVY);
         }
     }
     pub(super) fn station(&mut self, session: Session, scene: &Scene, v: &View) {
@@ -423,5 +516,55 @@ fn receipt_clicks_stay_with_the_button_until_the_player_aims() {
 
         // Keyboard confirmation did not use the pointer.
         assert!(accept_pointer(&mut None, point));
+    }
+}
+
+#[test]
+fn mounted_parts_match_the_shift_and_practice_without_covering_controls() {
+    let mut v = View {
+        practice_track: 0,
+        session: Some(Session::new(140)),
+        pointer: None,
+        hovered: None,
+        draft: None,
+        beat: Default::default(),
+        time: 0.8,
+        paused: false,
+        muted: false,
+        fx: false,
+    };
+    let scene = Scene {
+        mods: [true; 10],
+        ..Default::default()
+    };
+    let poses = |v: &View| {
+        let mut batch = Batch::default();
+        batch.factory(&scene, v);
+        let mut sprites = vec![];
+        for face in batch.0 {
+            let [x, y, w, h] = face.rect;
+            assert!(x - w / 2. >= 32. && x + w / 2. <= 568.);
+            assert!(y - h / 2. > 612. && y + h / 2. <= 706.);
+            if face.style[0] == 5. {
+                sprites.push(face.glyph);
+            }
+        }
+        sprites
+    };
+    let stock = poses(&v);
+    assert_eq!(stock.len(), 1);
+    let run = &mut v.session.as_mut().unwrap().run;
+    run.reactor = 3;
+    run.levy = 2;
+    run.cut = 1;
+    run.bay = LAST;
+    assert_eq!(poses(&v).len(), 3);
+    v.fx = true;
+    assert_ne!(poses(&v)[0], stock[0]);
+    v.session = None;
+    for track in 0..crate::audio::TRACK_NAMES.len() {
+        v.practice_track = track;
+        // Nine sprites and one procedural target.
+        assert_eq!(poses(&v).len(), 9);
     }
 }

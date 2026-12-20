@@ -79,6 +79,12 @@ impl Batch {
         for x in [113., 263., 413.] {
             self.rect(x, y, 2., 32., EDGE);
         }
+        if campaign {
+            // No consumables on a shift. Cover their two cutouts with a grille.
+            for i in 0..10 {
+                self.rect(284. + 12. * i as f32, y, 6., 24., NAVY);
+            }
+        }
         for (i, (&x, &(bits, hint))) in CENTERS.iter().zip(&ICONS).enumerate() {
             if campaign && (i == 3 || i == 4) {
                 continue;
@@ -160,8 +166,9 @@ impl Batch {
             self.rect(x + 216., y + 26., 445., 52., RECESS);
             self.rect(x + 18., y + 26., 30., 30., c);
             self.text(x + 10., y + 18., 16., NAVY, &((i + 1) % 10).to_string());
-            self.condensed(x + 47., y + 8., 14., 16., c, name);
-            self.condensed(x + 47., y + 30., 11., 13., WHITE, effect);
+            self.setup_part(i, x + 67., y + 26.);
+            self.condensed(x + 97., y + 8., 14., 16., c, name);
+            self.condensed(x + 97., y + 30., 11., 13., WHITE, effect);
             self.text(
                 x + 381.,
                 y + 17.,

@@ -264,6 +264,7 @@ impl Art {
             b.burst(event, view.time - start, angle);
         }
         b.plant(scene);
+        b.factory(scene, view);
         b.rack(
             scene,
             view.session.is_some(),
@@ -273,12 +274,6 @@ impl Art {
                 view.hovered
             },
         );
-        if let Some(s) = view
-            .session
-            .filter(|s| s.phase == crate::session::Phase::Playing)
-        {
-            b.run_plate(scene, s.run, view);
-        }
         if let Some(draft) = view.draft {
             b.setup(draft);
         } else if let Some(s) = view.session.filter(|_| scene.over && !view.paused) {
@@ -664,29 +659,10 @@ impl Batch {
     }
 
     fn plant(&mut self, s: &Scene) {
-        // Keep the machinery behind the base connected to both piston mounts.
-        self.rect(301., 671., 554., 98., NAVY);
-        for x in [74., 301., 528.] {
-            self.rect(x, 671., 62., 98., STEEL);
-            self.rect(x, 671., 46., 98., RECESS);
-            for y in [650., 664., 678., 692., 706.] {
-                self.rect(x, y, 34., 7., NAVY);
-            }
-        }
-        for x in [187., 415.] {
-            for y in [652., 680.] {
-                self.rect(x, y, 164., 18., STEEL);
-                self.rect(x, y - 5., 164., 4., EDGE);
-                for dx in [-66., 66.] {
-                    self.rect(x + dx, y, 12., 22., IRON);
-                    self.rect(x + dx + 2., y + 2., 8., 18., EDGE);
-                }
-            }
-        }
-        self.casing(301., 504., 578., 256.);
+        self.casing(301., 546., 578., 340.);
         // Matching worn safety rails on the console and the press.
         for x in [21., 581.] {
-            for i in 0..9 {
+            for i in 0..13 {
                 let y = 409. + 24. * i as f32;
                 self.rod([x - 5., y + 4.], [x + 4., y - 4.], 6., 0x995127);
                 self.rod([x - 5., y + 2.], [x + 4., y - 6.], 4., GOLD);
