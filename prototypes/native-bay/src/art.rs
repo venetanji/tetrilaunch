@@ -311,7 +311,8 @@ impl Batch {
     }
 
     fn rails(&mut self) {
-        self.shape([1120., 536., 320., 368.], NAVY, 0.).color[3] = 177;
+        // Fade distant detail across the full press travel, including the extended bay.
+        self.shape([940., 420., 680., 600.], 0x090b1d, 7.);
         for i in 0..9 {
             self.rect(960. + 40. * i as f32, 540., 1., 360., 0x243450);
             self.rect(1120., 360. + 40. * i as f32, 320., 1., 0x243450);

@@ -186,6 +186,11 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let q = abs(transpose(rotation)*sample);
             a *= select(0.0,1.0,all(q <= half - 2.0));
         }
+        case 7: {
+            // Quiet the yard behind the pile without a hard edge at the top row.
+            let uv = (p + half) / (2.0 * half);
+            a *= 0.94 * smoothstep(0.0f, 0.40f, uv.x) * smoothstep(0.0f, 0.45f, uv.y);
+        }
         default: {}
     }
     return vec4f(linear(c),a);

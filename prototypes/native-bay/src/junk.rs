@@ -140,3 +140,24 @@ fn four_loads_per_shape_cover_the_sheet_and_survive_rotation() {
         }
     }
 }
+
+// The source sheets had white backdrops. Downsampling can leave pale opaque
+// texels along transparent edges, especially on cables against the night sky.
+#[test]
+fn cutouts_keep_dark_ink_along_transparency() {
+    let pixels = decode();
+    let rgba = pixels.as_chunks::<4>().0;
+    for (i, &[r, g, b, a]) in rgba.iter().enumerate() {
+        assert!(matches!(a, 0 | 255));
+        if a == 0 || r.min(g).min(b) < 100 {
+            continue;
+        }
+        let x = i % 640;
+        let y = i / 640;
+        for v in y.saturating_sub(1)..=(y + 1).min(455) {
+            for u in x.saturating_sub(1)..=(x + 1).min(639) {
+                assert_ne!(rgba[v * 640 + u][3], 0, "pale fringe at {x},{y}");
+            }
+        }
+    }
+}
