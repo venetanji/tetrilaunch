@@ -1,5 +1,8 @@
 #[path = "belt.rs"]
 mod belt;
+#[path = "junk.rs"]
+mod junk;
+pub use belt::key_x;
 
 use crate::{
     model::{Beat, Event, Scene, View},
@@ -9,34 +12,18 @@ use bytemuck::{Pod, Zeroable};
 use font8x8::{UnicodeFonts, BASIC_FONTS};
 use std::f32::consts::TAU;
 
-const NAVY: u32 = 0x080d20;
-const STEEL: u32 = 0x273452;
-const COOL: u32 = 0x4af5ee;
-const GOLD: u32 = 0xffe000;
-const CYAN: u32 = 0x00f5ff;
-const LABEL: u32 = 0x8e8db7;
-const PANEL: u32 = 0x101020;
-const RECESS: u32 = 0x232339;
-const EDGE: u32 = 0x403f60;
-const IRON: u32 = 0x526387;
-const HOT: u32 = 0xff8054;
-const WHITE: u32 = 0xeaf9ff;
-const DIM: u32 = 0x9caecc;
-const COLORS: [u32; 7] = [
-    0x25dffd, 0xffd552, 0xbc8aff, 0x4eedad, 0xff5078, 0x668dff, HOT,
-];
-
-// Compact versions of drawPattern in app/src/game/render.ts, ordered like
-// sim::offsets. A tile shares its two glyph words with the bitmap text path.
-const PATTERNS: [[u8; 8]; 7] = [
-    [0, 255, 0, 0, 255, 0, 0, 255],           // I, stripes
-    [255, 129, 129, 153, 153, 129, 129, 255], // O, nested squares
-    [17, 34, 68, 136, 17, 34, 68, 136],       // T, diagonal
-    [0, 102, 102, 0, 0, 102, 102, 0],         // S, studs
-    [36, 36, 255, 36, 36, 255, 36, 36],       // Z, grille
-    [136, 68, 34, 17, 136, 68, 34, 17],       // J, reverse diagonal
-    [73; 8],                                  // L, ribs
-];
+const NAVY: u32 = 0x100f20;
+const STEEL: u32 = 0x313145;
+const COOL: u32 = 0x77dfbe;
+const GOLD: u32 = 0xffbd48;
+const LABEL: u32 = 0xb6b9cc;
+const PANEL: u32 = 0x1a1929;
+const RECESS: u32 = 0x29283c;
+const EDGE: u32 = 0x50495a;
+const IRON: u32 = 0x776c72;
+const HOT: u32 = 0xff7650;
+const WHITE: u32 = 0xffefd1;
+const DIM: u32 = 0xada6b0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -102,16 +89,6 @@ impl Batch {
             }
         }
     }
-    fn tile(&mut self, x: f32, y: f32, size: f32, id: u8, angle: f32) {
-        let (s, k) = angle.sin_cos();
-        let stamp = PATTERNS[id as usize];
-        let tile = self.shape([x, y, size, size], COLORS[id as usize], 5.);
-        tile.style = [5., k, s, 0.];
-        tile.glyph = [
-            u32::from_le_bytes(stamp[..4].try_into().unwrap()),
-            u32::from_le_bytes(stamp[4..].try_into().unwrap()),
-        ];
-    }
 }
 
 // The audio device reports whole buffers. Smooth the motion between those
@@ -136,6 +113,7 @@ fn follow_music(previous: Beat, target: Beat, dt: f32) -> Beat {
 pub struct Art {
     sky: Beat,
     pipeline: wgpu::RenderPipeline,
+    atlas: wgpu::BindGroup,
     buffer: wgpu::Buffer,
     batch: Batch,
     skyline_len: usize,
@@ -145,7 +123,7 @@ pub struct Art {
 }
 
 impl Art {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::include_wgsl!("art.wgsl"));
         let attrs = wgpu::vertex_attr_array![
             0 => Float32x4,
@@ -192,6 +170,7 @@ impl Art {
         let skyline_len = batch.0.len();
         Self {
             sky: Beat::default(),
+            atlas: junk::atlas(device, queue, &pipeline),
             pipeline,
             buffer: Self::buffer(device, 2048),
             batch,
@@ -256,7 +235,10 @@ impl Art {
         b.cannon(scene);
         b.banner();
         for block in &scene.blocks {
-            b.tile(block.x, block.y, 40., block.color, block.angle);
+            b.tile(block.x, block.y, 40., block.item, block.angle);
+        }
+        for points in &scene.flights {
+            b.clamps(points, 40.);
         }
         if let Some([x, y]) = scene.bomb {
             b.bomb(x, y);
@@ -304,6 +286,7 @@ impl Art {
         let [x, y, w, h] = crate::viewport(gpu.width, gpu.height);
         pass.set_viewport(x, y, w, h, 0., 1.);
         pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.atlas, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..4, 0..b.0.len() as u32);
     }
@@ -312,58 +295,18 @@ impl Art {
 impl Batch {
     fn skyline(&mut self) {
         self.shape([640., 360., 1280., 720.], 0, 1.);
-        // Three silhouettes recede into the haze. Keep the highest structures at the edges.
-        for (layer, shade) in [0x392952, 0x201c39, 0x0e1329].into_iter().enumerate() {
-            let width = 24. + layer as f32 * 20.;
-            for i in 0..=(1280. / width) as usize + 1 {
-                let x = i as f32 * width;
-                let y = 451. + layer as f32 * 62.
-                    - ((i * 73 + layer * 11) % 83) as f32
-                    - (x - 688.).abs() * 0.13;
-                let y = (y / 2.).round() * 2.;
-                self.rect(x, y + 200., width, 400., shade);
-                let edge = x - width * 0.5;
-                self.rect(
-                    edge + 3.,
-                    y + 40.,
-                    6.,
-                    80.,
-                    [0x49305f, 0x30244d, 0x1c2144][layer],
-                );
-                if i % 4 == 1 {
-                    self.rect(x, y - 3., width - 8., 6., shade);
-                    self.rect(x, y - 9., width - 16., 6., shade);
-                }
-                if i % 3 == 0 {
-                    self.rect(x, y - 7., width * 0.52, 16., shade);
-                    self.rect(x, y - 21., 2., 32., shade);
-                    self.rect(x, y - 37., 3., 2., 0xbd5972);
-                }
-                // Stagger warm and cool window banks across the three rows
-                // of factories. All of these sprites live in the cached batch.
-                for j in 0..5 {
-                    let code = i * 43 + j * 23 + layer * 7;
-                    if code % 5 < 2 {
-                        continue;
-                    }
-                    let wx = edge + 11. + (code % (layer + 1)) as f32 * 12.;
-                    let wy = y + 9. + j as f32 * 8.;
-                    let lit =
-                        [0x925378, 0x496497, 0xdea076, 0x593760, 0x6c4870][(i + j * 2 + layer) % 5];
-                    self.rect(wx, wy, 6., 2., lit);
-                    if layer > 0 {
-                        self.rect(wx + 8., wy, 4., 2., lit);
-                    }
-                }
+        // Cut away the transparent top of the skyline. Leave the sky shader
+        // visible through the lattice and between the stacks.
+        self.sprite([640., 390., 1280., 520.], [0, 100, 640, 260], 0.);
+        self.rect(640., 685., 1280., 70., NAVY);
+        for i in 0..20 {
+            let x = i as f32 * 64. + 32.;
+            self.rect(x, 688., 58., 48., PANEL);
+            for j in 0..3 {
+                self.rect(x, 674. + 12. * j as f32, 42., 6., NAVY);
             }
-        }
-        self.rect(640., 640., 1280., 160., NAVY);
-        for i in 0..19 {
-            let x = i as f32 * 80. - 80.;
-            self.rod([640. + (x - 640.) * 0.38, 560.], [x, 720.], 1., 0x192039);
-        }
-        for y in [560., 573., 596., 635., 700.] {
-            self.rect(640., y, 1280., 1., 0x202542);
+            self.rect(x, 654., 62., 8., STEEL);
+            self.rect(x, 651., 60., 2., EDGE);
         }
     }
 
@@ -383,22 +326,6 @@ impl Batch {
         for i in 0..18 {
             self.rect(959., 370. + i as f32 * 20., 2., 10., 0x5ca7b4);
         }
-        // Keep the frame still. Motion belongs behind the aiming guide.
-        for i in 0..32 {
-            self.rect(
-                i as f32 * 40. + 20.,
-                5.,
-                34.,
-                2.,
-                if i < 16 { 0x28566b } else { 0x703948 },
-            );
-        }
-        for (x, color) in [(4., 0x28566b), (1276., 0x703948)] {
-            for i in 0..15 {
-                let y = i as f32 * 40. + 36.;
-                self.rect(x, y, 2., 28., if i % 4 == 0 { color } else { STEEL });
-            }
-        }
     }
     fn compactor(&mut self, scene: &Scene, fx: bool) {
         use crate::sim::{PRESS_TOP, PRESS_WIDTH};
@@ -407,7 +334,7 @@ impl Batch {
         let mid = (x + left) * 0.5;
         let height = 720. - PRESS_TOP;
         let y = PRESS_TOP + height * 0.5;
-        let amber = 0xffc257;
+        let amber = GOLD;
         let signal = if scene.warning {
             WHITE
         } else if scene.pressing {
@@ -423,20 +350,7 @@ impl Batch {
             for (thickness, color) in [(23., NAVY), (13., 0x596887), (4., DIM)] {
                 self.rod([housing, py], [left, py], thickness, color);
             }
-            self.rect(624., py, 104., 38., NAVY);
-            self.rect(625., py, 102., 26., IRON);
-            self.rect(625., py - 7., 102., 5., DIM);
-            for x in [593., 608., 623., 638., 653.] {
-                self.rect(x, py, 5., 34., STEEL);
-            }
-            self.rect(housing, py + 10., 44., 4., 0x293259);
-            self.rect(674., py, 38., 42., NAVY);
-            self.rect(674., py, 33., 33., STEEL);
-            self.rect(674., py - 11., 33., 3., 0x56628b);
-            self.rect(686., py, 6., 32., signal);
-            for i in 0..4 {
-                self.rect(678. + 10. * i as f32, py, 5., 18., NAVY);
-            }
+            self.sprite([628., py, 132., 66.], [256, 360, 96, 48], 0.);
             self.rect(left - 4., py, 10., 32., STEEL);
         }
         self.rect(mid, y, PRESS_WIDTH, height, NAVY);
@@ -444,7 +358,13 @@ impl Batch {
         self.rect(left + 4., y, 4., height - 12., IRON);
         for i in 0..14 {
             let py = PRESS_TOP + 20. + i as f32 * 24.;
-            self.rod([left + 5., py + 5.], [x - 6., py - 5.], 8., amber);
+            self.rod([left + 4., py + 6.], [x - 5., py - 6.], 10., 0xae5d21);
+            self.rod([left + 5., py + 4.], [x - 6., py - 7.], 7., amber);
+            if i % 4 == 1 {
+                self.rect(mid, py + 11., 20., 10., STEEL);
+                self.rect(mid, py + 11., 6., 6., NAVY);
+                self.rect(mid, py + 10., 4., 2., DIM);
+            }
         }
         self.rect(x - 2., y, 4., height, signal);
         self.rect(mid, PRESS_TOP + 3., PRESS_WIDTH, 6., signal);
@@ -455,12 +375,14 @@ impl Batch {
                 if scene.warning { 0.7 } else { 0.23 },
             );
         }
-        // A hydraulic warning lamp remains a gameplay cue even with FX disabled.
+        // Keep the warning lights off the moving rod and visible with FX off.
+        self.rect(623., y - 127., 58., 16., NAVY);
+        self.rect(623., y - 128., 54., 12., STEEL);
         for i in 0..3 {
             let px = 607. + i as f32 * 16.;
             self.rect(
                 px,
-                y - 86.,
+                y - 128.,
                 12.,
                 6.,
                 if scene.warning { signal } else { EDGE },
@@ -481,9 +403,11 @@ impl Batch {
 
     fn cannon(&mut self, s: &Scene) {
         let color = if s.active == 1 {
-            0xff2454
+            HOT
+        } else if s.ready {
+            COOL
         } else {
-            COLORS[s.next as usize]
+            GOLD
         };
         // The leg rests on the lower shoulder, leaving the raised feed clear.
         self.rect(141., 353., 53., 61., NAVY);
@@ -503,38 +427,16 @@ impl Batch {
 
         let at = |a: f32, r: f32| [150. + a.cos() * r, 288. + a.sin() * r];
         let dir = |r| at(s.angle, r);
-        self.light([150., 288., 184., 184.], color, 0.12);
-        for (width, paint) in [(34., NAVY), (28., IRON), (20., RECESS)] {
-            self.rod(dir(0.), dir(88.), width, paint);
-        }
-        let side = |r: f32, h: f32| {
-            let [x, y] = dir(r);
-            [x - s.angle.sin() * h, y + s.angle.cos() * h]
-        };
-        self.rod(side(36., -11.), side(76., -11.), 4., DIM);
-        self.rod(side(36., 11.), side(76., 11.), 4., STEEL);
-        self.rod(dir(40.), dir(40. + 43. * s.reload), 5., color);
-        for r in [50., 60., 70.] {
-            self.rod(side(r, -13.), side(r, 13.), 4., IRON);
-        }
-        self.rod(dir(73.), dir(92.), 41., NAVY);
-        self.rod(dir(76.), dir(89.), 35., if s.ready { color } else { IRON });
-        self.rod(dir(84.), dir(89.), 26., WHITE);
-        for (r, c) in [(49., NAVY), (45., EDGE), (37., IRON), (34., NAVY)] {
-            self.circle(150., 288., r, 0., c);
-        }
-        for dx in [-1., 1.] {
-            for dy in [-1., 1.] {
-                let (x, y) = (150. + dx * 25., 288. + dy * 25.);
-                self.rect(x, y, 6., 6., NAVY);
-                self.rect(x, y, 4., 4., DIM);
-            }
-        }
+        let [bx, by] = dir(68.);
+        self.sprite([bx, by, 96., 48.], [160, 360, 96, 48], s.angle);
+        self.circle(150., 288., 55., 0., NAVY);
+        self.sprite([150., 288., 116., 116.], [96, 360, 64, 64], 0.);
+        self.circle(150., 288., 40., 0., NAVY);
         for i in 0..36 {
             let a = -TAU * 0.25 + i as f32 * TAU / 36.;
             self.rod(
+                at(a, 36.),
                 at(a, 39.),
-                at(a, 44.),
                 5.,
                 if (i as f32) < s.reload * 36. {
                     color
@@ -546,43 +448,55 @@ impl Batch {
         if s.active == 1 {
             self.bomb(150., 288.);
         } else {
-            for [x, y] in crate::sim::offsets(s.next, s.rotation) {
-                self.tile(150. + x * 0.375, 288. + y * 0.375, 15., s.next, 0.);
-            }
+            let size = if s.next == 0 {
+                16.
+            } else if s.next == 1 {
+                24.
+            } else {
+                20.
+            };
+            self.preview(s.next, s.serial, s.rotation, [150., 288.], size);
         }
     }
 
     fn bomb(&mut self, x: f32, y: f32) {
         self.circle(x, y, 21., 0., NAVY);
-        self.circle(x, y, 18., 0., 0xff2454);
-        self.circle(x, y, 14., 0., 0x68102a);
+        self.circle(x, y, 18., 0., HOT);
+        self.circle(x, y, 14., 0., 0x733422);
         for d in [-1., 1.] {
             self.rod([x - 7., y - d * 7.], [x + 7., y + d * 7.], 4., WHITE);
         }
     }
 
     fn banner(&mut self) {
-        self.rect(598., 23., 296., 34., EDGE);
-        self.rect(598., 23., 292., 30., 0x090916);
-        self.rect(496., 23., 62., 17., EDGE);
-        self.rect(496., 23., 60., 15., 0x070714);
-        self.condensed(473., 19., 7., 8., LABEL, "TIER");
-        self.condensed(510., 18., 8., 11., CYAN, "1");
-        self.condensed(536., 19., 8., 9., LABEL, "BAY");
-        self.condensed(570., 15., 14., 16., CYAN, "1");
-        self.condensed(584., 20., 9., 11., DIM, "/10");
+        self.casing(153., 29., 278., 42.);
+        self.condensed(32., 23., 12., 14., GOLD, "TIER 1");
+        self.condensed(126., 23., 12., 14., WHITE, "BAY 1/10");
         for i in 0..10 {
             self.rect(
-                626. + i as f32 * 11.,
-                23.,
-                8.,
-                4.,
-                if i == 0 { 0xffb400 } else { RECESS },
+                231. + i as f32 * 5.,
+                29.,
+                3.,
+                12.,
+                if i == 0 { COOL } else { EDGE },
             );
         }
-        self.light([626., 23., 29., 21.], 0xffb400, 0.2);
     }
 
+    fn casing(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.rect(x, y, w, h, NAVY);
+        self.rect(x, y, w - 6., h - 6., EDGE);
+        self.rect(x, y - h * 0.5 + 5., w - 10., 4., IRON);
+        self.rect(x, y + 2., w - 14., h - 16., PANEL);
+        for dx in [-1., 1.] {
+            for dy in [-1., 1.] {
+                let (u, v) = (x + dx * (w * 0.5 - 9.), y + dy * (h * 0.5 - 9.));
+                self.rect(u, v, 8., 8., NAVY);
+                self.rect(u, v - 1., 4., 4., DIM);
+                self.rect(u, v, 4., 2., IRON);
+            }
+        }
+    }
     fn overlay(&mut self, s: &Scene, v: &View) {
         self.shape([640., 360., 1280., 720.], NAVY, 0.).color[3] = 190;
         let title = if s.won {
@@ -599,9 +513,7 @@ impl Batch {
             "PAUSED"
         };
         let accent = if s.over && !s.won { HOT } else { COOL };
-        self.rect(640., 360., 620., 348., STEEL);
-        self.rect(640., 360., 614., 342., NAVY);
-        self.rect(640., 186., 620., 5., accent);
+        self.casing(640., 360., 620., 348.);
         self.text(640. - 20. * title.len() as f32, 218., 40., accent, title);
         let rows = if s.over {
             [
@@ -615,7 +527,7 @@ impl Batch {
             [
                 "MOUSE AIM        CLICK / SPACE FIRE".into(),
                 "UP/DOWN AIM      LEFT/RIGHT POWER".into(),
-                "Q / E ROTATE     B BOND     X DEMO".into(),
+                "Q / E ROTATE     B BREAK    X BLAST".into(),
                 "TAB BUILD        R RESET    ESC EXIT".into(),
                 format!(
                     "M MUSIC {}      F FX {}",
@@ -638,174 +550,129 @@ impl Batch {
         self.text(640. - 11. * action.len() as f32, 477., 22., accent, action);
     }
 
+    fn gauge(&mut self, x: f32, y: f32, n: usize, step: f32, fraction: f32, ink: u32) {
+        for i in 0..n {
+            let lit = (fraction * n as f32 - i as f32).clamp(0., 1.);
+            let left = x + i as f32 * step;
+            self.rect(left + step * 0.5, y, step - 2., 10., STEEL);
+            if lit > 0. {
+                let width = (step - 2.) * lit;
+                self.rect(left + 1. + width * 0.5, y, width, 10., ink);
+                self.rect(left + 1. + width * 0.5, y - 4., width, 2., WHITE);
+            }
+        }
+    }
+
     fn plant(&mut self, s: &Scene) {
-        // Stepped crest. Use the same casing around the raised power strip and
-        // main readouts; the two rows below the ladder belong to the run rack.
-        self.rect(301., 542., 578., 326., 0x19192c);
-        self.rect(386., 376., 404., 26., 0x19192c);
-        for (start, end, y) in [(20., 186., 382.), (191., 582., 364.), (20., 582., 703.)] {
-            for i in 0..((end - start) / 9.) as usize {
-                let x = start + 4. + i as f32 * 9.;
-                let c = if i % 17 == 5 {
-                    0x344058
-                } else if i % 7 < 3 {
-                    0x2d2e49
-                } else {
-                    0x1e1f35
-                };
-                self.rect(x, y, 9., 5. + (i * 7 % 5) as f32, c);
+        self.casing(301., 540., 578., 328.);
+        // Matching worn safety rails on the console and the press.
+        for x in [21., 581.] {
+            for i in 0..12 {
+                let y = 409. + 24. * i as f32;
+                self.rod([x - 5., y + 4.], [x + 4., y - 4.], 6., 0x995127);
+                self.rod([x - 5., y + 2.], [x + 4., y - 6.], 4., GOLD);
             }
         }
-        for x in [17., 585.] {
-            for i in 0..31 {
-                let y = 393. + i as f32 * 10.;
-                let c = if i % 14 == 4 {
-                    0x39435e
-                } else if i % 5 < 2 {
-                    0x2d2e49
-                } else {
-                    0x1e1f35
-                };
-                self.rect(x, y, 6. + (i * 7 % 5) as f32, 10., c);
+        for x in [98., 504.] {
+            self.rect(x, 692., 116., 8., RECESS);
+            for i in 0..12 {
+                self.rect(x - 49. + 9. * i as f32, 692., 5., 8., NAVY);
             }
         }
-        self.rect(301., 543., 564., 314., EDGE);
-        self.rect(385., 380., 396., 26., EDGE);
-        self.rect(385., 381., 392., 24., 0x17172b);
-        self.rect(301., 543., 560., 310., PANEL);
-        for i in 0..31 {
-            let k = 15 - i / 4;
-            let c = k * 0x010101 + 0x00000a;
-            self.rect(301., 393. + i as f32 * 10., 558., 10., c);
-        }
-        self.rect(300., 393., 556., 2., 0x414261);
-        for x in [28., 574.] {
-            for y in [398., 690.] {
-                self.rect(x, y, 8., 8., EDGE);
-                self.rect(x, y - 2., 4., 2., DIM);
-                self.rect(x, y + 1., 4., 2., NAVY);
-            }
-        }
-        self.condensed(205., 375., 9., 9., LABEL, "PWR");
-        self.rect(393., 379., 296., 7., RECESS);
-        let power = 296. * s.power;
-        self.rect(245. + power / 2., 379., power, 7., 0xffb400);
-        for i in 1..24 {
-            self.rect(245. + i as f32 * 296. / 24., 379., 2., 8., PANEL);
-        }
-        self.rect(334., 379., 2., 8., DIM);
+        self.casing(390., 373., 394., 44.);
+        self.condensed(212., 367., 12., 14., WHITE, "POWER");
+        self.gauge(285., 373., 18, 12., s.power, GOLD);
         self.condensed(
-            544.,
-            374.,
-            8.,
+            514.,
+            366.,
             12.,
-            0xffbc00,
+            16.,
+            GOLD,
             &format!("{:>3}%", (s.power * 100.).round()),
         );
-        // Funds and the clock are peers. Preserve fixed columns as values change.
-        self.condensed(40., 402., 10., 12., LABEL, "FUNDS / TARGET");
-        let cash = if s.funds < s.cost { 0xff2554 } else { CYAN };
-        self.rect(117., 439., 166., 38., 0x0b1325);
-        self.rect(117., 419., 166., 2., STEEL);
-        self.condensed(40., 424., 22., 32., cash, &format!("${}", s.funds));
-        self.condensed(40., 460., 14., 20., GOLD, &format!("/ {}", s.target));
-        let time = if s.seconds <= 10 { 0xff2554 } else { CYAN };
-        self.rect(394., 454., 84., 34., 0x0b1325);
-        self.rect(394., 436., 84., 2., STEEL);
+
+        self.rect(300., 447., 536., 98., NAVY);
+        for (x, label) in [
+            (46., "FUNDS"),
+            (211., "TARGET"),
+            (371., "TIME"),
+            (493., "SHOTS"),
+        ] {
+            self.condensed(x, 410., 12., 14., LABEL, label);
+        }
+        let cash = if s.funds < s.cost { HOT } else { COOL };
+        let time = if s.seconds <= 10 { HOT } else { WHITE };
+        self.condensed(46., 433., 24., 30., cash, &format!("${}", s.funds));
+        self.condensed(211., 433., 24., 30., WHITE, &format!("${}", s.target));
         self.condensed(
-            356.,
-            441.,
-            19.,
-            28.,
+            371.,
+            433.,
+            24.,
+            30.,
             time,
             &format!("{}:{:02}", s.seconds / 60, s.seconds % 60),
         );
-        for d in [-1., 1.] {
-            self.rect(339. + d * 6., 443., 5., 2., LABEL);
-            self.rect(339. + d * 4., 450., 7., 2., LABEL);
-        }
-        self.rect(339., 451., 2., 14., LABEL);
-        self.rect(236., 502., 392., 13., EDGE);
-        self.rect(236., 502., 390., 11., RECESS);
-        let paid = 390. * (s.funds as f32 / s.target.max(1) as f32).clamp(0., 1.);
-        self.rect(41. + paid / 2., 502., paid, 11., CYAN);
-        self.rect(41. + paid / 2., 499., paid, 2., 0x99ffff);
-        for i in 1..30 {
-            self.rect(41. + 13. * i as f32, 502., 2., 11., PANEL);
-        }
-        self.rect(443., 459., 1., 99., 0x303049);
-
-        // Affordable launches, live shot price and scrap use the crosshair,
-        // price tag and stacked ingots from the shipping readout.
-        self.rect(465., 424., 16., 2., LABEL);
-        self.rect(465., 424., 2., 16., LABEL);
-        self.rect(465., 424., 9., 9., LABEL);
-        self.rect(465., 424., 5., 5., PANEL);
-        let launches = s.funds.max(0) / s.cost.max(1);
         self.condensed(
-            480.,
-            413.,
-            16.,
-            26.,
-            if launches == 0 { HOT } else { WHITE },
-            &launches.to_string(),
+            493.,
+            433.,
+            22.,
+            30.,
+            cash,
+            &(s.funds.max(0) / s.cost.max(1)).to_string(),
         );
-        let points = [
-            [458., 453.],
-            [465., 453.],
-            [471., 459.],
-            [465., 465.],
-            [458., 458.],
-            [458., 453.],
-        ];
-        for edge in points.windows(2) {
-            self.rod(edge[0], edge[1], 2., LABEL);
-        }
-        self.rect(462., 457., 2., 2., LABEL);
-        self.condensed(480., 448., 16., 26., WHITE, &format!("${}", s.cost));
-        self.rect(465., 491., 9., 4., LABEL);
-        self.rect(463., 498., 10., 5., LABEL);
-        self.condensed(480., 484., 16., 26., GOLD, &s.scrap.to_string());
+        self.gauge(
+            46.,
+            479.,
+            25,
+            12.,
+            s.funds as f32 / s.target.max(1) as f32,
+            cash,
+        );
+        self.condensed(371., 472., 12., 14., LABEL, "COST");
+        self.condensed(493., 472., 14., 16., GOLD, &format!("${}", s.cost));
 
-        for y in [516., 551.] {
-            self.rect(301., y, 522., 1., 0x303049);
-        }
-        for x in [42., 55.] {
-            self.rect(x, 535., 2., 11., LABEL);
-            self.rect(x, 535., 3., 3., LABEL);
-        }
-        for x in [46., 49., 52.] {
-            self.rect(x, 535., 2., 4., LABEL);
-        }
         let payout = 100 + 15 * i32::from(s.mods[4]) + 10 * s.chain.min(12) as i32;
-        self.condensed(63., 525., 14., 22., CYAN, &format!("${payout}"));
-        for i in 0..12 {
-            let x = 157. + 32.5 * i as f32;
-            self.rect(
-                x,
-                534.,
-                29.,
-                10.,
-                if i <= s.chain { 0xffb400 } else { EDGE },
-            );
-            self.rect(x, 534., 27., 8., if i < s.chain { GOLD } else { RECESS });
-        }
-        for i in 0..5 {
-            let angle = i as f32 * TAU / 5. - TAU * 0.25;
-            let point = |a: f32| [552. + a.cos() * 8., 534. + a.sin() * 8.];
-            self.rod(
-                point(angle),
-                point(angle + TAU * 0.4),
-                2.,
-                if s.chain >= 12 { GOLD } else { IRON },
+        for (x, label, value) in [
+            (43., "NEXT ROW", format!("${}", payout)),
+            (244., "CHAIN", s.chain.to_string()),
+            (431., "SCRAP", s.scrap.to_string()),
+        ] {
+            self.condensed(x, 519., 12., 14., LABEL, label);
+            self.condensed(
+                x + label.len() as f32 * 12. + 12.,
+                515.,
+                16.,
+                20.,
+                GOLD,
+                &value,
             );
         }
+        self.gauge(244., 542., 12, 12., s.chain as f32 / 12., GOLD);
     }
 
     fn burst(&mut self, event: Event, age: f32, angle: f32) {
         let (x, y, color, n) = match event {
-            Event::Shot => (150. + angle.cos() * 90., 288. + angle.sin() * 90., HOT, 10),
-            Event::Impact(x, y) | Event::BondBreak(x, y) => (x, y, WHITE, 9),
+            Event::Shot => (
+                150. + angle.cos() * 115.,
+                288. + angle.sin() * 115.,
+                HOT,
+                10,
+            ),
+            Event::Impact(x, y) | Event::BondBreak(x, y) => {
+                // Broken straps tumble away in a short gravity arc.
+                for i in 0..7 {
+                    let a = i as f32 * 2.4;
+                    let px = x + a.cos() * age * 152.;
+                    let py = y - (200. + a.sin() * 130.) * age + 470. * age * age;
+                    let r = a + age * 17.;
+                    let span = (1. - age / 0.6) * 7.;
+                    let u = [px - r.cos() * span, py - r.sin() * span];
+                    let v = [px + r.cos() * span, py + r.sin() * span];
+                    self.rod(u, v, 4., NAVY);
+                    self.rod(u, v, 2., if i % 2 == 0 { GOLD } else { DIM });
+                }
+                return;
+            }
             Event::Sound(_) => return,
             Event::Blast(x, y) => {
                 self.circle(x, y, 24. + 170. * age, 6. * (1. - age / 0.6), HOT);
@@ -869,27 +736,4 @@ fn sky_eases_across_phase_wrap_and_stops_on_pause() {
     assert_eq!(follow_music(sky, next, 0.).weights, sky.weights);
     assert_eq!(follow_music(sky, next, 0.).phase, sky.phase);
     assert!(!follow_music(sky, Beat::default(), 0.1).available);
-}
-
-#[test]
-fn every_shipment_keeps_its_pattern_on_belt_cannon_and_pile() {
-    let mut marks = std::collections::HashSet::new();
-    for i in 0..7 {
-        let mut b = Batch::default();
-        let scene = Scene {
-            next: i,
-            queue: [i; 3],
-            ..Scene::default()
-        };
-        b.belt(&scene);
-        b.cannon(&scene);
-        b.tile(1200., 700., 40., i, 0.8);
-        let tiles: Vec<_> = b.0.iter().filter(|s| s.style[0] == 5.).collect();
-        assert_eq!(tiles.len(), 13);
-        assert_ne!(tiles[0].glyph, [0; 2]);
-        assert!(tiles
-            .iter()
-            .all(|t| t.color == tiles[0].color && t.glyph == tiles[0].glyph));
-        assert!(marks.insert(tiles[0].glyph));
-    }
 }

@@ -13,5 +13,6 @@ rapier2d="0.23"
 cpal="0.15"
 symphonia={version="0.5",default-features=false,features=["mp3"]}
 font8x8="0.3"
+png="0.18"
 [profile.release]
 opt-level=2

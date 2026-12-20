@@ -99,7 +99,7 @@ impl Display {
                 .and_then(|m| m.refresh_rate_millihertz())
         );
         surface.configure(&device, &config);
-        let art = art::Art::new(&device, config.format);
+        let art = art::Art::new(&device, &queue, config.format);
         Self {
             window,
             surface,
@@ -141,6 +141,9 @@ const DIGITS: [Key; 10] = [
     Key::Digit9,
     Key::Digit0,
 ];
+fn on_console(x: f32, y: f32) -> bool {
+    (x < 590. && y >= 376.) || ((193.0..587.).contains(&x) && y >= 351.)
+}
 fn button(x: f32, y: f32, building: bool) -> Option<Key> {
     if building {
         if (242.0..542.).contains(&y) && (154.0..1126.).contains(&x) {
@@ -152,26 +155,21 @@ fn button(x: f32, y: f32, building: bool) -> Option<Key> {
         }
         return None;
     }
-    if (1208.0..1268.).contains(&x) && (8.0..398.).contains(&y) {
+    if (620.0..682.).contains(&y) {
         return [
-            Key::F11,
-            Key::KeyP,
             Key::KeyQ,
             Key::KeyE,
             Key::KeyB,
             Key::KeyX,
+            Key::KeyP,
+            Key::F11,
         ]
-        .get(((y - 8.) / 66.) as usize)
-        .copied();
+        .into_iter()
+        .enumerate()
+        .find_map(|(i, key)| ((x - art::key_x(i)).abs() < 42.).then_some(key));
     }
-    if (20.0..582.).contains(&x) && (550.0..698.).contains(&y) {
-        return Some(if y >= 606. && (56.0..116.).contains(&x) {
-            Key::KeyB
-        } else if y >= 606. && (118.0..178.).contains(&x) {
-            Key::KeyX
-        } else {
-            Key::Tab
-        });
+    if (34.0..568.).contains(&x) && (558.0..610.).contains(&y) {
+        return Some(Key::Tab);
     }
     None
 }
@@ -401,7 +399,7 @@ impl ApplicationHandler for App {
                 self.cursor = [px, py];
                 if self.inside
                     && !g.view.paused
-                    && !(px < 582. && py >= 360.)
+                    && !on_console(px, py)
                     && button(px, py, false).is_none()
                 {
                     g.sim.aim(px, py);
@@ -417,7 +415,7 @@ impl ApplicationHandler for App {
                 if let Some(key) = button(x, y, g.view.draft.is_some()) {
                     g.action(key, d, el);
                     d.window.request_redraw();
-                } else if !(x < 582. && y >= 360.) {
+                } else if !on_console(x, y) {
                     g.fire();
                 }
             }
@@ -477,4 +475,27 @@ fn viewport_stays_inside_surface() {
         assert!(x + w <= width as f32 && y + h <= height as f32);
         assert!((w / h - 16. / 9.).abs() < 1e-5);
     }
+}
+
+#[test]
+fn pile_is_aimable_and_console_keys_match_labels() {
+    for x in [1220., 1260.] {
+        for y in (20..720).step_by(40) {
+            assert_eq!(button(x, y as f32, false), None);
+        }
+    }
+    for (i, key) in [
+        Key::KeyQ,
+        Key::KeyE,
+        Key::KeyB,
+        Key::KeyX,
+        Key::KeyP,
+        Key::F11,
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(button(76. + 90. * i as f32, 650., false), Some(*key));
+    }
+    assert_eq!(button(100., 583., false), Some(Key::Tab));
 }

@@ -8,7 +8,7 @@ A standalone, offline Rust experiment for a single bay. Play starts immediately.
 | Trim elevation / power | Up and Down / Left and Right |
 | Rotate either way | Q / E |
 | Bond Breaker / arm Demolition | B / X |
-| Fullscreen | F11 or top rail button |
+| Fullscreen | F11 or SCREEN on the console |
 | Change this run | Tab or click the build rack, toggle with 1–9 and 0 or click, Enter restarts with choices, Esc cancels |
 | Fire when ready | Left click or Space |
 | Pause or resume | P (focus loss pauses) |
@@ -19,7 +19,7 @@ A standalone, offline Rust experiment for a single bay. Play starts immediately.
 
 The dotted line predicts the center in free flight. Cubes scatter on contact. Short shots fall into the factory intake or settle behind the press. Loft pieces over the striped hydraulic press. Its face advances from x=800 to x=960, compressing 12 open columns into 8, then retracts. The direction indicator warns before each stroke. The press moves independently of music, even with FX disabled.
 
-The factory shows power, funds, time, affordable launches, cost, scrap, next payout and chain. The reload ring surrounds the muzzle. Two upcoming pieces ride the inclined belt. Open the build rack to select Bay Extension, Launcher Coils, Press Hydraulics, Loader Magazine or Reactor Output and the five numeric notches (target, levy, time, wind and sweeper). These apply for the bay and persist through R until changed. The single-bay prototype uses one rung per choice. It omits material contracts, workshop progression and later bays. The ten-segment header shows the opening bay of the original layout.
+The factory shows power, funds, time, affordable launches, cost, scrap, next payout and chain. The reload ring surrounds the muzzle. The NEXT feed holds two shipments. The lower one enters the cannon first. Each shipment straps four pieces of junk together in flight. On contact the straps break and the items tumble independently. Open the build rack to select Bay Extension, Launcher Coils, Press Hydraulics, Loader Magazine or Reactor Output and the five numeric notches (target, levy, time, wind and sweeper). These apply for the bay and persist through R until changed. The single-bay prototype uses one rung per choice. It omits material contracts, workshop progression and later bays. The ten-segment header shows the opening bay of the original layout.
 
 Two Bond Breaker and three Demolition charges are stocked for testing. B shakes and straightens loose pile cubes as an approximation of breaking bonds. X arms a paid blast shot that preserves the queue. Press X again to disarm.
 
@@ -27,7 +27,7 @@ With stock settings, reach $1,080 within three minutes from $160. Each launch co
 
 ## Run a package
 
-Extract the entire archive. The binary contains the shaders, font, music and sound effects. Only the executable is needed at runtime besides system libraries and graphics and sound drivers. No checkout or connection is needed. These are unsigned test builds.
+Extract the entire archive. The binary contains the shaders, font, sprite sheet, music and sound effects. Only the executable is needed at runtime besides system libraries and graphics and sound drivers. No checkout or connection is needed. These are unsigned test builds.
 
 - Linux x64 (X11 or XWayland, glibc 2.35+, Vulkan driver, ALSA). Run `chmod +x tetrilaunch-bay && ./tetrilaunch-bay` from the extracted directory.
 - Windows x64 (DX12 or Vulkan, WASAPI). In PowerShell run `.\tetrilaunch-bay.exe`. Use a mouse and keyboard or map handheld buttons to these keys externally.
@@ -57,7 +57,7 @@ The cross-built binary lands under `target/x86_64-pc-windows-gnu/release/`. No p
 
 - The renderer interpolates cargo, bomb and press poses between fixed ticks. This keeps motion smooth on a 144 Hz screen without changing collision timing or aiming. The simulation uses Rapier 2D for rounded contacts, angular impulses, friction and sleeping under a hard 160-cube budget. It runs at 120 Hz, with up to 100 ms of elapsed time admitted per redraw. The launcher, 40 px cells, 1280 × 720 world and velocity range follow the shipping cannon and engine. This small bay uses its own compaction and row rules.
 - winit feeds pointer positions through the same letterbox as the wgpu renderer. An instanced quad pipeline draws the sky, tiles, glyphs, rails and bursts. The shader uses local coordinates for rotating faces. Game events reach the renderer and mixer only after simulation decisions.
-- The sky uses a 640×360 pixel grid with fixed dithering. Cargo uses 16×16 sprites on the field and 12×12 previews. Both use the same seven pattern masks adapted from the main game. Motion and aiming stay at full precision.
+- The sky uses a 640×360 pixel grid with fixed dithering. The 640×456 RGBA sheet in `assets/scrapyard.png` holds the yard above sixteen 24×24 scrap sprites and the machinery. It is decoded once. Previews, airborne loads and loose items use the same integer texels. All seven shapes cycle through four salvage families, advancing only when a regular shipment fires. Motion and aiming stay at full precision.
 - CPAL drives a native output stream. Symphonia decodes Fire inside and 13 one-shots at startup. Cues cover firing, reload, contact, compactor travel and impact, loss, clear, Bond Breaker, arming and disarming (lower pitch), explosion, low time, timeout and insolvency. Different cues can overlap. The audio callback only mixes active effects with the music.
 - The rails stay still. Three sine waves behind the guide follow the music over eight and sixteen beats. A 1.6-second triangular window measures the recording’s RMS level at startup. Its 5th and 95th percentiles set the quiet blue and intense coral ends of the palette, wave height and sunset position. Playback frames adjusted for device queue latency drive the sky, with 85 ms of smoothing between audio callbacks. Pause freezes it, mute keeps it moving, and disabling FX or losing audio leaves the static sunset.
 - Fire inside is 193.600 seconds at 44.1 kHz. A 12 kHz mono check with 40 ms Hann windows and 2 ms hops found high-band spectral flux peaks spaced 428 ms apart. Folded at 140 BPM, the strongest high-band onset was around +150 ms in all three segments (0–60, 60–120, 120–end). The +147 ms cue leads that peak by about 3 ms. Device latency still needs listening tests.
@@ -84,7 +84,7 @@ Launch `./target/release/tetrilaunch-bay --fullscreen --fps` on a high-refresh d
 
 ## Compare effects
 
-Launch the release binary with `--bench` from a terminal. Keep the window visible. It runs FX off then on with seed 140, fresh simulation and effect state, one 120 Hz tick per redraw, no economy end condition and a synthetic 140 BPM phase spanning the first eclipse transition in place of audio. Each pass warms up 60 frames and measures 540, covering one full press cycle including warm-up. The printed checksum covers cube transforms, colors, press position and lines across both warm-up and measurement. The run fails on mismatched states or a resize.
+Launch the release binary with `--bench` from a terminal. Keep the window visible. It runs FX off then on with seed 140, fresh simulation and effect state, one 120 Hz tick per redraw, no economy end condition and a synthetic 140 BPM phase spanning the first eclipse transition in place of audio. Each pass warms up 60 frames and measures 540, covering one full press cycle including warm-up. The printed checksum covers cube transforms, shape IDs, press position and lines across both warm-up and measurement. The run fails on mismatched states or a resize.
 
 Timing spans acquisition, simulation, drawing, submit, present and a blocking device poll. These serialized wall times exclude event loop delays, startup, audio and scanout. They include any presentation backpressure. No explicit sleep or FPS limit. The benchmark prefers Immediate, then Mailbox, then FIFO. Play uses FIFO. The initial filled rows may clear in warm-up. These numbers sample ongoing pile activity. Fixed order can introduce thermal and scheduler bias. Repeat several times at the same size, power profile and refresh rate.
 

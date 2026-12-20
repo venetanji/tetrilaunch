@@ -111,6 +111,7 @@ pub struct Sim {
     funds: i32,
     chain: u32,
     launches: u32,
+    serial: u32,
     lost: u32,
     remaining: u32,
     grace: u32,
@@ -243,12 +244,23 @@ impl Sim {
         ((*seed >> 32) % 7) as u8
     }
     fn spawn(&mut self, p: Vector<f32>, v: Vector<f32>, color: u8) -> RigidBodyHandle {
+        // The standing pile cycles through the sheet in spawn order.
+        self.spawn_item(p, v, color, (self.bodies.len() % 16) as u8)
+    }
+    fn spawn_item(
+        &mut self,
+        p: Vector<f32>,
+        v: Vector<f32>,
+        color: u8,
+        item: u8,
+    ) -> RigidBodyHandle {
         let h = self.bodies.insert(
             RigidBodyBuilder::dynamic()
                 .translation(p)
                 .linvel(v)
                 .angular_damping(2.)
-                .user_data(color.into())
+                // Low byte remains the shape for replay comparisons.
+                .user_data(u128::from(color) | (u128::from(item) << 8))
                 .build(),
         );
         self.shapes.insert_with_parent(
@@ -381,8 +393,13 @@ impl Sim {
             self.charges[1] -= 1;
             self.armed = false;
         } else {
-            let group = offsets(self.next, self.rotation)
-                .map(|[dx, dy]| self.spawn(p + vector![dx, dy], v, self.next));
+            let items = crate::model::shipment(self.next, self.serial);
+            let points = offsets(self.next, self.rotation);
+            let group = std::array::from_fn(|i| {
+                let [dx, dy] = points[i];
+                self.spawn_item(p + vector![dx, dy], v, self.next, items[i])
+            });
+            self.serial += 1;
             self.in_flight.push(group);
             self.next = self.draw();
             self.rotation = 0;
@@ -435,6 +452,7 @@ impl Sim {
                         y: p.y,
                         angle: p.angle,
                         color: b.user_data as u8,
+                        item: (b.user_data >> 8) as u8,
                     }
                 }),
         );
@@ -462,6 +480,19 @@ impl Sim {
             warning: self.tick < WARN,
             pressing: (WARN..WARN + self.stroke()).contains(&self.tick),
             blocks,
+            serial: self.serial,
+            // Reuse the exact contact lifetime that drives the impact sound.
+            flights: self
+                .in_flight
+                .iter()
+                .filter(|group| group.iter().all(|h| self.bodies.contains(*h)))
+                .map(|group| {
+                    group.map(|h| {
+                        let body = pose(h, &self.bodies[h]);
+                        [body.x, body.y]
+                    })
+                })
+                .collect(),
             guide,
             angle: self.angle,
             power: self.power,
@@ -721,6 +752,39 @@ mod tests {
         assert_eq!(fresh.mods, [false; 10]);
     }
     #[test]
+    fn scrap_keeps_its_identity_when_the_straps_break() {
+        use crate::model::shipment;
+        let mut sim = Sim::empty(140);
+        sim.rotate();
+        let before = sim.scene();
+        let expected = shipment(before.next, before.serial);
+        sim.fire().unwrap();
+        let scene = sim.scene();
+        assert_eq!(scene.serial, 1);
+        assert_eq!(
+            shipment(scene.next, scene.serial),
+            shipment(before.queue[0], before.serial + 1)
+        );
+        assert_eq!(scene.flights.len(), 1);
+        for _ in 0..300 {
+            let impact = sim.step().iter().any(|e| matches!(e, Event::Impact(..)));
+            let s = sim.render_scene(0.5);
+            assert_eq!(
+                s.blocks.iter().map(|b| b.item).collect::<Vec<_>>(),
+                expected
+            );
+            if impact {
+                assert!(s.flights.is_empty());
+                return;
+            }
+            for (item, [x, y]) in s.blocks.iter().zip(s.flights[0]) {
+                assert_eq!([item.x, item.y], [x, y]);
+            }
+        }
+        panic!("shipment never landed")
+    }
+
+    #[test]
     fn armed_bomb_preserves_queue_and_detonates_once() {
         let mut s = Sim::new(1);
         s.rotate();
@@ -743,6 +807,7 @@ mod tests {
             (after.next, after.queue, after.rotation),
             (before.next, before.queue, before.rotation)
         );
+        assert_eq!(after.serial, before.serial);
         assert_eq!(after.charges, [2, 2]);
         assert_eq!(after.active, 0);
         assert_eq!(after.blocks.len(), 6);

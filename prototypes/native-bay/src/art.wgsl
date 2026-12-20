@@ -141,38 +141,7 @@ fn stamp(bits: vec2u, uv: vec2u) -> bool {
     return ((word >> ((uv.y % 4u) * 8u + uv.x)) & 1u) != 0u;
 }
 
-// A 16x16 indexed sprite for the pile, with a smaller 12x12 cut for
-// previews. Only the sampling grid rotates, never the body's position.
-fn cargo(uv: vec2f, small: bool, paint: vec3f, mark: vec2u) -> vec4f {
-    let size = select(16u,12u,small);
-    let px = min(vec2u(uv * f32(size)),vec2u(size-1u));
-    let opposite = vec2u(size-1u) - px;
-    let edge = min(px,opposite);
-    let depth = min(edge.x,edge.y);
-    let ink = vec3f(0.035,0.045,0.135);
-    if depth == 0u {
-        return vec4f(ink, select(1.0,0.0,edge.x+edge.y==0u));
-    }
-    let lit = mix(paint,vec3f(1.0),0.55);
-    let dark = paint * vec3f(0.51,0.44,0.6);
-    var face = paint;
-    if depth == 1u {
-        face = select(dark, lit, px.y == 1u || (px.x == 1u && opposite.y > 1u));
-    } else if !small && depth == 2u {
-        face = select(paint * 0.73,paint, min(px.x,px.y)==2u);
-    } else {
-        let inset = select(4u,2u,small);
-        if depth >= inset && stamp(mark,px - vec2u(inset)) {
-            face = mix(paint,ink,select(0.35,0.25,small));
-        } else if px.x + px.y < size-2u {
-            face = mix(paint,vec3f(1.0),0.12);
-        }
-    }
-    if (px.y == 1u && px.x >= 2u && px.x <= 4u) || (px.x == 2u && px.y == 2u) {
-        face = vec3f(0.96,1.0,1.0);
-    }
-    return vec4f(face,1.0);
-}
+@group(0) @binding(0) var atlas: texture_2d<f32>;
 
 @fragment
 fn fs(v: Varyings) -> @location(0) vec4f {
@@ -202,7 +171,11 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             a *= select(0.0,1.0,stamp(v.glyph,uv));
         }
         case 5: {
-            let tile = cargo((p/half + 1.0)*0.5, half.x < 10.0, c, v.glyph);
+            // Integer fetches keep hard pixel edges, even while tumbling.
+            let origin = vec2u(v.glyph.x & 65535u, v.glyph.x >> 16u);
+            let size = vec2u(v.glyph.y & 65535u, v.glyph.y >> 16u);
+            let pixel = vec2u((p/half + 1.0)*0.5 * vec2f(size));
+            let tile = textureLoad(atlas, origin + min(pixel,size - 1u), 0);
             c = tile.rgb;
             a *= tile.a;
         }
