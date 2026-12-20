@@ -113,6 +113,7 @@ import {
   type SandboxMaterial, type SandboxState,
 } from "./game/sandbox";
 import { sandboxContract, sandboxScreen } from "./ui/sandbox-screen";
+import { Pulse, pulseMode } from "./game/pulse";
 import { dprQueries, render, renderScale, scanlineMetrics } from "./game/render";
 import { CHUTE_ROOF_BASE_Y, setChuteRoofY } from "./game/chute";
 import { CELL, WALL_INNER, WORLD } from "./game/engine";
@@ -629,6 +630,7 @@ const AUDIO_KNOCK_FLIPS = 4;
 const AUDIO_KNOCK_MS = 2000;
 
 class App {
+  private pulse?: Pulse;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private overlay: HTMLElement;
@@ -1724,6 +1726,15 @@ class App {
     // with no tower to ride — the front door would consume the ceremony unseen).
     if (s === "tiers") this.armUnlockCelebration();
     this.syncMusic(s);
+    if (s === "paused") this.pulse?.pause();
+    else if (s !== "playing") {
+      this.pulse?.dispose();
+      this.pulse = undefined;
+    } else if (!this.pulse && this.run?.levelIndex === 0 && !this.run.skydeck
+        && (pulseMode === "on" || pulseMode === "reduced")) {
+      this.pulse = new Pulse(this.canvas,
+        pulseMode === "reduced");
+    }
     this.renderOverlay();
     // Mid-hold the overlay is the dead bay's HUD and nothing else — its rail
     // buttons belong to a bay that is already over, and the buttons that
@@ -5458,6 +5469,8 @@ class App {
    *  levelForRun) — so the Game itself needs no run-awareness at all. */
   private startLevel(): void {
     if (!this.run) return;
+    this.pulse?.dispose();
+    this.pulse = undefined;
     this.game?.destroy();
     this.congestion = 0;
     // Per-BAY state: a new bay forgets whatever beat the last one ended on.
@@ -5483,12 +5496,14 @@ class App {
     this.game = new Game(cfg, {
       onShoot: (info) => {
         telemetry.shot(info); void tapHaptic(); playFx("shoot");
+        if (!info.auto) this.pulse?.shot();
         this.dismissDragHint(); this.coachOnShoot();
       },
       onLineClear: (n, g) => {
         telemetry.lineClear(n, this.game?.elapsedMs ?? 0, g);
         this.onAchievementClear(n);
         void successHaptic(); playLineClear(n); this.excellenceCue(g);
+        this.pulse?.clear();
         this.flashGoal(); this.coachOnLineClear();
       },
       onPieceLost: () => { void impactHaptic(); playFx("pieceLost"); },
@@ -8067,7 +8082,9 @@ class App {
     // a player sits on, it is THE screen they sit on, between every run,
     // holding the pile of the run they just left.
     if (g && !COVERS_CANVAS.has(this.state)) {
-      render(this.ctx, window.innerWidth, window.innerHeight, this.dpr, {
+      const pulse = this.state === "playing" && !g.paused ? this.pulse : undefined;
+      const view = render(this.ctx, window.innerWidth, window.innerHeight, this.dpr, {
+        pulse: pulse?.active,
         cubes: g.cubes, constraints: g.constraints, compactor: g.compactor, cannon: g.cannon,
         trajectory: g.trajectory, now, aiming: g.aiming,
         effects: g.effects, level: g.level, nextIsBomb: g.nextIsBomb, bombs: g.bombs,
@@ -8089,6 +8106,7 @@ class App {
         // states. See engine.ts's markPrevStep.
         alpha: this.acc / STEP,
       });
+      pulse?.draw(view);
     } else if (!g) {
       this.ctx.setTransform(1, 0, 0, 1, 0, 0);
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);

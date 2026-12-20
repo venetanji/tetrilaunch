@@ -14,6 +14,7 @@
  *   npx tsx sim/renderperf/run.ts --breakdown               # cost per scene layer
  *   npx tsx sim/renderperf/run.ts --breakdown --boom        # …on a chain detonation
  *   npx tsx sim/renderperf/run.ts --breakdown --boom --reduced   # …the same, motion off
+ *   npx tsx sim/renderperf/run.ts --pulse-ab --counts 300 --dpr 1 --frames 180 --shots
  *   npx tsx sim/renderperf/run.ts --probe                   # draw calls, not ms
  *   npx tsx sim/renderperf/run.ts --blit-ab                 # what the bg blit costs
  *   npx tsx sim/renderperf/run.ts --snapshot                # pixel digest only
@@ -252,6 +253,33 @@ interface ProbeRow {
   redundantByProp: Record<string, number>;
 }
 const probeRows: ProbeRow[] = [];
+
+if (argv.includes("--pulse-ab")) {
+  const opts = {
+    count: COUNTS[COUNTS.length - 1] ?? 300, variant: PROBE_VARIANT, busy: true,
+    cssW: CSS_W, cssH: CSS_H, dpr: DPR, frames: FRAMES,
+  };
+  try {
+    let fixture: string | undefined;
+    console.log("Pulse rAF intervals (ms), bay-1", ENGINE, browser.version(), opts);
+    for (const enabled of [false, true]) {
+      const arm = enabled ? await harnessPage(DPR) : page;
+      const { poses, ...result } = await arm.evaluate(
+        args => window.__renderperf.pulseArm(args.opts, args.enabled, args.reduced),
+        { opts, enabled, reduced: REDUCED },
+      );
+      fixture ??= JSON.stringify(poses);
+      if (JSON.stringify(poses) !== fixture) throw new Error("Settled piles differ");
+      console.log({ seed: 1000 + opts.count, drawn: poses.length, reduced: REDUCED, ...result });
+      if (SHOTS) await arm.screenshot({ path: resolve(RESULTS_DIR, SHOTS_TAG, enabled ? "on.png" : "off.png") });
+      await arm.close();
+    }
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+  process.exit(0);
+}
 
 if (DPRS.length) {
   /**
