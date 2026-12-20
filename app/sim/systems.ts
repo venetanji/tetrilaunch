@@ -1,4 +1,5 @@
 #!/usr/bin/env npx tsx
+import "./beat";
 /**
  * Systems smoke test: drives the NON-physics systems added in the refit phase
  * (piece sizes, ship upgrades, refit stops, scrap/salvage economy, the reworked

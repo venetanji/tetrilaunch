@@ -85,6 +85,11 @@ export async function checkAudioContinuity(check: Check): Promise<void> {
   const timers = new Map<number, () => void>();
   class Media {
     currentTime = 0;
+    duration = 193.646;
+    readyState = 4;
+    playbackRate = 1;
+    seeking = false;
+    muted = false;
     volume = 1;
     paused = true;
     loop = false;
@@ -158,6 +163,17 @@ export async function checkAudioContinuity(check: Check): Promise<void> {
   const bed = audible();
   if (!bed) throw new Error("No bay bed started");
   bed.currentTime = 37.25;
+  check("pulse reads the live bay-1 clock", exports.pulsePosition() === 37.25);
+  for (const change of [{ seeking: true }, { paused: true }, { muted: true },
+    { readyState: 2 }, { duration: NaN }, { currentTime: NaN }, { playbackRate: 0 }]) {
+    const saved = { ...bed };
+    Object.assign(bed, change);
+    check("pulse suppresses " + Object.keys(change)[0], exports.pulsePosition() === null);
+    Object.assign(bed, saved);
+  }
+  exports.setAudioEnabled({ sound: false, music: true });
+  check("silent shots cannot accent", exports.pulsePosition() === null);
+  exports.setAudioEnabled({ sound: true, music: true });
   const count = elements.length;
   for (let i = 0; i < 3; i++) {
     app.syncMusic("paused");
@@ -174,6 +190,7 @@ export async function checkAudioContinuity(check: Check): Promise<void> {
   app.syncMusic("playing");
   await tick();
   let contractMedia = audible();
+  check("unmapped track has no pulse", exports.pulsePosition() === null);
   app.syncMusic("paused");
   await tick();
   app.syncMusic("playing");
