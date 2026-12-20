@@ -1,4 +1,4 @@
-use super::{Batch, Scene, COLORS, CYAN, EDGE, GOLD, LABEL, NAVY, PANEL, RECESS, WHITE};
+use super::{Batch, Scene, CYAN, EDGE, GOLD, LABEL, NAVY, PANEL, RECESS, WHITE};
 use std::f32::consts::TAU;
 
 const RED: u32 = 0xff2859;
@@ -30,7 +30,7 @@ impl Batch {
                     x + dx * 0.29 - dy * 0.11,
                     215. + x * 0.38 + dy * 0.29 + dx * 0.11,
                     12.,
-                    COLORS[color as usize],
+                    color,
                     0.36,
                 );
             }
@@ -79,8 +79,12 @@ impl Batch {
                     PANEL
                 },
             );
-            if i >= 2 {
-                self.light([x, y, 72., 72.], c, 0.12);
+            self.rect(x, y - 26., 50., 4., EDGE);
+            self.rect(x, y + 26., 50., 4., RECESS);
+            for dx in [-28., 28.] {
+                for dy in [-28., 28.] {
+                    self.rect(x + dx, y + dy, 4., 4., NAVY);
+                }
             }
             if i != 0 {
                 self.rect(x, y + 14., 16., 15., RECESS);
@@ -244,7 +248,8 @@ impl Batch {
             let on = if i < 5 { s.mods[i] } else { i < 7 };
             let c = if on { CYAN } else { EDGE };
             self.rect(x, 641., 34., 48., c);
-            self.rect(x, 642., 32., 44., PANEL);
+            self.rect(x, 642., 30., 42., PANEL);
+            self.rect(x, 624., 26., 4., RECESS);
             if i >= 7 {
                 self.rect(x, 641., 8., 8., EDGE);
                 self.rect(x, 641., 6., 6., PANEL);

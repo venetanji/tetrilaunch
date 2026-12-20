@@ -26,6 +26,18 @@ const COLORS: [u32; 7] = [
     0x25dffd, 0xffd552, 0xbc8aff, 0x4eedad, 0xff5078, 0x668dff, HOT,
 ];
 
+// Compact versions of drawPattern in app/src/game/render.ts, ordered like
+// sim::offsets. A tile shares its two glyph words with the bitmap text path.
+const PATTERNS: [[u8; 8]; 7] = [
+    [0, 255, 0, 0, 255, 0, 0, 255],           // I, stripes
+    [255, 129, 129, 153, 153, 129, 129, 255], // O, nested squares
+    [17, 34, 68, 136, 17, 34, 68, 136],       // T, diagonal
+    [0, 102, 102, 0, 0, 102, 102, 0],         // S, studs
+    [36, 36, 255, 36, 36, 255, 36, 36],       // Z, grille
+    [136, 68, 34, 17, 136, 68, 34, 17],       // J, reverse diagonal
+    [73; 8],                                  // L, ribs
+];
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Shape {
@@ -55,8 +67,15 @@ impl Batch {
     fn rod(&mut self, start: [f32; 2], end: [f32; 2], width: f32, c: u32) {
         let ([x, y], [u, v]) = (start, end);
         let len = (u - x).hypot(v - y).max(0.01);
-        self.shape([(x + u) * 0.5, (y + v) * 0.5, len, width], c, 0.)
-            .style = [0., (u - x) / len, (v - y) / len, 0.];
+        // Pad machinery by one texel for the stair steps at a rotated edge.
+        // Small icon strokes keep their exact width.
+        let (style, pad) = if width >= 4. { (6., 4.) } else { (0., 0.) };
+        self.shape(
+            [(x + u) * 0.5, (y + v) * 0.5, len + pad, width + pad],
+            c,
+            style,
+        )
+        .style = [style, (u - x) / len, (v - y) / len, 0.];
     }
     fn circle(&mut self, x: f32, y: f32, r: f32, width: f32, c: u32) {
         self.shape([x, y, r * 2., r * 2.], c, 2.).style[3] = width;
@@ -83,9 +102,15 @@ impl Batch {
             }
         }
     }
-    fn tile(&mut self, x: f32, y: f32, size: f32, c: u32, angle: f32) {
+    fn tile(&mut self, x: f32, y: f32, size: f32, id: u8, angle: f32) {
         let (s, k) = angle.sin_cos();
-        self.shape([x, y, size, size], c, 5.).style = [5., k, s, 0.];
+        let stamp = PATTERNS[id as usize];
+        let tile = self.shape([x, y, size, size], COLORS[id as usize], 5.);
+        tile.style = [5., k, s, 0.];
+        tile.glyph = [
+            u32::from_le_bytes(stamp[..4].try_into().unwrap()),
+            u32::from_le_bytes(stamp[4..].try_into().unwrap()),
+        ];
     }
 }
 
@@ -101,6 +126,9 @@ fn follow_music(previous: Beat, target: Beat, dt: f32) -> Beat {
     Beat {
         phase: (previous.phase + arc * blend).rem_euclid(TAU),
         energy: previous.energy + (target.energy - previous.energy) * blend,
+        weights: std::array::from_fn(|i| {
+            previous.weights[i] + (target.weights[i] - previous.weights[i]) * blend
+        }),
         available: true,
     }
 }
@@ -209,6 +237,12 @@ impl Art {
         b.0.truncate(self.skyline_len);
         let sky = &mut b.0[0];
         sky.style[3] = self.sky.phase;
+        // The fullscreen quad does not rotate. Its two rotation channels
+        // and spare glyph word carry full-precision moon, eclipse, twin weights.
+        let [moon, eclipse, twins] = if view.fx { self.sky.weights } else { [0.; 3] };
+        sky.style[1] = moon;
+        sky.style[2] = eclipse;
+        sky.glyph[1] = twins.to_bits();
         sky.glyph[0] = if view.fx && self.sky.available {
             self.sky.energy
         } else {
@@ -222,13 +256,7 @@ impl Art {
         b.cannon(scene);
         b.banner();
         for block in &scene.blocks {
-            b.tile(
-                block.x,
-                block.y,
-                40.,
-                COLORS[block.color as usize],
-                block.angle,
-            );
+            b.tile(block.x, block.y, 40., block.color, block.angle);
         }
         if let Some([x, y]) = scene.bomb {
             b.bomb(x, y);
@@ -284,35 +312,47 @@ impl Art {
 impl Batch {
     fn skyline(&mut self) {
         self.shape([640., 360., 1280., 720.], 0, 1.);
-        for i in 1..96 {
-            let x = (i * 349 % 1280) as f32;
-            let y = (i * i * 31 % 301) as f32;
-            let s = if i % 9 == 0 { 2. } else { 1. };
-            self.rect(x, y, s, s, 0x576083);
-        }
         // Three silhouettes recede into the haze. Keep the highest structures at the edges.
         for (layer, shade) in [0x392952, 0x201c39, 0x0e1329].into_iter().enumerate() {
-            let width = 24. + layer as f32 * 19.;
+            let width = 24. + layer as f32 * 20.;
             for i in 0..=(1280. / width) as usize + 1 {
                 let x = i as f32 * width;
                 let y = 451. + layer as f32 * 62.
                     - ((i * 73 + layer * 11) % 83) as f32
                     - (x - 688.).abs() * 0.13;
-                self.rect(x, y + 200., width + 1., 400., shade);
+                let y = (y / 2.).round() * 2.;
+                self.rect(x, y + 200., width, 400., shade);
+                let edge = x - width * 0.5;
+                self.rect(
+                    edge + 3.,
+                    y + 40.,
+                    6.,
+                    80.,
+                    [0x49305f, 0x30244d, 0x1c2144][layer],
+                );
+                if i % 4 == 1 {
+                    self.rect(x, y - 3., width - 8., 6., shade);
+                    self.rect(x, y - 9., width - 16., 6., shade);
+                }
                 if i % 3 == 0 {
                     self.rect(x, y - 7., width * 0.52, 16., shade);
                     self.rect(x, y - 21., 2., 32., shade);
                     self.rect(x, y - 37., 3., 2., 0xbd5972);
                 }
-                if layer == 1 {
-                    for j in 0..4 {
-                        self.rect(
-                            x - 12.,
-                            y + 11. + j as f32 * 9.,
-                            7.,
-                            3.,
-                            if (j + i) % 3 == 0 { 0x9e506a } else { 0x4b395e },
-                        );
+                // Stagger warm and cool window banks across the three rows
+                // of factories. All of these sprites live in the cached batch.
+                for j in 0..5 {
+                    let code = i * 43 + j * 23 + layer * 7;
+                    if code % 5 < 2 {
+                        continue;
+                    }
+                    let wx = edge + 11. + (code % (layer + 1)) as f32 * 12.;
+                    let wy = y + 9. + j as f32 * 8.;
+                    let lit =
+                        [0x925378, 0x496497, 0xdea076, 0x593760, 0x6c4870][(i + j * 2 + layer) % 5];
+                    self.rect(wx, wy, 6., 2., lit);
+                    if layer > 0 {
+                        self.rect(wx + 8., wy, 4., 2., lit);
                     }
                 }
             }
@@ -389,6 +429,7 @@ impl Batch {
             for x in [593., 608., 623., 638., 653.] {
                 self.rect(x, py, 5., 34., STEEL);
             }
+            self.rect(housing, py + 10., 44., 4., 0x293259);
             self.rect(674., py, 38., 42., NAVY);
             self.rect(674., py, 33., 33., STEEL);
             self.rect(674., py - 11., 33., 3., 0x56628b);
@@ -400,6 +441,7 @@ impl Batch {
         }
         self.rect(mid, y, PRESS_WIDTH, height, NAVY);
         self.rect(mid, y, PRESS_WIDTH - 6., height - 8., STEEL);
+        self.rect(left + 4., y, 4., height - 12., IRON);
         for i in 0..14 {
             let py = PRESS_TOP + 20. + i as f32 * 24.;
             self.rod([left + 5., py + 5.], [x - 6., py - 5.], 8., amber);
@@ -465,12 +507,28 @@ impl Batch {
         for (width, paint) in [(34., NAVY), (28., IRON), (20., RECESS)] {
             self.rod(dir(0.), dir(88.), width, paint);
         }
+        let side = |r: f32, h: f32| {
+            let [x, y] = dir(r);
+            [x - s.angle.sin() * h, y + s.angle.cos() * h]
+        };
+        self.rod(side(36., -11.), side(76., -11.), 4., DIM);
+        self.rod(side(36., 11.), side(76., 11.), 4., STEEL);
         self.rod(dir(40.), dir(40. + 43. * s.reload), 5., color);
+        for r in [50., 60., 70.] {
+            self.rod(side(r, -13.), side(r, 13.), 4., IRON);
+        }
         self.rod(dir(73.), dir(92.), 41., NAVY);
         self.rod(dir(76.), dir(89.), 35., if s.ready { color } else { IRON });
         self.rod(dir(84.), dir(89.), 26., WHITE);
         for (r, c) in [(49., NAVY), (45., EDGE), (37., IRON), (34., NAVY)] {
             self.circle(150., 288., r, 0., c);
+        }
+        for dx in [-1., 1.] {
+            for dy in [-1., 1.] {
+                let (x, y) = (150. + dx * 25., 288. + dy * 25.);
+                self.rect(x, y, 6., 6., NAVY);
+                self.rect(x, y, 4., 4., DIM);
+            }
         }
         for i in 0..36 {
             let a = -TAU * 0.25 + i as f32 * TAU / 36.;
@@ -489,7 +547,7 @@ impl Batch {
             self.bomb(150., 288.);
         } else {
             for [x, y] in crate::sim::offsets(s.next, s.rotation) {
-                self.tile(150. + x * 0.375, 288. + y * 0.375, 15., color, 0.);
+                self.tile(150. + x * 0.375, 288. + y * 0.375, 15., s.next, 0.);
             }
         }
     }
@@ -620,11 +678,22 @@ impl Batch {
             let c = k * 0x010101 + 0x00000a;
             self.rect(301., 393. + i as f32 * 10., 558., 10., c);
         }
+        self.rect(300., 393., 556., 2., 0x414261);
+        for x in [28., 574.] {
+            for y in [398., 690.] {
+                self.rect(x, y, 8., 8., EDGE);
+                self.rect(x, y - 2., 4., 2., DIM);
+                self.rect(x, y + 1., 4., 2., NAVY);
+            }
+        }
         self.condensed(205., 375., 9., 9., LABEL, "PWR");
         self.rect(393., 379., 296., 7., RECESS);
         let power = 296. * s.power;
         self.rect(245. + power / 2., 379., power, 7., 0xffb400);
-        self.rect(334., 379., 1., 7., DIM);
+        for i in 1..24 {
+            self.rect(245. + i as f32 * 296. / 24., 379., 2., 8., PANEL);
+        }
+        self.rect(334., 379., 2., 8., DIM);
         self.condensed(
             544.,
             374.,
@@ -636,11 +705,13 @@ impl Batch {
         // Funds and the clock are peers. Preserve fixed columns as values change.
         self.condensed(40., 402., 10., 12., LABEL, "FUNDS / TARGET");
         let cash = if s.funds < s.cost { 0xff2554 } else { CYAN };
-        self.light([94., 437., 188., 62.], cash, 0.12);
+        self.rect(117., 439., 166., 38., 0x0b1325);
+        self.rect(117., 419., 166., 2., STEEL);
         self.condensed(40., 424., 22., 32., cash, &format!("${}", s.funds));
         self.condensed(40., 460., 14., 20., GOLD, &format!("/ {}", s.target));
         let time = if s.seconds <= 10 { 0xff2554 } else { CYAN };
-        self.light([392., 452., 121., 52.], time, 0.1);
+        self.rect(394., 454., 84., 34., 0x0b1325);
+        self.rect(394., 436., 84., 2., STEEL);
         self.condensed(
             356.,
             441.,
@@ -658,6 +729,10 @@ impl Batch {
         self.rect(236., 502., 390., 11., RECESS);
         let paid = 390. * (s.funds as f32 / s.target.max(1) as f32).clamp(0., 1.);
         self.rect(41. + paid / 2., 502., paid, 11., CYAN);
+        self.rect(41. + paid / 2., 499., paid, 2., 0x99ffff);
+        for i in 1..30 {
+            self.rect(41. + 13. * i as f32, 502., 2., 11., PANEL);
+        }
         self.rect(443., 459., 1., 99., 0x303049);
 
         // Affordable launches, live shot price and scrap use the crosshair,
@@ -762,13 +837,13 @@ impl Batch {
             };
             let px = origin + age * a.cos() * 130.;
             let py = y + age * vy + age * age * 300.;
-            let size = 7. * (1. - t);
-            self.shape(
-                [px, py, size * 1.6, size],
-                if i % 3 == 0 { WHITE } else { color },
-                0.,
-            )
-            .style = [0., a.cos(), a.sin(), 0.];
+            let size = 2. * (3. * (1. - t)).ceil();
+            let ink = if i % 3 == 0 { WHITE } else { color };
+            self.rect(px, py, size, size, ink);
+            if i % 4 == 0 {
+                self.rect(px, py, size * 2., 2., ink);
+                self.rect(px, py, 2., size * 2., ink);
+            }
         }
     }
 }
@@ -778,16 +853,43 @@ fn sky_eases_across_phase_wrap_and_stops_on_pause() {
     let prev = Beat {
         phase: TAU - 0.1,
         energy: 0.,
+        weights: [0.; 3],
         available: true,
     };
     let next = Beat {
         phase: 0.1,
         energy: 1.,
+        weights: [1., 0., 0.],
         available: true,
     };
     let sky = follow_music(prev, next, 1. / 144.);
     assert!(sky.phase > prev.phase && sky.phase < TAU);
     assert!(sky.energy > 0. && sky.energy < 0.1);
+    assert_eq!(sky.weights[0], sky.energy);
+    assert_eq!(follow_music(sky, next, 0.).weights, sky.weights);
     assert_eq!(follow_music(sky, next, 0.).phase, sky.phase);
     assert!(!follow_music(sky, Beat::default(), 0.1).available);
+}
+
+#[test]
+fn every_shipment_keeps_its_pattern_on_belt_cannon_and_pile() {
+    let mut marks = std::collections::HashSet::new();
+    for i in 0..7 {
+        let mut b = Batch::default();
+        let scene = Scene {
+            next: i,
+            queue: [i; 3],
+            ..Scene::default()
+        };
+        b.belt(&scene);
+        b.cannon(&scene);
+        b.tile(1200., 700., 40., i, 0.8);
+        let tiles: Vec<_> = b.0.iter().filter(|s| s.style[0] == 5.).collect();
+        assert_eq!(tiles.len(), 13);
+        assert_ne!(tiles[0].glyph, [0; 2]);
+        assert!(tiles
+            .iter()
+            .all(|t| t.color == tiles[0].color && t.glyph == tiles[0].glyph));
+        assert!(marks.insert(tiles[0].glyph));
+    }
 }

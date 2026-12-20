@@ -41,6 +41,8 @@ impl Trial {
         let beats = time * 140. / 60.;
         let beat = Beat {
             phase: beats * std::f32::consts::TAU / 16.,
+            // Include the two-sky overlap at the first drop in the timing.
+            weights: audio::fire_inside_sky(60. + beats as f64),
             energy: 0.5 + 0.5 * (time * 1.5).sin(),
             available: true,
         };

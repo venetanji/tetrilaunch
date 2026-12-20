@@ -64,6 +64,7 @@ pub struct Scene {
 pub struct Beat {
     pub phase: f32,
     pub energy: f32,
+    pub weights: [f32; 3],
     pub available: bool,
 }
 pub struct View {

@@ -7,6 +7,42 @@ struct Clock {
     energy: Vec<f32>,
 }
 
+// Section entrances measured on Fire inside's 140 BPM grid (+147 ms).
+// Bass enters at 32, the drums drop out for just eight beats at 336.
+// Look up the current mix directly, so pause, stalls and looping cannot
+// miss a transition or replay a queue of them.
+pub(super) fn fire_inside_sky(beat: f64) -> [f32; 3] {
+    const DUSK: [f32; 3] = [0.; 3];
+    const MOON: [f32; 3] = [1., 0., 0.];
+    const ECLIPSE: [f32; 3] = [0., 1., 0.];
+    const TWINS: [f32; 3] = [0., 0., 1.];
+    const CUES: [(f64, [f32; 3]); 9] = [
+        (32., MOON),
+        (64., ECLIPSE),
+        (128., TWINS),
+        (192., ECLIPSE),
+        (256., MOON),
+        (288., ECLIPSE),
+        (336., MOON),
+        (344., TWINS),
+        (400., DUSK),
+    ];
+    let mut from = DUSK;
+    for (entrance, to) in CUES {
+        // Anticipate by two beats, then settle one beat after the downbeat.
+        let t = ((beat - entrance + 2.) / 3.) as f32;
+        if t <= 0. {
+            break;
+        }
+        if t < 1. {
+            let mix = t * t * (3. - 2. * t);
+            return std::array::from_fn(|i| from[i] + (to[i] - from[i]) * mix);
+        }
+        from = to;
+    }
+    from
+}
+
 impl Clock {
     fn analyze(samples: &[[f32; 2]]) -> Self {
         const HOP: usize = 44100 / 20;
@@ -62,6 +98,7 @@ impl Clock {
         Beat {
             phase: (position.rem_euclid(16.) * std::f64::consts::TAU / 16.) as f32,
             energy: a + (b - a) * x.fract() as f32,
+            weights: fire_inside_sky(progress * beats - 0.147 * bps),
             available: true,
         }
     }
@@ -439,6 +476,35 @@ mod tests {
         audio.update(false, false, &events);
         assert_eq!(audio.transport.cues.load(Relaxed).count_ones(), 3);
     }
+    #[test]
+    fn song_sections_follow_playback_including_the_short_break() {
+        let clock = Clock { energy: vec![0.5] };
+        for rate in [44100, 48000] {
+            let length = rate as u64 * 1936 / 10;
+            let sky = |beat: f64| {
+                let frame = ((beat * 60. / 140. + 0.147) * rate as f64).round() as u64;
+                clock.read(Some(frame), rate, length).weights
+            };
+            assert_eq!(sky(0.), [0.; 3]);
+            assert_eq!(sky(36.), [1., 0., 0.]);
+            assert_eq!(sky(68.), [0., 1., 0.]);
+            assert_eq!(sky(132.), [0., 0., 1.]);
+            assert_eq!(sky(196.), [0., 1., 0.]);
+            assert_eq!(sky(260.), [1., 0., 0.]);
+            assert_eq!(sky(292.), [0., 1., 0.]);
+            assert_eq!(sky(339.), [1., 0., 0.]);
+            assert_eq!(sky(348.), [0., 0., 1.]);
+            assert_eq!(sky(404.), [0.; 3]);
+            assert_eq!(
+                clock.read(Some(length - 1), rate, length).weights,
+                clock.read(Some(length), rate, length).weights
+            );
+            let transition = sky(64.);
+            assert!(transition[0] > 0. && transition[1] > 0.);
+            assert!((transition.iter().sum::<f32>() - 1.).abs() < 0.001);
+        }
+    }
+
     #[test]
     fn sky_follows_passages_without_jumping_on_hits_or_looping() {
         let mut samples = vec![[0.025; 2]; 44100 * 8];
