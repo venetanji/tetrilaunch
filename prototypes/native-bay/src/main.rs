@@ -616,9 +616,8 @@ impl ApplicationHandler for App {
                     }
                     d.window.request_redraw();
                 } else if !on_console(x, y) {
-                    if !g.started && g.view.pointer.is_none() {
-                        g.sim.aim(x, y);
-                    }
+                    // CursorMoved and keyboard trims already drew the guide. A click
+                    // at an old menu coordinate must fire along that same path.
                     g.fire();
                 }
             }
