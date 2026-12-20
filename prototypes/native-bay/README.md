@@ -1,0 +1,74 @@
+# Tetrilaunch · Dusk Terminal
+
+A standalone, offline Rust experiment for a single bay. Play starts immediately. Press **R**, leave the mouse still and immediately press **Space** to send the opening square toward the gap. A late or flat shot may hit the advancing press. Aim to cover all eight marked slots in one row with settled cubes.
+
+| Action | Input |
+| --- | --- |
+| Aim through a point | Move the mouse |
+| Trim elevation / power | Up and Down / Left and Right |
+| Rotate either way | Q / E |
+| Bond Breaker / arm Demolition | B / X |
+| Fullscreen | F11 or top rail button |
+| Change this run | Tab or click the build rack, toggle with 1–9 and 0 or click, Enter restarts with choices, Esc cancels |
+| Fire when ready | Left click or Space |
+| Pause or resume | P (focus loss pauses) |
+| Reset the pile and sequence, keeping music position | R |
+| Toggle beat lighting and impact effects | F |
+| Mute while playback advances | M |
+| Quit | Esc |
+
+The dotted line predicts the center in free flight. Cubes scatter on contact. Short shots fall into the factory intake or settle behind the press. Loft pieces over the striped hydraulic press. Its face advances from x=800 to x=960, compressing 12 open columns into 8, then retracts. The direction indicator warns before each stroke. The press moves independently of music, even with FX disabled.
+
+The factory shows power, funds, time, affordable launches, cost, scrap, next payout and chain. The reload ring surrounds the muzzle. Two upcoming pieces ride the inclined belt. Open the build rack to select Bay Extension, Launcher Coils, Press Hydraulics, Loader Magazine or Reactor Output and the five numeric notches (target, levy, time, wind and sweeper). These apply for the bay and persist through R until changed. The single-bay prototype uses one rung per choice. It omits material contracts, workshop progression and later bays. The ten-segment header shows the opening bay of the original layout.
+
+Two Bond Breaker and three Demolition charges are stocked for testing. B shakes and straightens loose pile cubes as an approximation of breaking bonds. X arms a paid blast shot that preserves the queue. Press X again to disarm.
+
+With stock settings, reach $1,080 within three minutes from $160. Each launch costs $20. Each row pays $100 plus $10 for each prior unbroken chain rung (up to 12) and earns one scrap. Each lost cube costs $1 and breaks the chain. These simplified prototype payouts and scrap apply only to this run. An unaffordable next shot gives the last cargo seven seconds to earn a rescue. Hitting the target, running out of time, remaining broke or reaching capacity ends play. There are no saves, Steam integration, controller bindings or progression.
+
+## Run a package
+
+Extract the entire archive. The binary contains the shaders, font, music and sound effects. Only the executable is needed at runtime besides system libraries and graphics and sound drivers. No checkout or connection is needed. These are unsigned test builds.
+
+- Linux x64 (X11 or XWayland, glibc 2.35+, Vulkan driver, ALSA). Run `chmod +x tetrilaunch-bay && ./tetrilaunch-bay` from the extracted directory.
+- Windows x64 (DX12 or Vulkan, WASAPI). In PowerShell run `.\tetrilaunch-bay.exe`. Use a mouse and keyboard or map handheld buttons to these keys externally.
+
+## Build from this checkout
+
+Install Rust 1.90.0 with rustup. Build inside `prototypes/native-bay`. The three source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and ALSA development files (Debian packages `build-essential pkg-config libasound2-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
+
+```sh
+cargo fmt --check
+cargo check --locked --release
+cargo test --locked --release
+cargo clippy --locked --release --all-targets -- -D warnings
+cargo build --locked --release
+```
+
+Run `./target/release/tetrilaunch-bay` or `.\target\release\tetrilaunch-bay.exe`. For cross-builds on Linux with MinGW-w64 x64 GCC and binutils available, run
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+cargo build --locked --release --target x86_64-pc-windows-gnu
+```
+
+The cross-built binary lands under `target/x86_64-pc-windows-gnu/release/`. No packaging script or CI is required.
+
+## Why these choices
+
+- The simulation uses Rapier 2D for rounded contacts, angular impulses, friction and sleeping under a hard 160-cube budget. It runs at 120 Hz, with up to 100 ms of elapsed time admitted per redraw. The launcher, 40 px cells, 1280 × 720 world and velocity range follow the shipping cannon and engine. This small bay uses its own compaction and row rules.
+- winit feeds pointer positions through the same letterbox as the wgpu renderer. An instanced quad pipeline draws the sky, tiles, glyphs, rails and bursts. The shader uses local coordinates for rotating faces. Game events reach the renderer and mixer only after simulation decisions.
+- CPAL drives a native output stream. Symphonia gapless-decodes Fire inside, shoot and lineClear once at startup. The beat clock reads output frames adjusted for reported device queue latency. Timing is quantized to native callbacks. It freezes on pause, runs through mute, and disables rhythmic lighting on output failure. There is no beat gate or score bonus.
+- Fire inside is 193.600 seconds at 44.1 kHz. A 12 kHz mono check with 40 ms Hann windows and 2 ms hops found high-band spectral flux peaks spaced 428 ms apart. Folded at 140 BPM, the strongest high-band onset was around +150 ms in all three segments (0–60, 60–120, 120–end). The +147 ms cue leads that peak by about 3 ms. Device latency still needs listening tests.
+
+## Compare effects
+
+Launch the release binary with `--bench` from a terminal. Keep the window visible. It runs FX off then on with seed 140, fresh simulation and effect state, one 120 Hz tick per redraw, no economy end condition and a synthetic 140 BPM phase in place of audio. Each pass warms up 60 frames and measures 540, covering one full press cycle including warm-up. The printed checksum covers cube transforms, colors, press position and lines across both warm-up and measurement. The run fails on mismatched states or a resize.
+
+Timing spans acquisition, simulation, drawing, submit, present and a blocking device poll. These serialized wall times exclude event loop delays, startup, audio and scanout. They include any presentation backpressure. No explicit sleep or FPS limit. The benchmark prefers Immediate, then Mailbox, then FIFO. Play uses FIFO. The initial filled rows may clear in warm-up. These numbers sample ongoing pile activity. Fixed order can introduce thermal and scheduler bias. Repeat several times at the same size, power profile and refresh rate.
+
+## Physical acceptance · G14 and Ally
+
+- Record OS, GPU and driver, power mode, monitor refresh, actual surface size and printed backend. Confirm the discrete or integrated GPU selected as intended. Check text, contrast, trajectory visibility, clipping and resize at handheld scaling.
+- Start offline outside the checkout. Verify the opening clear, rotation, low and high shots, stacking, repeated clears, focus pause, restart and exit. Fire between beats and toggle F without changing the shot. Compare normal play with three benchmark pairs on AC and a fixed power profile.
+- Listen on speakers or wired headphones. Check anticipation and impact against drums at the beginning, after a pause, after mute, near 193.6 seconds and across two loops. Check for double flashes, drift, crackle and loud clear effects. Record any consistent offset with high-frame-rate video and identify the audio route.
+- Start with no sound device. Verify silent gameplay, steady lighting and restart. Reopen with audio available.
