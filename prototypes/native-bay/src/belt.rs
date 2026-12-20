@@ -37,7 +37,7 @@ const ICONS: [([u8; 8], &str); 7] = [
 ];
 
 const SETUP: [(&str, &str); 10] = [
-    ("BAY EXTENSION", "+2 OPEN CELLS"),
+    ("BAY EXTENSION", "+2 CELLS / +4 LOAD"),
     ("LAUNCHER COILS", "+6% SPEED / -20% WIND"),
     ("PRESS HYDRAULICS", "+8% SPEED / +60% ASSIST"),
     ("LOADER MAGAZINE", "15% FASTER RELOAD"),
@@ -112,10 +112,29 @@ impl Batch {
         }
     }
 
-    pub(super) fn setup(&mut self, draft: [bool; 10]) {
+    pub(super) fn setup(&mut self, build: crate::model::Build) {
+        let draft = build.mods;
         self.shape([640., 360., 1280., 720.], NAVY, 0.).color[3] = 198;
         self.casing(640., 360., 1020., 562.);
         self.text(178., 117., 28., WHITE, "RUN BUILD");
+        let economy = crate::sim::Economy::for_tier(build.tier);
+        self.condensed(
+            525.,
+            122.,
+            13.,
+            17.,
+            GOLD,
+            &format!(
+                "${} SHOT  ${} LOST",
+                economy.cost + i32::from(draft[6]),
+                economy.fine
+            ),
+        );
+        for (x, glyph) in [(852., "<"), (1070., ">")] {
+            self.rect(x, 130., 52., 46., RECESS);
+            self.text(x - 10., 120., 20., COOL, glyph);
+        }
+        self.text(898., 121., 18., WHITE, &format!("TIER {:02}", build.tier));
         self.condensed(178., 191., 16., 20., COOL, "SYSTEMS");
         self.condensed(665., 191., 16., 20., HOT, "NOTCHES");
         for (i, (name, effect)) in SETUP.iter().enumerate() {

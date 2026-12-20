@@ -14,14 +14,75 @@ const DT: f32 = 1. / 120.;
 const CELL: f32 = 40.;
 const SETTLE_SPEED_SQ: f32 = 192. * 192.;
 const DOT_INTERVAL: usize = 3;
-const SHOT_COST: i32 = 20;
-const TARGET: i32 = 1080;
-const RELOAD_TICKS: u32 = 54;
+pub const DEFAULT_TIER: u8 = 5;
+#[derive(Clone, Copy, Default)]
+pub struct Economy {
+    pub cost: i32,
+    target: i32,
+    pub fine: i32,
+    seconds: u32,
+}
+impl Economy {
+    // Bay 1 of the original level.ts ladder: round at the same boundaries
+    // as launchCostFor, penaltyPerLostPieceFor and targetScoreFor.
+    pub fn for_tier(tier: u8) -> Self {
+        assert!((1..=10).contains(&tier));
+        let n = i32::from(tier) - 1;
+        let premium = 100 + 5 * (n - 7).max(0);
+        Self {
+            cost: 20 + (10 * n + 4) / 9,
+            target: ((1080 + 36 * n) * premium + 50) / 100,
+            fine: 1 + (24 * n + 4) / 9,
+            seconds: 180 - 4 * n as u32,
+        }
+    }
+}
 const LIMIT: usize = 160;
-// First congestion tier from app/src/game/level.ts. Require a row of
-// headroom to reset so a marginal clear cannot chatter the alarm.
 pub const LOAD_LIMIT: usize = 32;
-pub const RESET_LOAD: usize = LOAD_LIMIT - 8;
+const MAX_SLOTS: usize = 14;
+// level.ts PILE_TIERS and upgrades.ts Bay Extension. Bombs pay the
+// current price but never count as four more pieces of scrap.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Load {
+    #[default]
+    Normal,
+    Heavy,
+    Critical,
+}
+impl Load {
+    fn price(self, base: i32) -> i32 {
+        match self {
+            Self::Normal => base,
+            Self::Heavy => (base * 5 + 2) / 4,
+            Self::Critical => base * 2,
+        }
+    }
+    fn cooldown(self, magazine: bool) -> u32 {
+        // Round milliseconds first as in upgrades.ts, then admit the
+        // first 120 Hz tick at or beyond the live cooldown.
+        let ms: u32 = if magazine { 1148 } else { 1350 };
+        let halves = match self {
+            Self::Normal => 2,
+            Self::Heavy => 3,
+            Self::Critical => 4,
+        };
+        (ms * halves * 120).div_ceil(2000)
+    }
+    fn pay(self, base: i32, prior: u32) -> i32 {
+        let quarters = match self {
+            Self::Normal => 4 + prior as i32,
+            Self::Heavy => 3,
+            Self::Critical => 2,
+        };
+        (base * quarters + 2) / 4
+    }
+}
+pub fn load_limit(extended: bool) -> usize {
+    LOAD_LIMIT + 4 * usize::from(extended)
+}
+fn slots(face: f32) -> usize {
+    (((1280. - face) / CELL).round() as usize).clamp(8, MAX_SLOTS)
+}
 const BREAK_SPEED: f32 = 200.;
 const PIVOT: [f32; 2] = [150., 288.];
 const BARREL: f32 = 64.;
@@ -98,9 +159,20 @@ impl Pose {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Cargo {
+    shipment: u32,
+    landed: Option<u32>,
+}
+
+#[path = "grades.rs"]
+mod grades;
+
 #[derive(Default)]
 pub struct Sim {
     previous: Vec<Option<Pose>>,
+    cargo: Vec<Cargo>,
+    elapsed: u32,
     mods: [bool; 10],
     charges: [u8; 2],
     armed: bool,
@@ -122,10 +194,10 @@ pub struct Sim {
     rotation: u8,
     next: u8,
     seed: u64,
-    reload: u32,
-    reload_duration: u32,
-    overloaded: bool,
+    since_shot: u32,
+    step_load: Load,
     lines: u32,
+    economy: Economy,
     funds: i32,
     chain: u32,
     launches: u32,
@@ -139,12 +211,19 @@ pub struct Sim {
 
 impl Sim {
     fn empty(seed: u64) -> Self {
+        Self::configured(seed, [false; 10], 1)
+    }
+    pub fn configured(seed: u64, mods: [bool; 10], tier: u8) -> Self {
+        let economy = Economy::for_tier(tier);
         let mut s = Self {
             seed,
+            economy,
+            mods,
             next: 1,
             charges: [2, 3],
-            funds: 160,
-            remaining: 180 * 120,
+            funds: economy.cost * 8 + 60 * i32::from(mods[4]),
+            since_shot: u32::MAX,
+            remaining: (economy.seconds - u32::from(mods[7])) * 120,
             ..Self::default()
         };
         for (x, y, w, h) in [
@@ -163,7 +242,10 @@ impl Sim {
         let half_height = (720. - PRESS_TOP) * 0.5;
         s.press = s.bodies.insert(
             RigidBodyBuilder::kinematic_position_based()
-                .translation(vector![OPEN - PRESS_WIDTH * 0.5, PRESS_TOP + half_height])
+                .translation(vector![
+                    s.open() - PRESS_WIDTH * 0.5,
+                    PRESS_TOP + half_height
+                ])
                 .build(),
         );
         s.shapes.insert_with_parent(
@@ -176,7 +258,8 @@ impl Sim {
         s.aim(1000., 680.);
         s
     }
-    pub fn new(seed: u64) -> Self {
+    #[cfg(test)]
+    fn practice(seed: u64) -> Self {
         let mut s = Self::empty(seed);
         for col in 0..6 {
             s.spawn(
@@ -187,35 +270,32 @@ impl Sim {
         }
         s
     }
-    pub fn configured(seed: u64, mods: [bool; 10]) -> Self {
-        let mut s = Self::new(seed);
-        s.mods = mods;
-        s.funds += 60 * i32::from(mods[4]);
-        s.remaining -= 120 * u32::from(mods[7]);
-        let face = s.open();
-        s.bodies[s.press].set_translation(
-            vector![face - PRESS_WIDTH * 0.5, (PRESS_TOP + 720.) * 0.5],
-            true,
-        );
-        s.aim(1000., 680.);
-        s
-    }
     fn open(&self) -> f32 {
         OPEN - 80. * u8::from(self.mods[0]) as f32 + 40. * u8::from(self.mods[9]) as f32
     }
     fn target(&self) -> i32 {
-        TARGET + 300 * i32::from(self.mods[5])
+        self.economy.target + 300 * i32::from(self.mods[5])
     }
     fn stroke(&self) -> u32 {
         (STROKE as f32 / (1. + 0.08 * (u8::from(self.mods[2]) + u8::from(self.mods[9])) as f32))
             .round() as u32
     }
-    fn reload_ticks(&self) -> u32 {
-        if self.mods[3] {
-            46
+    fn load(&self) -> Load {
+        let count = self.bodies.len() - 1 - usize::from(self.bomb.is_some());
+        let limit = load_limit(self.mods[0]);
+        if count > limit + 16 {
+            Load::Critical
+        } else if count > limit {
+            Load::Heavy
         } else {
-            RELOAD_TICKS
+            Load::Normal
         }
+    }
+    fn reload_ticks(&self) -> u32 {
+        self.load().cooldown(self.mods[3])
+    }
+    fn line_base(&self) -> i32 {
+        100 + 15 * i32::from(self.mods[4])
     }
     fn speed(&self) -> f32 {
         if self.mods[1] {
@@ -281,6 +361,11 @@ impl Sim {
                 .user_data(u128::from(color) | (u128::from(item) << 8))
                 .build(),
         );
+        let slot = h.into_raw_parts().0 as usize;
+        if slot >= self.cargo.len() {
+            self.cargo.resize(slot + 1, Cargo::default());
+        }
+        self.cargo[slot] = Cargo::default();
         self.shapes.insert_with_parent(
             ColliderBuilder::round_cuboid(17., 17., 2.9)
                 .friction(0.5)
@@ -395,20 +480,16 @@ impl Sim {
     }
 
     fn cost(&self) -> i32 {
-        SHOT_COST + i32::from(self.mods[6])
+        self.load()
+            .price(self.economy.cost + i32::from(self.mods[6]))
     }
     pub fn fire(&mut self) -> Option<Event> {
-        if self.over
-            || self.funds < self.cost()
-            || self.reload != 0
-            || self.bodies.len() - 1 + 4 > LIMIT
-        {
+        if !self.ready() {
             return None;
         }
         let (p, v) = self.launch();
         self.funds -= self.cost();
-        let demolition = self.armed;
-        if demolition {
+        if self.armed {
             let h = self
                 .bodies
                 .insert(RigidBodyBuilder::dynamic().translation(p).linvel(v).build());
@@ -427,6 +508,10 @@ impl Sim {
                 let [dx, dy] = points[i];
                 self.spawn_item(p + vector![dx, dy], v, self.next, items[i])
             });
+            self.serial += 1;
+            for h in group {
+                self.cargo[h.into_raw_parts().0 as usize].shipment = self.serial;
+            }
             for (i, j) in seams(&points) {
                 let [x, y] = points[i];
                 let [u, v] = points[j];
@@ -437,21 +522,19 @@ impl Sim {
                     .contacts_enabled(false);
                 self.impulse.insert(group[i], group[j], clamp, true);
             }
-            self.serial += 1;
             self.in_flight.push(group);
             self.next = self.draw();
             self.rotation = 0;
         }
         self.launches += 1;
-        self.reload_duration = self.reload_ticks();
-        if self.overloaded && !demolition {
-            self.reload_duration += self.reload_duration / 2;
-        }
-        self.reload = self.reload_duration;
+        self.since_shot = 0;
         Some(Event::Shot)
     }
     fn ready(&self) -> bool {
-        self.reload == 0 && self.funds >= self.cost() && !self.over
+        self.since_shot >= self.reload_ticks()
+            && self.funds >= self.cost()
+            && !self.over
+            && self.bodies.len() - 1 + 4 <= LIMIT
     }
     pub fn scene(&self) -> Scene {
         self.render_scene(1.)
@@ -515,16 +598,19 @@ impl Sim {
             cost: self.cost(),
             scrap: self.lines,
             chain: self.chain,
-            reload: 1. - self.reload as f32 / self.reload_duration.max(1) as f32,
+            reload: (self.since_shot as f32 / self.reload_ticks() as f32).min(1.),
             lost: self.lost,
             won: !self.fixture && self.funds >= self.target(),
             queue: std::array::from_fn(|_| Self::take(&mut seed)),
             press_x: pose(self.press, &self.bodies[self.press]).x + PRESS_WIDTH * 0.5,
-            warning: self.tick < WARN,
-            pressing: (WARN..WARN + self.stroke()).contains(&self.tick),
+            warning: self.tick <= WARN,
+            pressing: self.pressing(),
             blocks,
             serial: self.serial,
-            overloaded: self.overloaded,
+            overloaded: self.load() != Load::Normal,
+            severe: self.load() == Load::Critical,
+            row_pay: self.load().pay(self.line_base(), self.chain),
+            slots: slots(self.bodies[self.press].translation().x + PRESS_WIDTH * 0.5),
             joints: self
                 .impulse
                 .iter()
@@ -551,7 +637,16 @@ impl Sim {
             return events;
         }
         let was_ready = self.ready();
-        self.reload = self.reload.saturating_sub(1);
+        self.since_shot = self.since_shot.saturating_add(1);
+        // Price the crush before a blast or clear can lower this tick's load.
+        let tier = self.load();
+        if tier > self.step_load {
+            self.chain = 0;
+            events.push(Event::Overload(
+                self.bodies[self.press].translation().x + PRESS_WIDTH * 0.5,
+            ));
+        }
+        self.step_load = tier;
         let wind = vector![self.wind() * DT, 0.];
         for (h, b) in self.bodies.iter_mut() {
             let slot = h.into_raw_parts().0 as usize;
@@ -564,6 +659,7 @@ impl Sim {
             }
         }
         let stroke = self.stroke();
+        self.elapsed += 1;
         self.tick = (self.tick + 1) % (WARN + 2 * stroke);
         if self.tick + STROKE_LEAD == WARN + stroke {
             events.push(Event::Sound(Cue::PressStroke));
@@ -632,15 +728,6 @@ impl Sim {
         self.settle(&mut events);
         if self.lost != lost_before {
             events.push(Event::Sound(Cue::PieceLost));
-        }
-        // Count live cargo anywhere in the bay, excluding the press and
-        // demolition round. A clear or blast relieves the load immediately.
-        let load = self.bodies.len() - 1 - usize::from(self.bomb.is_some());
-        if load <= RESET_LOAD {
-            self.overloaded = false;
-        } else if load > LOAD_LIMIT && !self.overloaded {
-            self.overloaded = true;
-            events.push(Event::Overload(face));
         }
         self.remaining = self.remaining.saturating_sub(1);
         // Keep the last shipment alive through flight and a complete press cycle.
@@ -732,11 +819,17 @@ impl Sim {
         events.push(Event::Blast(center.x, center.y));
     }
 
+    fn pressing(&self) -> bool {
+        (WARN + 1..=WARN + self.stroke()).contains(&self.tick)
+    }
     fn settle(&mut self, events: &mut Vec<Event>) {
-        let open = self.open();
-        let assist = if self.mods[2] { 0.4 } else { 0.25 };
+        let pressing = self.pressing();
+        let assist = if self.mods[2] { 1.6 } else { 1. };
         let back = self.bodies[self.press].translation().x - PRESS_WIDTH * 0.5;
-        let mut rows = [[None; 8]; 18];
+        let face = back + PRESS_WIDTH;
+        let needed = slots(face);
+        let mut rows = [[None; MAX_SLOTS]; 9];
+        let mut duplicate = [false; 9];
         let mut removed = Vec::new();
         for (h, b) in self.bodies.iter_mut() {
             if !b.is_dynamic() || Some(h) == self.bomb {
@@ -748,11 +841,17 @@ impl Sim {
             {
                 removed.push(h);
                 self.lost += 1;
-                self.funds = (self.funds - 1).max(0);
+                self.funds = (self.funds - self.economy.fine).max(0);
                 self.chain = 0;
                 continue;
             }
-            if b.linvel().norm_squared() > SETTLE_SPEED_SQ {
+            if b.linvel().norm_squared() >= SETTLE_SPEED_SQ {
+                continue;
+            }
+            self.cargo[h.into_raw_parts().0 as usize]
+                .landed
+                .get_or_insert(self.elapsed);
+            if !pressing {
                 continue;
             }
             let col = ((1260. - p.x) / CELL).round();
@@ -761,30 +860,54 @@ impl Sim {
             let dy = 700. - row * CELL - p.y;
             let angle = b.rotation().angle();
             let delta = (angle / FRAC_PI_2).round() * FRAC_PI_2 - angle;
-            // Small per-tick compaction assists. Never replace a flying
-            // body's position or count a tilted cube as a filled slot.
-            if p.x >= open && dy.abs() < 18. && !b.is_sleeping() {
-                let nudge = dx.clamp(-assist, assist);
-                b.set_translation(p + vector![nudge, 0.], false);
-                b.set_rotation(Rotation::new(angle + delta.clamp(-0.01, 0.01)), false);
+            // Match lineClear.ts zoneGrid and settleZoneCubes at twice
+            // the original tick rate. Never pull the next column into play.
+            if !(0.0..9.).contains(&row) || p.x <= face - CELL * 0.5 || dy.abs() > 18. {
+                continue;
             }
-            if (0.0..8.).contains(&col)
-                && (0.0..18.).contains(&row)
-                && dx.abs() < 12.
-                && dy.abs() < 12.
-                && delta.abs() < 0.2
+            let in_zone = (0.0..needed as f32).contains(&col);
+            if in_zone && dx.abs() > 0.0001 {
+                let nudge = 0.25 * assist;
+                b.set_translation(p + vector![dx.clamp(-nudge, nudge), 0.], true);
+            }
+            let turn = if delta.abs() <= 0.65 && delta.abs() > 0.0001 {
+                delta.clamp(-0.01 * assist, 0.01 * assist)
+            } else {
+                0.
+            };
+            if turn != 0. {
+                b.set_rotation(Rotation::new(angle + turn), true);
+            }
+            if in_zone
+                && (1260. - col * CELL - b.translation().x).abs() <= 12.
+                && dy.abs() <= 12.
+                && (delta - turn).abs() < 0.2
             {
-                rows[row as usize][col as usize] = Some(h);
+                let r = row as usize;
+                if rows[r][col as usize].replace(h).is_some() {
+                    duplicate[r] = true;
+                }
             }
         }
+        // One advance of the combo per crush, even when several rows sell.
+        let before = self.lines;
         for (row, slots) in rows.iter().enumerate() {
-            if slots.iter().all(Option::is_some) {
-                removed.extend(slots.iter().flatten());
+            if !duplicate[row] && slots[..needed].iter().all(Option::is_some) {
+                removed.extend(slots[..needed].iter().flatten());
                 self.lines += 1;
-                self.funds += 100 + 15 * i32::from(self.mods[4]) + 10 * self.chain.min(12) as i32;
-                self.chain += 1;
-                events.push(Event::Clear(700. - row as f32 * CELL));
+                let (grade, base) = self.grade(&slots[..needed]);
+                let pay = self.step_load.pay(base, self.chain);
+                self.funds += pay;
+                events.push(Event::Clear {
+                    y: 700. - row as f32 * CELL,
+                    slots: needed,
+                    pay,
+                    grade,
+                });
             }
+        }
+        if self.lines > before {
+            self.chain += 1;
         }
         self.remove_and_wake(removed);
     }
@@ -810,22 +933,22 @@ impl Sim {
 mod tests {
     #[test]
     fn run_setup_changes_real_outputs_and_resets() {
-        let mut s = Sim::configured(140, [true; 10]);
+        let mut s = Sim::configured(140, [true; 10], 1);
         let a = s.scene();
         assert_eq!((a.seconds, a.target, a.funds, a.cost), (179, 1380, 220, 21));
         assert_eq!(a.press_x, 760.);
         assert_eq!(a.mods, [true; 10]);
         s.fire();
-        for _ in 0..46 {
+        for _ in 0..138 {
             s.step();
         }
         assert!(s.scene().ready);
         assert_eq!(s.scene().funds, 199);
-        for _ in 46..280 {
+        for _ in 138..280 {
             s.step();
         }
         assert!(!s.scene().pressing);
-        let fresh = Sim::new(140).scene();
+        let fresh = Sim::practice(140).scene();
         assert_eq!(fresh.mods, [false; 10]);
     }
     #[test]
@@ -864,7 +987,7 @@ mod tests {
 
     #[test]
     fn armed_bomb_preserves_queue_and_detonates_once() {
-        let mut s = Sim::new(1);
+        let mut s = Sim::practice(1);
         s.rotate();
         let before = s.scene();
         assert!(matches!(s.toggle_bomb(), Some(Event::Sound(Cue::BombArm))));
@@ -876,11 +999,11 @@ mod tests {
         assert_eq!(s.scene().active, 0);
         assert_eq!(s.scene().charges, [2, 3]);
         s.toggle_bomb();
-        assert_eq!(s.scene().cost, SHOT_COST);
+        assert_eq!(s.scene().cost, 20);
         assert!(s.fire().is_some());
         assert!(s.fire().is_none());
         let after = s.scene();
-        assert_eq!(after.funds, before.funds - SHOT_COST);
+        assert_eq!(after.funds, before.funds - 20);
         assert_eq!(
             (after.next, after.queue, after.rotation),
             (before.next, before.queue, before.rotation)
@@ -910,7 +1033,7 @@ mod tests {
         let mut s = Sim::empty(140);
         assert!(s.bond().is_none());
         assert_eq!(s.scene().charges, [2, 3]);
-        let mut s = Sim::new(140);
+        let mut s = Sim::practice(140);
         assert!(matches!(s.bond(), Some(Event::BondBreak(..))));
         assert_eq!(s.scene().charges, [1, 3]);
         for _ in 0..8 {
@@ -927,7 +1050,7 @@ mod tests {
     #[test]
     fn reload_and_press_emit_once_at_their_deadlines() {
         for upgraded in [false, true] {
-            let mut sim = Sim::configured(140, [upgraded; 10]);
+            let mut sim = Sim::configured(140, [upgraded; 10], 1);
             sim.fire();
             let mut cues = Vec::new();
             for tick in 1..=WARN + 2 * sim.stroke() {
@@ -982,7 +1105,7 @@ mod tests {
         assert!(matches!(sim.step().as_slice(), [Event::Sound(Cue::TimeUp)]));
         assert!(sim.step().is_empty());
 
-        let mut sim = Sim::new(140);
+        let mut sim = Sim::practice(140);
         sim.funds = 0;
         sim.grace = 839;
         assert!(matches!(sim.step().as_slice(), [Event::Sound(Cue::Broke)]));
@@ -991,7 +1114,7 @@ mod tests {
 
     #[test]
     fn plant_displays_real_spend_queue_reload_and_income() {
-        let mut s = Sim::new(140);
+        let mut s = Sim::practice(140);
         let before = s.scene();
         assert_eq!(
             (before.funds, before.target, before.seconds),
@@ -1010,20 +1133,20 @@ mod tests {
         }
         let paid = s.scene();
         assert_eq!(paid.seconds, 177);
-        assert_eq!((paid.chain, paid.funds, paid.scrap), (1, 240, 1));
+        assert_eq!((paid.chain, paid.funds, paid.scrap), (1, 260, 1));
         assert_eq!(paid.reload, 1.);
     }
 
     #[test]
     fn last_launch_can_rescue_the_bay() {
-        let mut s = Sim::new(140);
+        let mut s = Sim::practice(140);
         s.funds = 20;
         s.fire();
         for _ in 0..620 {
             s.step();
         }
         assert!(!s.scene().over);
-        assert_eq!(s.scene().funds, 100);
+        assert_eq!(s.scene().funds, 120);
         s.remaining = 1;
         s.step();
         assert!(s.scene().over);
@@ -1032,7 +1155,7 @@ mod tests {
     use super::*;
     #[test]
     fn press_moves_loose_cargo_into_a_clear_then_returns() {
-        let mut sim = Sim::new(1);
+        let mut sim = Sim::practice(1);
         for x in [830., 890.] {
             sim.spawn(vector![x, 700.], Vector::zeros(), 0);
         }
@@ -1061,8 +1184,8 @@ mod tests {
         assert!(sim.scene().warning);
     }
     #[test]
-    fn opening_shot_clears_and_releases_supports() {
-        let mut sim = Sim::new(1);
+    fn prefilled_practice_shot_clears_and_releases_supports() {
+        let mut sim = Sim::practice(1);
         assert!(matches!(sim.fire(), Some(Event::Shot)));
         assert!(sim.fire().is_none());
         let mut impacts = 0;
@@ -1070,7 +1193,7 @@ mod tests {
         for _ in 0..480 {
             for event in sim.step() {
                 match event {
-                    Event::Clear(y) => {
+                    Event::Clear { y, .. } => {
                         assert_eq!(y, 700.);
                         clears += 1;
                     }
@@ -1088,7 +1211,7 @@ mod tests {
     }
     #[test]
     fn aim_guide_follows_the_launched_center() {
-        let mut sim = Sim::new(2);
+        let mut sim = Sim::practice(2);
         sim.aim(900., 400.);
         let guide = sim.scene().guide;
         assert!(guide.iter().any(|[x, y]| (x - 900.).hypot(y - 400.) < 25.));
@@ -1106,7 +1229,7 @@ mod tests {
     }
     #[test]
     fn rotate_in_place_and_clamp_trim() {
-        let mut sim = Sim::new(4);
+        let mut sim = Sim::practice(4);
         sim.trim(10., 10.);
         let s = sim.scene();
         assert_eq!(s.power, 1.);
@@ -1121,7 +1244,9 @@ mod tests {
     }
     #[test]
     fn only_a_complete_set_of_slow_aligned_slots_clears() {
-        let mut sim = Sim::new(8);
+        let mut sim = Sim::practice(8);
+        sim.tick = WARN + STROKE;
+        sim.bodies[sim.press].set_translation(vector![CLOSED - PRESS_WIDTH * 0.5, 540.], true);
         let mut events = Vec::new();
         sim.spawn(vector![980., 700.], Vector::zeros(), 0);
         let h = sim.spawn(vector![980., 700.], Vector::zeros(), 0);
@@ -1137,7 +1262,7 @@ mod tests {
         assert!(events.is_empty(), "passing cube");
         sim.bodies[h].set_linvel(Vector::zeros(), true);
         sim.settle(&mut events);
-        assert!(matches!(events.as_slice(), [Event::Clear(700.)]));
+        assert!(matches!(events.as_slice(), [Event::Clear { y: 700., .. }]));
         assert!(sim.scene().blocks.is_empty());
     }
     #[test]
@@ -1159,7 +1284,7 @@ mod tests {
 
     #[test]
     fn in_between_frames_move_without_advancing_the_simulation() {
-        let mut sim = Sim::new(140);
+        let mut sim = Sim::practice(140);
         sim.fire().unwrap();
         let before = sim.scene();
         sim.step();
@@ -1223,25 +1348,20 @@ mod load_tests {
     #[test]
     fn random_volley_load() {
         let mut reached = 0;
-        for seed in 1..=12 {
-            let mut sim = Sim::new(seed);
+        for seed in sweep::seeds() {
+            let mut sim = Sim::configured(seed, [false; 10], DEFAULT_TIER);
             let mut rng = seed;
             let mut peak = 0;
             let mut alarm = false;
-            for tick in 0..1800 {
-                if tick % 72 == 0 && sim.ready() {
-                    let x = 965. + 48. * Sim::take(&mut rng) as f32;
-                    let y = 362. + 53. * Sim::take(&mut rng) as f32;
-                    sim.aim(x, y);
-                    for _ in 0..Sim::take(&mut rng) % 4 {
-                        sim.rotate();
-                    }
+            for _ in 0..7200 {
+                if sim.ready() {
+                    sweep::random_aim(&mut sim, &mut rng);
                     sim.fire();
                 }
                 sim.step();
                 peak = peak.max(sim.bodies.len() - 1);
-                alarm |= sim.overloaded;
-                if sim.over {
+                alarm |= sim.load() != Load::Normal;
+                if sim.over || alarm {
                     break;
                 }
             }
@@ -1252,8 +1372,8 @@ mod load_tests {
             reached += u32::from(alarm);
         }
         assert!(
-            reached >= 9,
-            "only {reached}/12 random volleys triggered overload"
+            reached >= 12,
+            "only {reached}/16 random volleys triggered overload"
         );
     }
 
@@ -1277,7 +1397,7 @@ mod load_tests {
     }
 
     #[test]
-    fn overload_sounds_once_and_clears_with_headroom() {
+    fn overload_sounds_once_and_clears_at_threshold() {
         let mut s = Sim::empty(140);
         let mut handles = Vec::new();
         for i in 0..=LOAD_LIMIT {
@@ -1292,12 +1412,157 @@ mod load_tests {
         assert!(!alarm(&mut s));
         assert!(s.scene().overloaded);
         s.fire().unwrap();
-        assert_eq!(s.reload, RELOAD_TICKS * 3 / 2);
-        s.remove_and_wake(handles.split_off(RESET_LOAD - 3));
+        assert_eq!(s.reload_ticks(), 243);
+        s.remove_and_wake(handles.split_off(LOAD_LIMIT - 3));
         assert!(!alarm(&mut s));
         assert!(s.scene().overloaded);
         s.remove_and_wake(vec![handles.pop().unwrap()]);
         assert!(!alarm(&mut s));
         assert!(!s.scene().overloaded);
+    }
+}
+
+#[cfg(test)]
+#[path = "sweep.rs"]
+mod sweep;
+
+#[cfg(test)]
+mod pacing_tests {
+    use super::*;
+
+    #[test]
+    fn live_price_and_reload_follow_the_pile_during_a_shot() {
+        let mut s = Sim::empty(1);
+        let handles: Vec<_> = (0..32)
+            .map(|i| {
+                s.spawn(
+                    vector![990. + (i % 6) as f32 * 46., 650. - (i / 6) as f32 * 46.],
+                    Vector::zeros(),
+                    0,
+                )
+            })
+            .collect();
+        assert_eq!(s.scene().cost, 20);
+        s.fire().unwrap();
+        assert_eq!(s.scene().funds, 140);
+        assert_eq!(s.scene().cost, 25);
+        s.step();
+        assert!((s.scene().reload - 1. / 243.).abs() < 1e-6);
+        s.remove_and_wake(handles[..4].to_vec());
+        assert_eq!(s.scene().cost, 20);
+        assert!((s.scene().reload - 1. / 162.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn eight_slots_do_not_sell_at_the_open_stop() {
+        let mut s = Sim::empty(1);
+        for i in 0..8 {
+            s.spawn(vector![1260. - i as f32 * CELL, 700.], Vector::zeros(), 0);
+        }
+        s.step();
+        assert_eq!(s.lines, 0);
+        for _ in 1..WARN + STROKE {
+            s.step();
+        }
+        assert_eq!(s.lines, 1);
+    }
+
+    #[test]
+    fn original_bay_one_economy_and_empty_start() {
+        // makeBaseLevel(0, tier) in app/src/game/level.ts.
+        let levels = [
+            (20, 160, 1, 1080, 180),
+            (21, 168, 4, 1116, 176),
+            (22, 176, 6, 1152, 172),
+            (23, 184, 9, 1188, 168),
+            (24, 192, 12, 1224, 164),
+            (26, 208, 14, 1260, 160),
+            (27, 216, 17, 1296, 156),
+            (28, 224, 20, 1332, 152),
+            (29, 232, 22, 1436, 148),
+            (30, 240, 25, 1544, 144),
+        ];
+        for (i, expected) in levels.into_iter().enumerate() {
+            let sim = Sim::configured(140, [false; 10], i as u8 + 1);
+            let hud = sim.scene();
+            assert!(hud.blocks.is_empty());
+            assert_eq!(
+                (
+                    hud.cost,
+                    hud.funds,
+                    sim.economy.fine,
+                    hud.target,
+                    hud.seconds
+                ),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn both_thresholds_shift_with_extension_and_apply_to_demolition() {
+        for extended in [false, true] {
+            let mut mods = [false; 10];
+            mods[0] = extended;
+            let mut s = Sim::configured(140, mods, 5);
+            let limit = if extended { 36 } else { 32 };
+            for n in 1..=limit + 17 {
+                s.spawn(
+                    vector![1260. - (n % 7) as f32 * CELL, 700. - (n / 7) as f32 * CELL],
+                    Vector::zeros(),
+                    1,
+                );
+                let expected = if n <= limit {
+                    (24, 162)
+                } else if n <= limit + 16 {
+                    (30, 243)
+                } else {
+                    (48, 324)
+                };
+                assert_eq!((s.cost(), s.reload_ticks()), expected);
+            }
+            s.chain = 4;
+            s.toggle_bomb().unwrap();
+            s.fire().unwrap();
+            assert_eq!(s.funds, 144);
+            assert_eq!(s.scene().blocks.len(), limit + 17);
+            assert_eq!(s.reload_ticks(), 324);
+            s.step();
+            assert_eq!(s.chain, 0);
+            assert_eq!(s.scene().row_pay, 50);
+        }
+        assert_eq!(Load::Heavy.cooldown(true), 207);
+        assert_eq!(Load::Critical.cooldown(true), 276);
+    }
+
+    #[test]
+    fn simultaneous_rows_use_pre_clear_load_and_one_chain_step() {
+        for jam in [false, true] {
+            let mut s = Sim::empty(140);
+            s.tick = WARN + STROKE - 1;
+            s.elapsed = s.tick;
+            s.bodies[s.press].set_translation(vector![CLOSED - PRESS_WIDTH * 0.5, 540.], true);
+            for i in 0..16 {
+                s.spawn(
+                    vector![1260. - (i % 8) as f32 * CELL, 700. - (i / 8) as f32 * CELL],
+                    Vector::zeros(),
+                    1,
+                );
+            }
+            if jam {
+                for i in 0..17 {
+                    s.spawn(
+                        vector![980. + (i % 7) as f32 * CELL, 200. - (i / 7) as f32 * CELL],
+                        Vector::zeros(),
+                        1,
+                    );
+                }
+            }
+            s.chain = 2;
+            s.step();
+            assert_eq!(s.lines, 2);
+            assert_eq!(s.load(), Load::Normal);
+            assert_eq!((s.funds, s.chain), if jam { (310, 1) } else { (460, 3) });
+        }
     }
 }

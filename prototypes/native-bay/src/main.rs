@@ -146,6 +146,14 @@ fn on_console(x: f32, y: f32) -> bool {
 }
 fn button(x: f32, y: f32, building: bool) -> Option<Key> {
     if building {
+        if (107.0..153.).contains(&y) {
+            if (826.0..878.).contains(&x) {
+                return Some(Key::ArrowLeft);
+            }
+            if (1044.0..1096.).contains(&x) {
+                return Some(Key::ArrowRight);
+            }
+        }
         if (242.0..542.).contains(&y) && (154.0..1126.).contains(&x) {
             let i = ((y - 242.) / 60.) as usize + if x >= 640. { 5 } else { 0 };
             return Some(DIGITS[i]);
@@ -168,7 +176,7 @@ fn button(x: f32, y: f32, building: bool) -> Option<Key> {
 }
 
 struct Game {
-    mods: [bool; 10],
+    build: Build,
     was_paused: bool,
     sim: sim::Sim,
     audio: audio::Audio,
@@ -181,9 +189,12 @@ struct Game {
 impl Game {
     fn new() -> Self {
         Self {
-            mods: [false; 10],
+            build: Build {
+                mods: [false; 10],
+                tier: sim::DEFAULT_TIER,
+            },
             was_paused: false,
-            sim: sim::Sim::new(SEED),
+            sim: sim::Sim::configured(SEED, [false; 10], sim::DEFAULT_TIER),
             audio: audio::Audio::new(),
             view: View {
                 hovered: None,
@@ -201,7 +212,7 @@ impl Game {
         }
     }
     fn restart(&mut self, display: &mut Display) {
-        self.sim = sim::Sim::configured(SEED, self.mods);
+        self.sim = sim::Sim::configured(SEED, self.build.mods, self.build.tier);
         self.events.clear();
         self.carry = 0.;
         self.view.time = 0.;
@@ -217,13 +228,21 @@ impl Game {
                     self.view.draft = None;
                     self.pause(self.was_paused);
                 }
+                ArrowLeft | ArrowRight => {
+                    draft.tier = if k == ArrowLeft {
+                        (draft.tier - 1).max(1)
+                    } else {
+                        (draft.tier + 1).min(10)
+                    };
+                    self.view.draft = Some(draft);
+                }
                 Enter => {
-                    self.mods = draft;
+                    self.build = draft;
                     self.restart(d);
                 }
                 _ => {
                     if let Some(i) = DIGITS.iter().position(|&x| x == k) {
-                        draft[i] = !draft[i];
+                        draft.mods[i] = !draft.mods[i];
                         self.view.draft = Some(draft);
                     }
                 }
@@ -235,7 +254,7 @@ impl Game {
             Tab => {
                 self.was_paused = self.view.paused;
                 self.pause(true);
-                self.view.draft = Some(self.mods);
+                self.view.draft = Some(self.build);
             }
             F11 => d.window.set_fullscreen(if d.window.fullscreen().is_some() {
                 None
@@ -496,5 +515,8 @@ fn pile_is_aimable_and_console_icons_are_clickable() {
         assert!(on_console(x, 586.));
         assert_eq!(button(x, 650., false), None);
     }
+    assert_eq!(button(852., 130., true), Some(Key::ArrowLeft));
+    assert_eq!(button(1070., 130., true), Some(Key::ArrowRight));
+    assert_eq!(button(1070., 130., false), None);
     assert_eq!(button(256., 586., false), None);
 }

@@ -237,7 +237,7 @@ impl Art {
             -1.0
         }
         .to_bits();
-        b.rails(scene.overloaded);
+        b.rails(scene);
         if view.fx {
             self.furnace.draw(b, view.time);
         }
@@ -331,15 +331,16 @@ impl Batch {
         }
     }
 
-    fn rails(&mut self, overloaded: bool) {
+    fn rails(&mut self, s: &Scene) {
+        let overloaded = s.overloaded;
         // Fade distant detail across the full press travel, including the extended bay.
         self.shape([940., 420., 680., 600.], 0x090b1d, 7.);
         for i in 0..9 {
             self.rect(960. + 40. * i as f32, 540., 1., 360., 0x243450);
             self.rect(1120., 360. + 40. * i as f32, 320., 1., 0x243450);
         }
-        for i in 0..8 {
-            let x = 980. + 40. * i as f32;
+        for i in 0..s.slots {
+            let x = 1260. - 40. * i as f32;
             self.rect(x, 717., 34., 5., if overloaded { HOT } else { COOL });
             for dir in [-1., 1.] {
                 self.rod([x + dir * 6., 687.], [x, 693.], 2., 0x377588);
@@ -347,7 +348,7 @@ impl Batch {
         }
         for i in 0..18 {
             self.rect(
-                959.,
+                1279. - s.slots as f32 * 40.,
                 370. + i as f32 * 20.,
                 2.,
                 10.,
@@ -490,7 +491,7 @@ impl Batch {
     }
 
     fn cannon(&mut self, s: &Scene) {
-        let color = if s.active == 1 {
+        let color = if s.active == 1 || (s.overloaded && !s.ready) {
             HOT
         } else if s.ready {
             COOL
@@ -717,15 +718,16 @@ impl Batch {
         self.condensed(371., 472., 12., 14., LABEL, "COST");
         self.condensed(493., 472., 14., 16., GOLD, &format!("${}", s.cost));
 
-        let payout = 100 + 15 * i32::from(s.mods[4]) + 10 * s.chain.min(12) as i32;
-        self.condensed(46., 513., 12., 14., LABEL, "ROW");
-        self.condensed(92., 511., 14., 18., GOLD, &format!("${payout}"));
+        let payout = s.row_pay;
+        self.condensed(46., 513., 12., 14., LABEL, "BASE");
+        self.condensed(102., 511., 14., 18., GOLD, &format!("${payout}"));
         self.condensed(180., 513., 12., 14., LABEL, "CHAIN");
         self.condensed(250., 511., 14., 18., GOLD, &s.chain.to_string());
         let load = s.blocks.len();
+        let limit = crate::sim::load_limit(s.mods[0]);
         let ink = if s.overloaded {
             HOT
-        } else if load >= crate::sim::RESET_LOAD {
+        } else if load >= limit - 8 {
             GOLD
         } else {
             COOL
@@ -736,16 +738,15 @@ impl Batch {
             12.,
             14.,
             ink,
-            if s.overloaded { "OVERLOAD" } else { "BAY LOAD" },
+            if s.severe {
+                "JAM 2X"
+            } else if s.overloaded {
+                "JAM 1.5X"
+            } else {
+                "BAY LOAD"
+            },
         );
-        self.gauge(
-            415.,
-            520.,
-            8,
-            11.,
-            load as f32 / crate::sim::LOAD_LIMIT as f32,
-            ink,
-        );
+        self.gauge(415., 520., 8, 11., load as f32 / limit as f32, ink);
         self.condensed(513., 513., 12., 14., ink, &format!("{load:02}"));
     }
 
@@ -785,13 +786,27 @@ impl Batch {
                 self.light([x, y, 310., 310.], HOT, (1. - age / 0.6) * 0.44);
                 (x, y, HOT, 24)
             }
-            Event::Clear(y) => {
+            Event::Clear {
+                y,
+                slots,
+                pay,
+                grade,
+            } => {
                 let flash = (1. - age * 4.).max(0.);
-                self.light([1120., y, 750., 230.], COOL, flash * 0.35);
-                self.rect(1120., y, 320., 10. * flash, COOL);
-                self.rect(1120., y - age * 130., 320., 4. * flash, COOL);
-                self.text(1056., y - 46. - age * 85., 20., WHITE, "+1 ROW");
-                (1120., y, COOL, 36)
+                let width = slots as f32 * 40.;
+                let cx = 1280. - width / 2.;
+                self.light([cx, y, width * 2., 230.], COOL, flash * 0.35);
+                self.rect(cx, y, width, 10. * flash, COOL);
+                self.rect(cx, y - age * 130., width, 4. * flash, COOL);
+                let text = format!("{grade} +${pay}");
+                self.text(
+                    cx - 8. * text.len() as f32,
+                    y - 44. - age * 68.,
+                    16.,
+                    WHITE,
+                    &text,
+                );
+                (cx, y, COOL, 36)
             }
         };
         let duration = if n > 10 { 0.6 } else { 0.28 };
@@ -803,8 +818,11 @@ impl Batch {
         self.light([x, y, 150., 150.], color, (1. - t) * 0.44);
         for i in 0..n {
             let a = i as f32 * TAU * 0.382;
-            let (origin, vy) = if matches!(event, Event::Clear(_)) {
-                (960. + (i * 53 % 320) as f32, -(i % 9 + 3) as f32 * 39.)
+            let (origin, vy) = if let Event::Clear { slots, .. } = event {
+                (
+                    1280. - (i * 53 % (40 * slots)) as f32,
+                    -((i % 9 + 3) as f32) * 39.,
+                )
             } else {
                 (x, a.sin() * 190.)
             };

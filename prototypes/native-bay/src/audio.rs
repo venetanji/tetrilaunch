@@ -189,7 +189,7 @@ impl Event {
             Self::Snap(..) => Cue::Snap,
             Self::Overload(_) => Cue::Overload,
             Self::Blast(..) => Cue::Explosion,
-            Self::Clear(_) => Cue::LineClear,
+            Self::Clear { .. } => Cue::LineClear,
             Self::BondBreak(..) => Cue::BondBreak,
             Self::Sound(cue) => cue,
         }
@@ -470,7 +470,12 @@ mod tests {
     fn clear_blast_and_impact_have_distinct_overlapping_cues() {
         let mut audio = Audio::default();
         let events = [
-            Event::Clear(700.),
+            Event::Clear {
+                y: 700.,
+                slots: 8,
+                pay: 100,
+                grade: "SWEPT",
+            },
             Event::Blast(990., 610.),
             Event::Impact(920., 500.),
         ];

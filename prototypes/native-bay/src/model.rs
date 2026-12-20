@@ -7,7 +7,12 @@ pub enum Event {
     Impact(f32, f32),
     Snap(f32, f32),
     Overload(f32),
-    Clear(f32),
+    Clear {
+        y: f32,
+        slots: usize,
+        pay: i32,
+        grade: &'static str,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
@@ -59,6 +64,9 @@ pub struct Scene {
     pub blocks: Vec<Block>,
     pub joints: Vec<[[f32; 2]; 2]>,
     pub overloaded: bool,
+    pub severe: bool,
+    pub row_pay: i32,
+    pub slots: usize,
     pub serial: u32,
     pub guide: Vec<[f32; 2]>,
     pub angle: f32,
@@ -76,9 +84,14 @@ pub struct Beat {
     pub weights: [f32; 3],
     pub available: bool,
 }
+#[derive(Clone, Copy)]
+pub struct Build {
+    pub tier: u8,
+    pub mods: [bool; 10],
+}
 pub struct View {
     pub hovered: Option<usize>,
-    pub draft: Option<[bool; 10]>,
+    pub draft: Option<Build>,
     pub beat: Beat,
     pub time: f32,
     pub paused: bool,
