@@ -1,4 +1,5 @@
 use crate::model::{Block, Cue, Event, Scene};
+use crate::rules::{Bag, BayConfig, Random};
 use rapier2d::prelude::*;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_3};
 
@@ -124,6 +125,15 @@ pub fn offsets(color: u8, rotation: u8) -> [[f32; 2]; 4] {
 
 // Pixels, seconds. Apply the same gravity + drag recurrence to launched
 // bodies and preview. Rapier integrates the resulting velocity and contacts.
+fn flight_velocity(v: Vector<f32>, wind: f32, airborne_only: bool) -> Vector<f32> {
+    let wind = if airborne_only && v.norm_squared() < 180. * 180. {
+        0.
+    } else {
+        wind
+    };
+    advance(v + vector![wind * DT, 0.])
+}
+
 fn advance(v: Vector<f32>) -> Vector<f32> {
     (v + vector![0., 2200. * DT]) * 0.993982
 }
@@ -170,6 +180,9 @@ mod grades;
 
 #[derive(Default)]
 pub struct Sim {
+    config: Option<BayConfig>,
+    bag: Option<Bag>,
+    weather: Weather,
     previous: Vec<Option<Pose>>,
     cargo: Vec<Cargo>,
     elapsed: u32,
@@ -209,7 +222,67 @@ pub struct Sim {
     over: bool,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Weather {
+    rng: Random,
+    average: f64,
+    current: f64,
+    max: f64,
+}
+
+impl Weather {
+    fn new(seed: u32, cfg: &BayConfig) -> Self {
+        let mut rng = Random(seed ^ u32::from(cfg.bay).wrapping_mul(0x9e3779b9));
+        let max = f64::from(cfg.wind_max);
+        let average = if max == 0. {
+            0.
+        } else {
+            (2. * rng.next() - 1.) * max
+        };
+        Self {
+            rng,
+            max,
+            average,
+            current: average,
+        }
+    }
+
+    fn advance(&mut self, elapsed: u32) {
+        // game.ts advances its seeded wind once per 60 Hz step.
+        if self.max == 0. || elapsed % 2 != 0 {
+            return;
+        }
+        let gust = self.max * 0.015;
+        self.current += (2. * self.rng.next() - 1.) * gust;
+        self.current += (self.average - self.current) * (1. - (-1.0_f64 / 300.).exp());
+        let cap = self.max + 16. * gust;
+        self.current = self.current.clamp(-cap, cap);
+    }
+}
+
 impl Sim {
+    pub fn from_config(seed: u32, cfg: &BayConfig) -> Self {
+        let mut bag = Bag::new(seed, cfg.bay);
+        let mut sim = Self {
+            config: Some(*cfg),
+            weather: Weather::new(seed, cfg),
+            next: bag.draw(),
+            bag: Some(bag),
+            funds: cfg.funds,
+            remaining: cfg.seconds * 120,
+            economy: Economy {
+                cost: cfg.cost,
+                target: cfg.target,
+                fine: cfg.fine,
+                seconds: cfg.seconds,
+            },
+            since_shot: u32::MAX,
+            ..Self::default()
+        };
+        sim.init_world();
+        sim
+    }
+
     fn empty(seed: u64) -> Self {
         Self::configured(seed, [false; 10], 1)
     }
@@ -226,13 +299,18 @@ impl Sim {
             remaining: (economy.seconds - u32::from(mods[7])) * 120,
             ..Self::default()
         };
+        s.init_world();
+        s
+    }
+
+    fn init_world(&mut self) {
         for (x, y, w, h) in [
             (640., 740., 680., 20.),
             (-20., 60., 20., 660.),
             (1300., 60., 20., 660.),
             (640., -620., 640., 20.),
         ] {
-            s.shapes.insert(
+            self.shapes.insert(
                 ColliderBuilder::cuboid(w, h)
                     .translation(vector![x, y])
                     .friction(0.5)
@@ -240,23 +318,22 @@ impl Sim {
             );
         }
         let half_height = (720. - PRESS_TOP) * 0.5;
-        s.press = s.bodies.insert(
+        self.press = self.bodies.insert(
             RigidBodyBuilder::kinematic_position_based()
                 .translation(vector![
-                    s.open() - PRESS_WIDTH * 0.5,
+                    self.open() - PRESS_WIDTH * 0.5,
                     PRESS_TOP + half_height
                 ])
                 .build(),
         );
-        s.shapes.insert_with_parent(
+        self.shapes.insert_with_parent(
             ColliderBuilder::cuboid(PRESS_WIDTH * 0.5, half_height)
                 .friction(0.3)
                 .build(),
-            s.press,
-            &mut s.bodies,
+            self.press,
+            &mut self.bodies,
         );
-        s.aim(1000., 680.);
-        s
+        self.aim(1000., 680.);
     }
     #[cfg(test)]
     fn practice(seed: u64) -> Self {
@@ -271,12 +348,27 @@ impl Sim {
         s
     }
     fn open(&self) -> f32 {
+        if let Some(cfg) = self.config {
+            return cfg.open;
+        }
         OPEN - 80. * u8::from(self.mods[0]) as f32 + 40. * u8::from(self.mods[9]) as f32
     }
     fn target(&self) -> i32 {
         self.economy.target + 300 * i32::from(self.mods[5])
     }
+    fn dwell(&self) -> u32 {
+        if self.config.is_some() {
+            0
+        } else {
+            WARN
+        }
+    }
     fn stroke(&self) -> u32 {
+        if let Some(cfg) = self.config {
+            let span = cfg.closed - cfg.open;
+            let speed = cfg.press_speed * span / (4. * CELL);
+            return 2 * (span / speed).ceil() as u32;
+        }
         (STROKE as f32 / (1. + 0.08 * (u8::from(self.mods[2]) + u8::from(self.mods[9])) as f32))
             .round() as u32
     }
@@ -295,7 +387,8 @@ impl Sim {
         self.load().cooldown(self.mods[3])
     }
     fn line_base(&self) -> i32 {
-        100 + 15 * i32::from(self.mods[4])
+        self.config
+            .map_or(100 + 15 * i32::from(self.mods[4]), |cfg| cfg.row)
     }
     fn speed(&self) -> f32 {
         if self.mods[1] {
@@ -305,6 +398,9 @@ impl Sim {
         }
     }
     fn wind(&self) -> f32 {
+        if self.config.is_some() {
+            return self.weather.current as f32 * 3600.;
+        }
         if self.mods[8] {
             if self.mods[1] {
                 48.
@@ -335,7 +431,9 @@ impl Sim {
         s
     }
     fn draw(&mut self) -> u8 {
-        Self::take(&mut self.seed)
+        self.bag
+            .as_mut()
+            .map_or_else(|| Self::take(&mut self.seed), Bag::draw)
     }
     fn take(seed: &mut u64) -> u8 {
         *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -555,6 +653,7 @@ impl Sim {
         };
         let mut guide = Vec::with_capacity(240 / DOT_INTERVAL);
         let (mut p, mut v) = self.launch();
+        let mut weather = self.weather;
         for i in 0..240 {
             if p.y > 700. || p.x > 1260. {
                 break;
@@ -562,7 +661,13 @@ impl Sim {
             if i % DOT_INTERVAL == 0 {
                 guide.push([p.x, p.y]);
             }
-            v = advance(v + vector![self.wind() * DT, 0.]);
+            weather.advance(self.elapsed + i as u32);
+            let wind = if self.config.is_some() {
+                weather.current as f32 * 3600.
+            } else {
+                self.wind()
+            };
+            v = flight_velocity(v, wind, self.config.is_some());
             p += v * DT;
         }
         let mut blocks = Vec::with_capacity(self.bodies.len());
@@ -583,6 +688,7 @@ impl Sim {
                 }),
         );
         let mut seed = self.seed;
+        let mut bag = self.bag;
         Scene {
             active: self.armed as u8,
             charges: self.charges,
@@ -601,9 +707,12 @@ impl Sim {
             reload: (self.since_shot as f32 / self.reload_ticks() as f32).min(1.),
             lost: self.lost,
             won: !self.fixture && self.funds >= self.target(),
-            queue: std::array::from_fn(|_| Self::take(&mut seed)),
+            queue: std::array::from_fn(|_| {
+                bag.as_mut()
+                    .map_or_else(|| Self::take(&mut seed), Bag::draw)
+            }),
             press_x: pose(self.press, &self.bodies[self.press]).x + PRESS_WIDTH * 0.5,
-            warning: self.tick <= WARN,
+            warning: self.tick <= self.dwell(),
             pressing: self.pressing(),
             blocks,
             serial: self.serial,
@@ -647,7 +756,9 @@ impl Sim {
             ));
         }
         self.step_load = tier;
-        let wind = vector![self.wind() * DT, 0.];
+        self.weather.advance(self.elapsed);
+        let wind = self.wind();
+        let gated = self.config.is_some();
         for (h, b) in self.bodies.iter_mut() {
             let slot = h.into_raw_parts().0 as usize;
             if slot >= self.previous.len() {
@@ -655,18 +766,19 @@ impl Sim {
             }
             self.previous[slot] = Some(Pose::read(h, b));
             if b.is_dynamic() && !b.is_sleeping() {
-                b.set_linvel(advance(*b.linvel() + wind), false);
+                b.set_linvel(flight_velocity(*b.linvel(), wind, gated), false);
             }
         }
         let stroke = self.stroke();
         self.elapsed += 1;
-        self.tick = (self.tick + 1) % (WARN + 2 * stroke);
-        if self.tick + STROKE_LEAD == WARN + stroke {
+        let dwell = self.dwell();
+        self.tick = (self.tick + 1) % (dwell + 2 * stroke);
+        if self.tick + STROKE_LEAD == dwell + stroke {
             events.push(Event::Sound(Cue::PressStroke));
         }
-        let phase = self.tick.saturating_sub(WARN);
+        let phase = self.tick.saturating_sub(dwell);
         let advance = phase.min(2 * stroke - phase) as f32 / stroke as f32;
-        let face = self.open() + advance * (CLOSED - self.open());
+        let face = self.open() + advance * (self.config.map_or(CLOSED, |c| c.closed) - self.open());
         self.bodies[self.press].set_next_kinematic_translation(vector![
             face - PRESS_WIDTH * 0.5,
             (720. + PRESS_TOP) * 0.5
@@ -760,7 +872,11 @@ impl Sim {
     }
 
     fn fracture(&mut self, face: f32, events: &mut Vec<Event>) {
-        let advancing = (WARN..=WARN + self.stroke()).contains(&self.tick);
+        let advancing = (self.dwell()..=self.dwell() + self.stroke()).contains(&self.tick);
+        // Rapier fixed joints expose solver impulse rather than Matter's stretch.
+        // Preserve the prototype impact calibration at the first bay and scale
+        // that impulse threshold by the original bay-to-bay stretch ratio.
+        let break_speed = BREAK_SPEED * self.config.map_or(1., |c| c.joint_stretch / 2.2);
         let mut torn = Vec::new();
         for (id, joint) in self.impulse.iter() {
             let a = &self.bodies[joint.body1];
@@ -770,7 +886,7 @@ impl Sim {
             // Normalize the linear impulse by one item's mass. Angular
             // impulse uses different units and would snap a glancing hit.
             let stress = joint.impulses.xy().norm_squared();
-            if stress > (BREAK_SPEED * a.mass()).powi(2)
+            if stress > (break_speed * a.mass()).powi(2)
                 || pressed(a.translation())
                 || pressed(b.translation())
             {
@@ -820,7 +936,7 @@ impl Sim {
     }
 
     fn pressing(&self) -> bool {
-        (WARN + 1..=WARN + self.stroke()).contains(&self.tick)
+        (self.dwell() + 1..=self.dwell() + self.stroke()).contains(&self.tick)
     }
     fn settle(&mut self, events: &mut Vec<Event>) {
         let pressing = self.pressing();
@@ -931,6 +1047,36 @@ impl Sim {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn campaign_gusts_follow_the_preview_without_dealing_extra_shipments() {
+        let cfg = crate::rules::derive(4, 1, 0, 0, 0);
+        let mut sim = Sim::from_config(140, &cfg);
+        sim.aim(1100., 550.);
+        let scene = sim.scene();
+        let before = sim.wind();
+        sim.rotate();
+        for _ in 0..3 {
+            sim.rotate();
+        }
+        let guide = sim.scene().guide;
+        assert_eq!(sim.scene().rotation, scene.rotation);
+        sim.fire().unwrap();
+        assert_eq!(sim.scene().next, scene.queue[0]);
+        for expected in guide.iter().take(16) {
+            let blocks = sim.scene().blocks;
+            let center = blocks
+                .iter()
+                .fold(Vector::zeros(), |sum, b| sum + vector![b.x, b.y])
+                / 4.;
+            assert!((center.x - expected[0]).hypot(center.y - expected[1]) < 0.25);
+            for _ in 0..DOT_INTERVAL {
+                sim.step();
+            }
+        }
+        assert_ne!(sim.wind(), before);
+        assert!(sim.scene().press_x > cfg.open);
+    }
+
     #[test]
     fn run_setup_changes_real_outputs_and_resets() {
         let mut s = Sim::configured(140, [true; 10], 1);

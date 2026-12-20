@@ -2,10 +2,10 @@
 // ticks/sec. The tick that reaches a stop still belongs to that stroke.
 use super::*;
 
-fn half(tick: u32, stroke: u32) -> u32 {
+fn half(tick: u32, stroke: u32, dwell: u32) -> u32 {
     let t = tick.saturating_sub(1);
-    let cycle = WARN + 2 * stroke;
-    2 * (t / cycle) + u32::from(t % cycle >= WARN + stroke)
+    let cycle = dwell + 2 * stroke;
+    2 * (t / cycle) + u32::from(t % cycle >= dwell + stroke)
 }
 fn band(age: u32, landed: u32, now: u32, premium: bool) -> (&'static str, i32) {
     if premium && age <= 12 {
@@ -21,7 +21,7 @@ fn band(age: u32, landed: u32, now: u32, premium: bool) -> (&'static str, i32) {
 impl Sim {
     pub(super) fn grade(&self, row: &[Option<RigidBodyHandle>]) -> (&'static str, i32) {
         let metadata = |h: RigidBodyHandle| self.cargo[h.into_raw_parts().0 as usize];
-        let stroke = self.stroke();
+        let half_at = |tick| half(tick, self.stroke(), self.dwell());
         // newestLanding compares half-cycles only. Keep the first slot
         // (from the wall) on a tie, even inside the 100 ms window.
         let mut landing = None;
@@ -29,7 +29,7 @@ impl Sim {
         for &h in row.iter().flatten() {
             let item = metadata(h);
             if let Some(at) = item.landed {
-                if landing.is_none_or(|prev| half(at, stroke) > half(prev, stroke)) {
+                if landing.is_none_or(|prev| half_at(at) > half_at(prev)) {
                     landing = Some(at);
                 }
             }
@@ -57,8 +57,8 @@ impl Sim {
                     (20.0..=60.).contains(&d.y) && d.x.abs() <= 24.
                 }) {
                     // A direct assist wins a tie against a row landing.
-                    if half(at, stroke) > half(landing, stroke)
-                        || (!claimed && half(at, stroke) == half(landing, stroke))
+                    if half_at(at) > half_at(landing)
+                        || (!claimed && half_at(at) == half_at(landing))
                     {
                         landing = at;
                     }
@@ -68,8 +68,8 @@ impl Sim {
         }
         let (grade, percent) = band(
             self.elapsed - landing,
-            half(landing, stroke),
-            half(self.elapsed, stroke),
+            half_at(landing),
+            half_at(self.elapsed),
             claimed && self.step_load == Load::Normal,
         );
         (grade, (self.line_base() * percent + 50) / 100)
@@ -78,8 +78,8 @@ impl Sim {
 
 #[test]
 fn grading_uses_the_closing_tick_and_caps_unclaimed_sales() {
-    assert_eq!(half(WARN + STROKE, STROKE), 0);
-    assert_eq!(half(WARN + STROKE + 1, STROKE), 1);
+    assert_eq!(half(WARN + STROKE, STROKE, WARN), 0);
+    assert_eq!(half(WARN + STROKE + 1, STROKE, WARN), 1);
     assert_eq!(band(12, 1, 2, true), ("EXCELLENT", 150));
     assert_eq!(band(13, 2, 2, true), ("GOOD", 120));
     assert_eq!(band(13, 1, 2, true), ("SWEPT", 100));
