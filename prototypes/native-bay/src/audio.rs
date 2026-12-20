@@ -1,30 +1,67 @@
-use crate::model::Beat;
+use crate::model::{Beat, Cue, Event};
 
+// Measure the bed once, before moving it into the audio thread. A centered
+// triangular window follows phrases without turning drum hits into flashes.
 #[derive(Default)]
 struct Clock {
-    last: Option<(u64, u64)>,
+    energy: Vec<f32>,
 }
 
 impl Clock {
-    // Gapless Fire inside: 140 BPM, first cue 147 ms. Use integer arithmetic
-    // through the boundary so neither fractional rates nor drift double-fire.
-    fn read(&mut self, frame: Option<u64>, rate: u32, length: u64, paused: bool) -> Beat {
+    fn analyze(samples: &[[f32; 2]]) -> Self {
+        const HOP: usize = 44100 / 20;
+        const RADIUS: usize = 16; // 800 ms either side
+        let power: Vec<f32> = samples
+            .chunks(HOP)
+            .map(|chunk| {
+                chunk.iter().map(|[l, r]| l * l + r * r).sum::<f32>() / (2 * chunk.len()) as f32
+            })
+            .collect();
+        let n = power.len();
+        let mut energy: Vec<f32> = (0..n)
+            .map(|i| {
+                let mut sum = power[i] * RADIUS as f32;
+                for d in 1..RADIUS {
+                    let pair = power[(i + d) % n] + power[(i + n - d % n) % n];
+                    sum += pair * (RADIUS - d) as f32;
+                }
+                (sum / (RADIUS * RADIUS) as f32).sqrt()
+            })
+            .collect();
+        // Each recording sets its own quiet and intense colors. Leave flat
+        // passages flat, including silence, instead of amplifying roundoff.
+        let mut sorted = energy.clone();
+        sorted.sort_unstable_by(f32::total_cmp);
+        let low = sorted[n / 20];
+        let range = (sorted[n * 95 / 100] - low).max(0.01);
+        for e in &mut energy {
+            *e = ((*e - low) / range).clamp(0., 1.);
+        }
+        Self { energy }
+    }
+
+    fn read(&self, frame: Option<u64>, rate: u32, length: u64) -> Beat {
         let Some(frame) = frame else {
             return Beat::default();
         };
-        let elapsed = (frame % length) as i64 * 1000 - 147 * rate as i64;
-        let ticks = elapsed * 140;
-        let period = 60_000 * rate as i64;
-        let index = ticks.div_euclid(period).max(0) as u64;
-        let hit = (frame / length, index);
-        let accent = elapsed >= 0 && self.last != Some(hit) && !paused;
-        if elapsed >= 0 {
-            self.last = Some(hit);
-        }
+        let progress = (frame % length) as f64 / length as f64;
+        let x = progress * self.energy.len() as f64;
+        let i = x as usize;
+        let a = self.energy[i];
+        let b = self.energy[(i + 1) % self.energy.len()];
+        // Fire inside starts at +147 ms. Follow its 140 BPM grid, easing the
+        // fractional final beat into a whole beat over the last four bars so
+        // the next loop starts in phase with no jump in the sky.
+        let bps = 140. / 60.;
+        let beats = length as f64 / rate as f64 * bps;
+        let t = (1. - (1. - progress) * beats / 16.).max(0.);
+        let position = (frame / length) as f64 * beats.round()
+            + progress * beats
+            + (beats.round() - beats) * t * t * (3. - 2. * t)
+            - 0.147 * bps;
         Beat {
-            phase: ticks.rem_euclid(period) as f32 / period as f32,
-            index,
-            accent,
+            phase: (position.rem_euclid(16.) * std::f64::consts::TAU / 16.) as f32,
+            energy: a + (b - a) * x.fract() as f32,
             available: true,
         }
     }
@@ -38,12 +75,11 @@ fn advance(position: &mut u64, paused: bool, muted: bool) -> Option<u64> {
     (!muted).then_some(current)
 }
 
-use crate::model::Event;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use std::io::{Cursor, ErrorKind};
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
     Arc,
 };
 use symphonia::core::{
@@ -52,10 +88,7 @@ use symphonia::core::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const BED: &[u8] = include_bytes!("../../../app/public/audio/music/bay-1.mp3");
-const SHOT: &[u8] = include_bytes!("../../../app/public/audio/fx/shoot.mp3");
-const CLEAR: &[u8] = include_bytes!("../../../app/public/audio/fx/lineClear.mp3");
-
-// Decode the three shipped MP3s once at startup (~66 MiB PCM for the bed).
+// Decode the shipped MP3s once at startup (~66 MiB PCM for the bed).
 // No file access, allocation, locks or MP3 work in the audio callback.
 struct Clip(Vec<[f32; 2]>);
 impl Clip {
@@ -111,11 +144,114 @@ impl Clip {
     }
 }
 
+impl Event {
+    fn cue(self) -> Cue {
+        match self {
+            Self::Shot => Cue::Shoot,
+            Self::Impact(..) => Cue::Impact,
+            Self::Blast(..) => Cue::Explosion,
+            Self::Clear(_) => Cue::LineClear,
+            Self::BondBreak(..) => Cue::BondBreak,
+            Self::Sound(cue) => cue,
+        }
+    }
+}
+
+impl Cue {
+    fn bit(self) -> u32 {
+        1 << self as u32
+    }
+}
+
+struct Voice {
+    cue: Cue,
+    samples: Vec<f32>,
+    cursor: usize,
+}
+
+struct Effects {
+    voices: Vec<Voice>,
+    active: Vec<usize>,
+}
+
+impl Effects {
+    fn load(rate: u32) -> Result<Self> {
+        // Bake mono one-shots at device rate. Match app/src/lib/audio.ts
+        // and main.ts trims, including the lowered disarm pitch.
+        macro_rules! fx {
+            ($name:literal) => {
+                include_bytes!(concat!("../../../app/public/audio/fx/", $name, ".mp3"))
+            };
+        }
+        let bank: &[(Cue, &[u8], f32, f64)] = &[
+            (Cue::Shoot, fx!("shoot"), 1., 1.),
+            (Cue::LineClear, fx!("lineClear"), 1., 1.),
+            (Cue::Impact, fx!("impact"), 0.73, 1.),
+            (Cue::Explosion, fx!("explosion"), 1., 1.),
+            (Cue::BondBreak, fx!("bondBreak"), 1., 1.),
+            (Cue::BombArm, fx!("bombArm"), 1., 1.),
+            (Cue::BombDisarm, fx!("bombArm"), 1., 0.85),
+            (Cue::ReloadReady, fx!("reloadReady"), 0.5, 1.),
+            (Cue::PressStroke, fx!("compactorStroke"), 0.3, 1.),
+            (Cue::PressHit, fx!("compactorImpact"), 0.5, 1.),
+            (Cue::PieceLost, fx!("pieceLost"), 1., 1.),
+            (Cue::TimeLow, fx!("timeLow"), 0.8, 1.),
+            (Cue::TimeUp, fx!("timeUp"), 1., 1.),
+            (Cue::Broke, fx!("broke"), 1., 1.),
+        ];
+        let mut voices = Vec::with_capacity(bank.len());
+        for &(cue, bytes, gain, pitch) in bank {
+            let clip = Clip::decode(bytes)?;
+            let adjusted_rate = (rate as f64 / pitch).round() as u32;
+            let frames = (clip.0.len() as u64 * adjusted_rate as u64).div_ceil(44100);
+            let samples = (0..frames)
+                .map(|i| clip.sample(i, adjusted_rate)[0] * gain)
+                .collect();
+            voices.push(Voice {
+                cue,
+                samples,
+                cursor: 0,
+            });
+        }
+        Ok(Self {
+            voices,
+            active: Vec::with_capacity(bank.len()),
+        })
+    }
+
+    // Each cue owns one voice. Different cues overlap, while a cluster of
+    // lost cubes plays one complete sound instead of restarting every tick.
+    fn trigger(&mut self, cues: u32) {
+        for (i, voice) in self.voices.iter_mut().enumerate() {
+            if cues & voice.cue.bit() == 0 {
+                continue;
+            }
+            if !self.active.contains(&i) {
+                self.active.push(i);
+            } else if voice.cue == Cue::PieceLost {
+                continue;
+            }
+            voice.cursor = 0;
+        }
+    }
+
+    fn sample(&mut self) -> f32 {
+        let mut sum = 0.;
+        self.active.retain(|&i| {
+            let voice = &mut self.voices[i];
+            sum += voice.samples[voice.cursor];
+            voice.cursor += 1;
+            voice.cursor < voice.samples.len()
+        });
+        sum
+    }
+}
+
 #[derive(Default)]
 struct Transport {
     paused: AtomicBool,
     muted: AtomicBool,
-    cues: AtomicU8,
+    cues: AtomicU32,
     failed: AtomicBool,
     played: AtomicU64,
 }
@@ -124,8 +260,7 @@ struct Mixer {
     bed: Clip,
     length: u64,
     cursor: u64,
-    effects: [Clip; 2],
-    starts: [Option<u64>; 2],
+    effects: Effects,
     transport: Arc<Transport>,
 }
 impl Mixer {
@@ -158,12 +293,9 @@ impl Mixer {
                 }
                 let cues = shared.cues.swap(0, Relaxed);
                 if muted {
-                    self.starts = [None; 2];
-                }
-                for (i, start) in self.starts.iter_mut().enumerate() {
-                    if cues & (1 << i) != 0 && !paused && !muted {
-                        *start = Some(self.cursor);
-                    }
+                    self.effects.active.clear();
+                } else if !paused && cues != 0 {
+                    self.effects.trigger(cues);
                 }
                 for frame in output.chunks_exact_mut(channels) {
                     frame.fill_with(|| T::from_sample(0.));
@@ -171,12 +303,7 @@ impl Mixer {
                         continue;
                     };
                     let [left, right] = self.bed.sample(pos % self.length, rate);
-                    let mut fx = 0.;
-                    for (clip, start) in self.effects.iter().zip(self.starts) {
-                        if let Some(first) = start {
-                            fx += clip.sample(pos - first, rate)[0];
-                        }
-                    }
+                    let fx = self.effects.sample();
                     // Shipped music and effect buses, with a hard ceiling on overlaps.
                     let mix =
                         |value: f32| T::from_sample((value * 0.55 + fx * 0.45).clamp(-1., 1.));
@@ -218,14 +345,14 @@ impl Audio {
         let config = output.config();
         let rate = config.sample_rate.0;
         let bed = Clip::decode(BED)?;
+        let clock = Clock::analyze(&bed.0);
         let length = (bed.0.len() as u64 * rate as u64).div_ceil(44100);
         let transport = Arc::new(Transport::default());
         let mixer = Mixer {
             bed,
             length,
             cursor: 0,
-            effects: [Clip::decode(SHOT)?, Clip::decode(CLEAR)?],
-            starts: [None; 2],
+            effects: Effects::load(rate)?,
             transport: transport.clone(),
         };
         // A tight fixed ALSA buffer starved on a busy virtual sink. Use
@@ -248,7 +375,7 @@ impl Audio {
             rate,
             length,
             transport,
-            clock: Clock::default(),
+            clock,
         })
     }
 
@@ -257,13 +384,7 @@ impl Audio {
         shared.paused.store(paused, Relaxed);
         shared.muted.store(muted, Relaxed);
         if !paused && !muted {
-            let cues = events.iter().fold(0, |bits, e| {
-                bits | match e {
-                    Event::Shot => 1,
-                    Event::Clear(_) | Event::Blast(..) => 2,
-                    Event::Impact(..) => 0,
-                }
-            });
+            let cues = events.iter().fold(0, |bits, e| bits | e.cue().bit());
             if cues != 0 {
                 shared.cues.fetch_or(cues, Relaxed);
             }
@@ -273,7 +394,6 @@ impl Audio {
             live.then(|| shared.played.load(Relaxed)),
             self.rate,
             self.length,
-            paused,
         )
     }
 }
@@ -281,31 +401,71 @@ impl Audio {
 mod tests {
     use super::*;
     #[test]
-    fn one_accent_at_crossing_even_after_a_stall() {
-        let mut clock = Clock::default();
-        assert!(!clock.read(Some(7055), 48000, 480000, false).accent);
-        let hit = clock.read(Some(7056), 48000, 480000, false);
-        assert!(hit.available && hit.accent && hit.phase == 0. && hit.index == 0);
-        assert!(!clock.read(Some(7056), 48000, 480000, false).accent);
-        let late = clock.read(Some(55056), 48000, 480000, false);
-        assert!(late.accent && late.index == 2);
-        assert!((late.phase - 1. / 3.).abs() < 0.0001);
-        assert!(!clock.read(Some(55057), 48000, 480000, false).accent);
+    fn shipped_effects_decode_overlap_and_expire() {
+        let mut effects = Effects::load(48000).unwrap();
+        let bits = effects.voices.iter().fold(0, |bits, v| bits | v.cue.bit());
+        assert_eq!(bits.count_ones(), 14);
+        assert!(effects
+            .voices
+            .iter()
+            .all(|v| v.samples.iter().any(|x| x.abs() > 0.1)));
+        effects.trigger(bits);
+        effects.trigger(bits);
+        assert_eq!(effects.active.len(), effects.voices.len());
+        let duration = effects
+            .voices
+            .iter()
+            .map(|v| v.samples.len())
+            .max()
+            .unwrap();
+        for i in 0..duration {
+            let expected: f32 = effects.voices.iter().filter_map(|v| v.samples.get(i)).sum();
+            assert_eq!(effects.sample(), expected);
+        }
+        assert!(effects.active.is_empty());
+        assert_eq!(effects.sample(), 0.);
     }
     #[test]
-    fn loop_rearms_without_firing_at_seam() {
-        let mut clock = Clock::default();
-        assert!(clock.read(Some(147), 1000, 193600, false).accent);
-        assert!(!clock.read(Some(193600), 1000, 193600, false).accent);
-        assert!(clock.read(Some(193747), 1000, 193600, false).accent);
+    fn clear_blast_and_impact_have_distinct_overlapping_cues() {
+        let mut audio = Audio::default();
+        let events = [
+            Event::Clear(700.),
+            Event::Blast(990., 610.),
+            Event::Impact(920., 500.),
+        ];
+        audio.update(true, false, &events);
+        audio.update(false, true, &events);
+        assert_eq!(audio.transport.cues.load(Relaxed), 0);
+        audio.update(false, false, &events);
+        assert_eq!(audio.transport.cues.load(Relaxed).count_ones(), 3);
     }
     #[test]
-    fn no_replay_on_resume_or_device_loss() {
-        let mut clock = Clock::default();
-        assert!(!clock.read(Some(147), 1000, 2000, true).accent);
-        assert!(!clock.read(Some(147), 1000, 2000, false).accent);
-        let silent = clock.read(None, 0, 0, false);
-        assert!(!silent.accent && !silent.available);
+    fn sky_follows_passages_without_jumping_on_hits_or_looping() {
+        let mut samples = vec![[0.025; 2]; 44100 * 8];
+        samples[44100 * 3..44100 * 6].fill([0.25; 2]);
+        samples[44100] = [1.; 2];
+        let clock = Clock::analyze(&samples);
+        let at = |ms| clock.read(Some(ms), 1000, 8000);
+        assert!(at(1000).energy < 0.01);
+        assert!(at(4500).energy > 0.99);
+        assert!((at(7999).energy - at(8000).energy).abs() < 0.01);
+        assert!(clock.energy.windows(2).all(|w| (w[1] - w[0]).abs() < 0.1));
+        assert!(Clock::analyze(&[[0.; 2]; 100]).energy[0].is_finite());
+    }
+
+    #[test]
+    fn sky_phase_tracks_output_without_restart_on_pause_or_loop() {
+        let clock = Clock { energy: vec![0.4] };
+        let at = |ms| clock.read(Some(ms), 1000, 193600).phase;
+        assert!(at(147).cos() > 0.99999);
+        assert!((at(147 + 3000) - 7. * std::f32::consts::TAU / 16.).abs() < 0.0001);
+        let mut position = 3500;
+        let held = at(position);
+        advance(&mut position, true, false);
+        assert_eq!(at(position), held);
+        assert!((at(193599) - at(193600)).abs() < 0.002);
+        assert!((at(193747) - std::f32::consts::FRAC_PI_2).abs() < 0.0001);
+        assert!(!clock.read(None, 0, 0).available);
     }
     #[test]
     fn mute_advances_while_pause_holds() {

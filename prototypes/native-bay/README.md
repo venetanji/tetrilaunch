@@ -13,7 +13,7 @@ A standalone, offline Rust experiment for a single bay. Play starts immediately.
 | Fire when ready | Left click or Space |
 | Pause or resume | P (focus loss pauses) |
 | Reset the pile and sequence, keeping music position | R |
-| Toggle beat lighting and impact effects | F |
+| Toggle the music-driven sky and impact effects | F |
 | Mute while playback advances | M |
 | Quit | Esc |
 
@@ -34,7 +34,7 @@ Extract the entire archive. The binary contains the shaders, font, music and sou
 
 ## Build from this checkout
 
-Install Rust 1.90.0 with rustup. Build inside `prototypes/native-bay`. The three source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and ALSA development files (Debian packages `build-essential pkg-config libasound2-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
+Install Rust 1.90.0 with rustup. Build inside `prototypes/native-bay`. The 14 source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and ALSA development files (Debian packages `build-essential pkg-config libasound2-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
 
 ```sh
 cargo fmt --check
@@ -55,10 +55,15 @@ The cross-built binary lands under `target/x86_64-pc-windows-gnu/release/`. No p
 
 ## Why these choices
 
-- The simulation uses Rapier 2D for rounded contacts, angular impulses, friction and sleeping under a hard 160-cube budget. It runs at 120 Hz, with up to 100 ms of elapsed time admitted per redraw. The launcher, 40 px cells, 1280 × 720 world and velocity range follow the shipping cannon and engine. This small bay uses its own compaction and row rules.
+- The renderer interpolates cargo, bomb and press poses between fixed ticks. This keeps motion smooth on a 144 Hz screen without changing collision timing or aiming. The simulation uses Rapier 2D for rounded contacts, angular impulses, friction and sleeping under a hard 160-cube budget. It runs at 120 Hz, with up to 100 ms of elapsed time admitted per redraw. The launcher, 40 px cells, 1280 × 720 world and velocity range follow the shipping cannon and engine. This small bay uses its own compaction and row rules.
 - winit feeds pointer positions through the same letterbox as the wgpu renderer. An instanced quad pipeline draws the sky, tiles, glyphs, rails and bursts. The shader uses local coordinates for rotating faces. Game events reach the renderer and mixer only after simulation decisions.
-- CPAL drives a native output stream. Symphonia gapless-decodes Fire inside, shoot and lineClear once at startup. The beat clock reads output frames adjusted for reported device queue latency. Timing is quantized to native callbacks. It freezes on pause, runs through mute, and disables rhythmic lighting on output failure. There is no beat gate or score bonus.
+- CPAL drives a native output stream. Symphonia decodes Fire inside and 13 one-shots at startup. Cues cover firing, reload, contact, compactor travel and impact, loss, clear, Bond Breaker, arming and disarming (lower pitch), explosion, low time, timeout and insolvency. Different cues can overlap. The audio callback only mixes active effects with the music.
+- The rails stay still. Three sine waves behind the guide follow the music over eight and sixteen beats. A 1.6-second triangular window measures the recording’s RMS level at startup. Its 5th and 95th percentiles set the quiet blue and intense coral ends of the palette, wave height and sunset position. Playback frames adjusted for device queue latency drive the sky, with 85 ms of smoothing between audio callbacks. Pause freezes it, mute keeps it moving, and disabling FX or losing audio leaves the static sunset.
 - Fire inside is 193.600 seconds at 44.1 kHz. A 12 kHz mono check with 40 ms Hann windows and 2 ms hops found high-band spectral flux peaks spaced 428 ms apart. Folded at 140 BPM, the strongest high-band onset was around +150 ms in all three segments (0–60, 60–120, 120–end). The +147 ms cue leads that peak by about 3 ms. Device latency still needs listening tests.
+
+## Measure play
+
+Launch `./target/release/tetrilaunch-bay --fullscreen --fps` on a high-refresh display. The terminal reports average FPS and median, p95 and p99 intervals every 720 active frames. These are wall-clock intervals between calls returning from presentation, including the event loop, audio-driven scene and display pacing. They do not measure physical scanout. Pausing or resizing discards the current sample window. At 144 Hz the nominal interval is 6.94 ms.
 
 ## Compare effects
 
@@ -70,5 +75,5 @@ Timing spans acquisition, simulation, drawing, submit, present and a blocking de
 
 - Record OS, GPU and driver, power mode, monitor refresh, actual surface size and printed backend. Confirm the discrete or integrated GPU selected as intended. Check text, contrast, trajectory visibility, clipping and resize at handheld scaling.
 - Start offline outside the checkout. Verify the opening clear, rotation, low and high shots, stacking, repeated clears, focus pause, restart and exit. Fire between beats and toggle F without changing the shot. Compare normal play with three benchmark pairs on AC and a fixed power profile.
-- Listen on speakers or wired headphones. Check anticipation and impact against drums at the beginning, after a pause, after mute, near 193.6 seconds and across two loops. Check for double flashes, drift, crackle and loud clear effects. Record any consistent offset with high-frame-rate video and identify the audio route.
+- Listen on speakers or wired headphones. Check anticipation and impact against drums at the beginning, after a pause, after mute, near 193.6 seconds and across two loops. Check for jumps in the waves, drift, crackle and loud clear effects. Record any consistent offset with high-frame-rate video and identify the audio route.
 - Start with no sound device. Verify silent gameplay, steady lighting and restart. Reopen with audio available.

@@ -1,9 +1,28 @@
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
     Shot,
+    BondBreak(f32, f32),
+    Sound(Cue),
     Blast(f32, f32),
     Impact(f32, f32),
     Clear(f32),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    Shoot,
+    LineClear,
+    Impact,
+    Explosion,
+    BondBreak,
+    BombArm,
+    BombDisarm,
+    ReloadReady,
+    PressStroke,
+    PressHit,
+    PieceLost,
+    TimeLow,
+    TimeUp,
+    Broke,
 }
 pub struct Block {
     pub x: f32,
@@ -44,8 +63,7 @@ pub struct Scene {
 #[derive(Default, Clone, Copy)]
 pub struct Beat {
     pub phase: f32,
-    pub index: u64,
-    pub accent: bool,
+    pub energy: f32,
     pub available: bool,
 }
 pub struct View {

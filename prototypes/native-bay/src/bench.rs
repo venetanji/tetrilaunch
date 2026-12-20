@@ -40,9 +40,8 @@ impl Trial {
         let time = self.n as f32 / 120.;
         let beats = time * 140. / 60.;
         let beat = Beat {
-            phase: beats.fract(),
-            index: beats as u64,
-            accent: beats.fract() < 140. / 7200.,
+            phase: beats * std::f32::consts::TAU / 16.,
+            energy: 0.5 + 0.5 * (time * 1.5).sin(),
             available: true,
         };
         d.draw(
@@ -90,5 +89,43 @@ impl Trial {
             d.art.reset();
             false
         }
+    }
+}
+
+// Measure normal play end to end, including event processing and waiting for
+// the next surface image. The serialized --bench intentionally excludes both
+// the event loop and real audio, so it cannot tell us the playback cadence.
+#[derive(Default)]
+pub struct Pacing {
+    last: Option<Instant>,
+    intervals: Vec<f64>,
+}
+
+impl Pacing {
+    pub fn presented(&mut self, display: &Display) {
+        let now = Instant::now();
+        let Some(last) = self.last.replace(now) else {
+            return;
+        };
+        self.intervals.push((now - last).as_secs_f64() * 1000.);
+        const WINDOW: usize = 720;
+        if self.intervals.len() == WINDOW {
+            self.intervals.sort_unstable_by(f64::total_cmp);
+            let fps = WINDOW as f64 * 1000. / self.intervals.iter().sum::<f64>();
+            println!(
+                "play {}x{} n={WINDOW} fps={fps:.2} median={:.3}ms p95={:.3}ms p99={:.3}ms",
+                display.config.width,
+                display.config.height,
+                self.intervals[WINDOW / 2],
+                self.intervals[WINDOW * 95 / 100 - 1],
+                self.intervals[WINDOW * 99 / 100 - 1]
+            );
+            self.intervals.clear();
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.last = None;
+        self.intervals.clear();
     }
 }

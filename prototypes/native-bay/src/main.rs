@@ -44,11 +44,14 @@ struct Display {
 }
 impl Display {
     async fn new(el: &ActiveEventLoop, benchmark: bool) -> Self {
+        let fullscreen = (!benchmark && std::env::args().any(|a| a == "--fullscreen"))
+            .then_some(winit::window::Fullscreen::Borderless(None));
         let window = Arc::new(
             el.create_window(
                 Window::default_attributes()
                     .with_title("Tetrilaunch  /  Native Bay")
                     .with_inner_size(PhysicalSize::new(1280, 720))
+                    .with_fullscreen(fullscreen)
                     .with_resizable(!benchmark),
             )
             .unwrap(),
@@ -259,7 +262,7 @@ impl Game {
                     self.sim.rotate()
                 }
             }
-            KeyX => self.sim.toggle_bomb(),
+            KeyX => self.events.extend(self.sim.toggle_bomb()),
             KeyB => self.events.extend(self.sim.bond()),
             _ => (),
         }
@@ -295,7 +298,7 @@ impl Game {
         self.view.beat = self
             .audio
             .update(self.view.paused, self.view.muted, &self.events);
-        let scene = self.sim.scene();
+        let scene = self.sim.render_scene((self.carry / STEP) as f32);
         display.draw(frame, &scene, &self.view, &self.events);
         self.events.clear();
     }
@@ -305,6 +308,9 @@ struct App {
     display: Option<Display>,
     game: Option<Game>,
     benchmark: Option<bench::Trial>,
+    pacing: Option<bench::Pacing>,
+    paused_on_map: bool,
+    suspended: bool,
     inside: bool,
     cursor: [f32; 2],
 }
@@ -344,10 +350,26 @@ impl ApplicationHandler for App {
         let g = self.game.as_mut().unwrap();
         match event {
             WindowEvent::CloseRequested => el.exit(),
-            WindowEvent::Focused(false) => g.pause(true),
+            // X11 can alternate focus while mapping the fullscreen window.
+            // Only undo an automatic pause before play has even started.
+            WindowEvent::Focused(false) => {
+                if !g.view.paused {
+                    self.paused_on_map = g.view.time == 0.;
+                    g.pause(true);
+                    d.window.request_redraw();
+                }
+            }
+            WindowEvent::Focused(true) if std::mem::take(&mut self.paused_on_map) => {
+                g.pause(false);
+                d.window.request_redraw();
+            }
             WindowEvent::Resized(s) => {
+                if let Some(stats) = &mut self.pacing {
+                    stats.reset();
+                }
                 self.inside = false;
-                if s.width > 0 && s.height > 0 {
+                self.suspended = s.width == 0 || s.height == 0;
+                if !self.suspended {
                     d.config.width = s.width;
                     d.config.height = s.height;
                     d.surface.configure(&d.device, &d.config);
@@ -369,6 +391,7 @@ impl ApplicationHandler for App {
                 }
                 g.held.insert(k);
                 g.action(k, d, el);
+                d.window.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let [x, y, w, h] = viewport(d.config.width, d.config.height);
@@ -393,24 +416,41 @@ impl ApplicationHandler for App {
                 let [x, y] = self.cursor;
                 if let Some(key) = button(x, y, g.view.draft.is_some()) {
                     g.action(key, d, el);
+                    d.window.request_redraw();
                 } else if !(x < 582. && y >= 360.) {
                     g.fire();
                 }
             }
             WindowEvent::RedrawRequested => {
-                let size = d.window.inner_size();
-                if size.width == 0 || size.height == 0 {
+                if self.suspended {
                     return;
                 }
                 match d.surface.get_current_texture() {
-                    Ok(frame) => g.frame(d, frame),
+                    Ok(frame) => {
+                        g.frame(d, frame);
+                        // The paused bay is static. Input, resize or expose
+                        // will request another frame when needed.
+                        if !g.view.paused {
+                            d.window.request_redraw();
+                        }
+                        if let Some(stats) = &mut self.pacing {
+                            if g.view.paused {
+                                stats.reset();
+                            } else {
+                                stats.presented(d);
+                            }
+                        }
+                    }
                     Err(wgpu::SurfaceError::OutOfMemory) => el.exit(),
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                        d.surface.configure(&d.device, &d.config)
+                        d.surface.configure(&d.device, &d.config);
+                        d.window.request_redraw();
                     }
-                    Err(e) => eprintln!("Skipped frame {e}"),
+                    Err(e) => {
+                        eprintln!("Skipped frame {e}");
+                        d.window.request_redraw();
+                    }
                 }
-                d.window.request_redraw();
             }
             _ => (),
         }
@@ -418,6 +458,9 @@ impl ApplicationHandler for App {
 }
 fn main() {
     let mut app = App {
+        pacing: std::env::args()
+            .any(|a| a == "--fps")
+            .then(bench::Pacing::default),
         benchmark: std::env::args()
             .any(|a| a == "--bench")
             .then(|| bench::Trial::new(None)),

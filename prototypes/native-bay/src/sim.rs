@@ -1,4 +1,4 @@
-use crate::model::{Block, Event, Scene};
+use crate::model::{Block, Cue, Event, Scene};
 use rapier2d::prelude::*;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_3};
 
@@ -7,6 +7,8 @@ pub const PRESS_WIDTH: f32 = 26.;
 const OPEN: f32 = 800.;
 const CLOSED: f32 = 960.;
 const WARN: u32 = 48;
+// Match app/src/main.ts: the shipped compactorStroke cue starts 910 ms before full advance.
+const STROKE_LEAD: u32 = (910 * 120 + 500) / 1000;
 const STROKE: u32 = 267; // 160px at Bay 1's 1.2px / 60Hz frame, rounded to the nearest tick
 const DT: f32 = 1. / 120.;
 const CELL: f32 = 40.;
@@ -49,8 +51,40 @@ fn advance(v: Vector<f32>) -> Vector<f32> {
     (v + vector![0., 2200. * DT]) * 0.993982
 }
 
+#[derive(Clone, Copy)]
+struct Pose {
+    handle: RigidBodyHandle,
+    x: f32,
+    y: f32,
+    angle: f32,
+}
+
+impl Pose {
+    fn read(handle: RigidBodyHandle, body: &RigidBody) -> Self {
+        Self {
+            handle,
+            x: body.translation().x,
+            y: body.translation().y,
+            angle: body.rotation().angle(),
+        }
+    }
+
+    fn interpolate(self, next: Self, alpha: f32) -> Self {
+        // Rapier wraps angles at ±π. Take the short arc across that seam.
+        let delta = next.angle - self.angle;
+        let arc = delta - std::f32::consts::TAU * (delta / std::f32::consts::TAU).round();
+        Self {
+            x: self.x + (next.x - self.x) * alpha,
+            y: self.y + (next.y - self.y) * alpha,
+            angle: self.angle + arc * alpha,
+            ..next
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Sim {
+    previous: Vec<Option<Pose>>,
     mods: [bool; 10],
     charges: [u8; 2],
     armed: bool,
@@ -273,10 +307,16 @@ impl Sim {
             dir * self.speed() * (MIN + self.power * RANGE),
         )
     }
-    pub fn toggle_bomb(&mut self) {
-        if !self.over && self.bomb.is_none() && self.charges[1] > 0 {
-            self.armed = !self.armed;
+    pub fn toggle_bomb(&mut self) -> Option<Event> {
+        if self.over || self.bomb.is_some() || self.charges[1] == 0 {
+            return None;
         }
+        self.armed = !self.armed;
+        Some(Event::Sound(if self.armed {
+            Cue::BombArm
+        } else {
+            Cue::BombDisarm
+        }))
     }
 
     pub fn bond(&mut self) -> Option<Event> {
@@ -312,7 +352,7 @@ impl Sim {
         }
         self.charges[0] -= 1;
         center /= eligible.len() as f32;
-        Some(Event::Impact(center.x, center.y))
+        Some(Event::BondBreak(center.x, center.y))
     }
 
     fn cost(&self) -> i32 {
@@ -351,8 +391,27 @@ impl Sim {
         self.reload = self.reload_ticks();
         Some(Event::Shot)
     }
+    fn ready(&self) -> bool {
+        self.reload == 0 && self.funds >= self.cost() && !self.over
+    }
     pub fn scene(&self) -> Scene {
-        let mut guide = Vec::new();
+        self.render_scene(1.)
+    }
+    pub fn render_scene(&self, alpha: f32) -> Scene {
+        // Only presentation lags by a fraction of a tick. Never blend across
+        // a recycled arena slot, a reset or the frozen end-of-run state.
+        let pose = |h: RigidBodyHandle, b: &RigidBody| {
+            let current = Pose::read(h, b);
+            if alpha < 1. && !self.over {
+                if let Some(Some(prev)) = self.previous.get(h.into_raw_parts().0 as usize) {
+                    if prev.handle == h {
+                        return prev.interpolate(current, alpha);
+                    }
+                }
+            }
+            current
+        };
+        let mut guide = Vec::with_capacity(240 / DOT_INTERVAL);
         let (mut p, mut v) = self.launch();
         for i in 0..240 {
             if p.y > 700. || p.x > 1260. {
@@ -364,23 +423,30 @@ impl Sim {
             v = advance(v + vector![self.wind() * DT, 0.]);
             p += v * DT;
         }
-        let blocks = self
-            .bodies
-            .iter()
-            .filter(|(h, b)| b.is_dynamic() && Some(*h) != self.bomb)
-            .map(|(_, b)| Block {
-                x: b.translation().x,
-                y: b.translation().y,
-                angle: b.rotation().angle(),
-                color: b.user_data as u8,
-            })
-            .collect();
+        let mut blocks = Vec::with_capacity(self.bodies.len());
+        blocks.extend(
+            self.bodies
+                .iter()
+                .filter(|(h, b)| b.is_dynamic() && Some(*h) != self.bomb)
+                .map(|(h, b)| {
+                    let p = pose(h, b);
+                    Block {
+                        x: p.x,
+                        y: p.y,
+                        angle: p.angle,
+                        color: b.user_data as u8,
+                    }
+                }),
+        );
         let mut seed = self.seed;
         Scene {
             active: self.armed as u8,
             charges: self.charges,
             mods: self.mods,
-            bomb: self.bomb.map(|h| (*self.bodies[h].translation()).into()),
+            bomb: self.bomb.map(|h| {
+                let p = pose(h, &self.bodies[h]);
+                [p.x, p.y]
+            }),
             funds: self.funds,
             target: self.target(),
             seconds: self.remaining.div_ceil(120),
@@ -392,7 +458,7 @@ impl Sim {
             lost: self.lost,
             won: !self.fixture && self.funds >= self.target(),
             queue: std::array::from_fn(|_| Self::take(&mut seed)),
-            press_x: self.bodies[self.press].translation().x + PRESS_WIDTH * 0.5,
+            press_x: pose(self.press, &self.bodies[self.press]).x + PRESS_WIDTH * 0.5,
             warning: self.tick < WARN,
             pressing: (WARN..WARN + self.stroke()).contains(&self.tick),
             blocks,
@@ -400,7 +466,7 @@ impl Sim {
             angle: self.angle,
             power: self.power,
             lines: self.lines,
-            ready: self.reload == 0 && self.funds >= self.cost() && !self.over,
+            ready: self.ready(),
             next: self.next,
             rotation: self.rotation,
             over: self.over,
@@ -411,15 +477,24 @@ impl Sim {
         if self.over {
             return events;
         }
+        let was_ready = self.ready();
         self.reload = self.reload.saturating_sub(1);
         let wind = vector![self.wind() * DT, 0.];
-        for (_, b) in self.bodies.iter_mut() {
+        for (h, b) in self.bodies.iter_mut() {
+            let slot = h.into_raw_parts().0 as usize;
+            if slot >= self.previous.len() {
+                self.previous.resize(slot + 1, None);
+            }
+            self.previous[slot] = Some(Pose::read(h, b));
             if b.is_dynamic() && !b.is_sleeping() {
                 b.set_linvel(advance(*b.linvel() + wind), false);
             }
         }
         let stroke = self.stroke();
         self.tick = (self.tick + 1) % (WARN + 2 * stroke);
+        if self.tick + STROKE_LEAD == WARN + stroke {
+            events.push(Event::Sound(Cue::PressStroke));
+        }
         let phase = self.tick.saturating_sub(WARN);
         let advance = phase.min(2 * stroke - phase) as f32 / stroke as f32;
         let face = self.open() + advance * (CLOSED - self.open());
@@ -455,17 +530,23 @@ impl Sim {
                     return false;
                 };
                 let c = b.colliders()[0];
-                if self.narrow.contact_pairs_with(c).any(|p| {
-                    let other = if p.collider1 == c {
-                        p.collider2
+                for pair in self.narrow.contact_pairs_with(c) {
+                    if !pair.has_any_active_contact {
+                        continue;
+                    }
+                    let other = if pair.collider1 == c {
+                        pair.collider2
                     } else {
-                        p.collider1
+                        pair.collider1
                     };
-                    p.has_any_active_contact
-                        && self.shapes[other]
-                            .parent()
-                            .is_none_or(|id| !group.contains(&id))
-                }) {
+                    let parent = self.shapes[other].parent();
+                    if parent.is_some_and(|id| group.contains(&id)) {
+                        continue;
+                    }
+                    // Only an airborne corner clipping the press tip gets the metallic accent.
+                    if parent == Some(self.press) && b.translation().y < PRESS_TOP + CELL * 0.5 {
+                        events.push(Event::Sound(Cue::PressHit));
+                    }
                     events.push(Event::Impact(b.translation().x, b.translation().y));
                     return false;
                 }
@@ -473,7 +554,11 @@ impl Sim {
             true
         });
         self.detonate_on_contact(&mut events);
+        let lost_before = self.lost;
         self.settle(&mut events);
+        if self.lost != lost_before {
+            events.push(Event::Sound(Cue::PieceLost));
+        }
         self.remaining = self.remaining.saturating_sub(1);
         // Keep the last shipment alive through flight and a complete press cycle.
         self.grace = if self.funds < self.cost() {
@@ -484,6 +569,23 @@ impl Sim {
         self.over = self.bodies.len() - 1 + 4 > LIMIT
             || (!self.fixture
                 && (self.grace >= 840 || self.remaining == 0 || self.funds >= self.target()));
+        if !was_ready && self.ready() {
+            events.push(Event::Sound(Cue::ReloadReady));
+        }
+        if self.over {
+            if self.funds < self.target() {
+                if self.remaining == 0 {
+                    events.push(Event::Sound(Cue::TimeUp));
+                } else if self.grace >= 840 {
+                    events.push(Event::Sound(Cue::Broke));
+                }
+            }
+        } else if self.remaining <= 20 * 120 {
+            let interval = if self.remaining <= 10 * 120 { 60 } else { 120 };
+            if self.remaining.is_multiple_of(interval) {
+                events.push(Event::Sound(Cue::TimeLow));
+            }
+        }
         events
     }
 
@@ -623,9 +725,12 @@ mod tests {
         let mut s = Sim::new(1);
         s.rotate();
         let before = s.scene();
-        s.toggle_bomb();
+        assert!(matches!(s.toggle_bomb(), Some(Event::Sound(Cue::BombArm))));
         assert_eq!(s.scene().active, 1);
-        s.toggle_bomb();
+        assert!(matches!(
+            s.toggle_bomb(),
+            Some(Event::Sound(Cue::BombDisarm))
+        ));
         assert_eq!(s.scene().active, 0);
         assert_eq!(s.scene().charges, [2, 3]);
         s.toggle_bomb();
@@ -642,6 +747,7 @@ mod tests {
         assert_eq!(after.active, 0);
         assert_eq!(after.blocks.len(), 6);
         assert_eq!(after.bomb, Some(before.guide[0]));
+        assert!(s.toggle_bomb().is_none());
         let mut blasts = 0;
         for _ in 0..300 {
             for event in s.step() {
@@ -662,7 +768,7 @@ mod tests {
         assert!(s.bond().is_none());
         assert_eq!(s.scene().charges, [2, 3]);
         let mut s = Sim::new(140);
-        assert!(s.bond().is_some());
+        assert!(matches!(s.bond(), Some(Event::BondBreak(..))));
         assert_eq!(s.scene().charges, [1, 3]);
         for _ in 0..8 {
             s.step();
@@ -671,10 +777,75 @@ mod tests {
         for _ in 0..150 {
             s.step();
         }
-        assert!(s.bond().is_some());
+        assert!(matches!(s.bond(), Some(Event::BondBreak(..))));
         assert!(s.bond().is_none());
         assert_eq!(s.scene().charges, [0, 3]);
     }
+    #[test]
+    fn reload_and_press_emit_once_at_their_deadlines() {
+        for upgraded in [false, true] {
+            let mut sim = Sim::configured(140, [upgraded; 10]);
+            sim.fire();
+            let mut cues = Vec::new();
+            for tick in 1..=WARN + 2 * sim.stroke() {
+                for event in sim.step() {
+                    if let Event::Sound(cue @ (Cue::ReloadReady | Cue::PressStroke)) = event {
+                        cues.push((tick, cue));
+                    }
+                }
+            }
+            assert_eq!(
+                cues,
+                [
+                    (sim.reload_ticks(), Cue::ReloadReady),
+                    (WARN + sim.stroke() - STROKE_LEAD, Cue::PressStroke)
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn press_tip_contact_rings_once_for_the_whole_shipment() {
+        let mut sim = Sim::empty(140);
+        let group = offsets(1, 0).map(|[x, y]| {
+            sim.spawn(
+                vector![OPEN + x, PRESS_TOP - CELL + y],
+                vector![0., 240.],
+                1,
+            )
+        });
+        sim.in_flight.push(group);
+        let hits = (0..60)
+            .flat_map(|_| sim.step())
+            .filter(|event| matches!(event, Event::Sound(Cue::PressHit)))
+            .count();
+        assert_eq!(hits, 1);
+    }
+
+    #[test]
+    fn cargo_loss_and_end_cues_follow_actual_state_changes() {
+        let mut sim = Sim::empty(140);
+        sim.spawn(vector![360., 490.], Vector::zeros(), 1);
+        sim.spawn(vector![400., 490.], Vector::zeros(), 1);
+        sim.remaining = 61;
+        assert!(matches!(
+            sim.step().as_slice(),
+            [Event::Sound(Cue::PieceLost), Event::Sound(Cue::TimeLow)]
+        ));
+        assert_eq!(sim.lost, 2);
+        for _ in 0..59 {
+            sim.step();
+        }
+        assert!(matches!(sim.step().as_slice(), [Event::Sound(Cue::TimeUp)]));
+        assert!(sim.step().is_empty());
+
+        let mut sim = Sim::new(140);
+        sim.funds = 0;
+        sim.grace = 839;
+        assert!(matches!(sim.step().as_slice(), [Event::Sound(Cue::Broke)]));
+        assert!(sim.step().is_empty());
+    }
+
     #[test]
     fn plant_displays_real_spend_queue_reload_and_income() {
         let mut s = Sim::new(140);
@@ -841,5 +1012,44 @@ mod tests {
         for (x, y) in a.blocks.iter().zip(b.blocks) {
             assert_eq!((x.color, x.x, x.y, x.angle), (y.color, y.x, y.y, y.angle));
         }
+    }
+
+    #[test]
+    fn in_between_frames_move_without_advancing_the_simulation() {
+        let mut sim = Sim::new(140);
+        sim.fire().unwrap();
+        let before = sim.scene();
+        sim.step();
+        let after = sim.scene();
+        let middle = sim.render_scene(0.5);
+        let i = before.blocks.len() - 1;
+        let dx = after.blocks[i].x - before.blocks[i].x;
+        assert!(dx > 1.);
+        assert!((middle.blocks[i].x - before.blocks[i].x - dx * 0.5).abs() < 0.001);
+        assert_eq!(sim.scene().blocks[i].x, after.blocks[i].x);
+        assert_eq!(middle.guide, after.guide);
+        assert_eq!(middle.funds, after.funds);
+    }
+
+    #[test]
+    fn a_recycled_slot_never_animates_from_deleted_cargo() {
+        let mut sim = Sim::empty(140);
+        let a = sim.spawn(vector![800., 120.], Vector::zeros(), 1);
+        sim.step();
+        sim.remove_and_wake(vec![a]);
+        let b = sim.spawn(vector![400., 120.], Vector::zeros(), 2);
+        assert_eq!(a.into_raw_parts().0, b.into_raw_parts().0);
+        assert_ne!(a, b);
+        assert_eq!(sim.render_scene(0.5).blocks[0].x, 400.);
+        let p = Pose {
+            handle: b,
+            x: 0.,
+            y: 0.,
+            angle: 3.1,
+        };
+        assert!(
+            (p.interpolate(Pose { angle: -3.1, ..p }, 0.5).angle - std::f32::consts::PI).abs()
+                < 0.001
+        );
     }
 }

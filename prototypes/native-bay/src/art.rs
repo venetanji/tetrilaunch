@@ -2,7 +2,7 @@
 mod belt;
 
 use crate::{
-    model::{Event, Scene, View},
+    model::{Beat, Event, Scene, View},
     GpuFrame,
 };
 use bytemuck::{Pod, Zeroable};
@@ -89,10 +89,29 @@ impl Batch {
     }
 }
 
+// The audio device reports whole buffers. Smooth the motion between those
+// updates, following the shortest path when the 16-beat phase wraps.
+fn follow_music(previous: Beat, target: Beat, dt: f32) -> Beat {
+    if !previous.available || !target.available {
+        return target;
+    }
+    let blend = 1. - (-dt.max(0.) / 0.085).exp();
+    let delta = target.phase - previous.phase;
+    let arc = delta - TAU * (delta / TAU).round();
+    Beat {
+        phase: (previous.phase + arc * blend).rem_euclid(TAU),
+        energy: previous.energy + (target.energy - previous.energy) * blend,
+        available: true,
+    }
+}
+
 pub struct Art {
+    sky: Beat,
     pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     batch: Batch,
+    skyline_len: usize,
+    uploaded: bool,
     bursts: Vec<(f32, Event, f32)>,
     last_time: f32,
 }
@@ -138,10 +157,18 @@ impl Art {
             multiview: None,
             cache: None,
         });
+        // The skyline is in world coordinates, so a resize only changes the
+        // viewport. Keep its instances resident at the front of both buffers.
+        let mut batch = Batch::default();
+        batch.skyline();
+        let skyline_len = batch.0.len();
         Self {
+            sky: Beat::default(),
             pipeline,
             buffer: Self::buffer(device, 2048),
-            batch: Batch::default(),
+            batch,
+            skyline_len,
+            uploaded: false,
             bursts: vec![],
             last_time: 0.,
         }
@@ -165,33 +192,35 @@ impl Art {
         if !view.fx || view.time < self.last_time {
             self.bursts.clear();
         }
+        self.sky = follow_music(self.sky, view.beat, view.time - self.last_time);
         self.last_time = view.time;
         self.bursts.retain(|(start, _, _)| view.time - *start < 0.6);
         if view.fx {
-            self.bursts
-                .extend(events.iter().take(12).map(|&e| (view.time, e, scene.angle)));
+            self.bursts.extend(
+                events
+                    .iter()
+                    .filter(|e| !matches!(e, Event::Sound(_)))
+                    .take(12)
+                    .map(|&e| (view.time, e, scene.angle)),
+            );
             self.bursts.drain(..self.bursts.len().saturating_sub(32));
         }
-        let pulse = if view.fx && view.beat.available {
-            // Show a single crest even if a slow present skipped the onset.
-            let phase = if view.beat.accent {
-                0.
-            } else {
-                view.beat.phase
-            };
-            0.55 * (1. - phase).powi(5) + 0.12 * phase.powi(6)
-        } else {
-            0.
-        };
         let b = &mut self.batch;
-        b.0.clear();
-        b.skyline(pulse);
-        b.rails(view, pulse);
+        b.0.truncate(self.skyline_len);
+        let sky = &mut b.0[0];
+        sky.style[3] = self.sky.phase;
+        sky.glyph[0] = if view.fx && self.sky.available {
+            self.sky.energy
+        } else {
+            -1.0
+        }
+        .to_bits();
+        b.rails();
         b.compactor(scene, view.fx);
         b.guide(scene);
         b.belt(scene);
-        b.cannon(scene, pulse);
-        b.banner(pulse);
+        b.cannon(scene);
+        b.banner();
         for block in &scene.blocks {
             b.tile(
                 block.x,
@@ -207,7 +236,7 @@ impl Art {
         for &(start, event, angle) in &self.bursts {
             b.burst(event, view.time - start, angle);
         }
-        b.plant(scene, pulse);
+        b.plant(scene);
         b.rack(scene);
         if let Some(draft) = view.draft {
             b.setup(draft);
@@ -217,8 +246,19 @@ impl Art {
         let bytes = bytemuck::cast_slice(&b.0);
         if bytes.len() as u64 > self.buffer.size() {
             self.buffer = Self::buffer(gpu.device, b.0.len().next_power_of_two());
+            self.uploaded = false;
         }
-        gpu.queue.write_buffer(&self.buffer, 0, bytes);
+        if self.uploaded {
+            // Only the sky's beat value and the dynamic suffix can change.
+            let offset = self.skyline_len * size_of::<Shape>();
+            gpu.queue
+                .write_buffer(&self.buffer, 0, &bytes[..size_of::<Shape>()]);
+            gpu.queue
+                .write_buffer(&self.buffer, offset as u64, &bytes[offset..]);
+        } else {
+            gpu.queue.write_buffer(&self.buffer, 0, bytes);
+            self.uploaded = true;
+        }
         let mut pass = gpu.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Bay"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -242,8 +282,8 @@ impl Art {
 }
 
 impl Batch {
-    fn skyline(&mut self, pulse: f32) {
-        self.shape([640., 360., 1280., 720.], 0, 1.).style[3] = pulse;
+    fn skyline(&mut self) {
+        self.shape([640., 360., 1280., 720.], 0, 1.);
         for i in 1..96 {
             let x = (i * 349 % 1280) as f32;
             let y = (i * i * 31 % 301) as f32;
@@ -287,7 +327,7 @@ impl Batch {
         }
     }
 
-    fn rails(&mut self, v: &View, pulse: f32) {
+    fn rails(&mut self) {
         self.shape([1120., 536., 320., 368.], NAVY, 0.).color[3] = 177;
         for i in 0..9 {
             self.rect(960. + 40. * i as f32, 540., 1., 360., 0x243450);
@@ -296,7 +336,6 @@ impl Batch {
         for i in 0..8 {
             let x = 980. + 40. * i as f32;
             self.rect(x, 717., 34., 5., COOL);
-            self.light([x, 717., 65., 94.], COOL, pulse * 0.32);
             for dir in [-1., 1.] {
                 self.rod([x + dir * 6., 687.], [x, 693.], 2., 0x377588);
             }
@@ -304,43 +343,20 @@ impl Batch {
         for i in 0..18 {
             self.rect(959., 370. + i as f32 * 20., 2., 10., 0x5ca7b4);
         }
-        let chase = if v.fx && v.beat.available {
-            v.beat.phase
-        } else {
-            0.
-        };
+        // Keep the frame still. Motion belongs behind the aiming guide.
         for i in 0..32 {
-            let x = i as f32 * 40. + 20.;
-            let step = (x - 640.).abs() / 640.;
-            let a = if v.fx && v.beat.available {
-                (1. - (step - chase).abs() * 6.).max(0.)
-            } else {
-                0.
-            };
             self.rect(
-                x,
+                i as f32 * 40. + 20.,
                 5.,
                 34.,
-                4.,
-                if a > 0.5 && v.beat.index.is_multiple_of(4) {
-                    WHITE
-                } else if i < 16 {
-                    COOL
-                } else {
-                    HOT
-                },
-            );
-            self.light(
-                [x, 6., 100., 85.],
-                if i < 16 { COOL } else { HOT },
-                a * 0.15 + pulse * 0.17,
+                2.,
+                if i < 16 { 0x28566b } else { 0x703948 },
             );
         }
-        for (x, color) in [(4., COOL), (1276., HOT)] {
+        for (x, color) in [(4., 0x28566b), (1276., 0x703948)] {
             for i in 0..15 {
                 let y = i as f32 * 40. + 36.;
-                self.rect(x, y, 4., 28., if i % 4 == 0 { color } else { STEEL });
-                self.light([x, y, 115., 80.], color, pulse * 0.35);
+                self.rect(x, y, 2., 28., if i % 4 == 0 { color } else { STEEL });
             }
         }
     }
@@ -421,7 +437,7 @@ impl Batch {
         }
     }
 
-    fn cannon(&mut self, s: &Scene, pulse: f32) {
+    fn cannon(&mut self, s: &Scene) {
         let color = if s.active == 1 {
             0xff2454
         } else {
@@ -445,7 +461,7 @@ impl Batch {
 
         let at = |a: f32, r: f32| [150. + a.cos() * r, 288. + a.sin() * r];
         let dir = |r| at(s.angle, r);
-        self.light([150., 288., 184., 184.], color, 0.12 + pulse * 0.24);
+        self.light([150., 288., 184., 184.], color, 0.12);
         for (width, paint) in [(34., NAVY), (28., IRON), (20., RECESS)] {
             self.rod(dir(0.), dir(88.), width, paint);
         }
@@ -487,7 +503,7 @@ impl Batch {
         }
     }
 
-    fn banner(&mut self, pulse: f32) {
+    fn banner(&mut self) {
         self.rect(598., 23., 296., 34., EDGE);
         self.rect(598., 23., 292., 30., 0x090916);
         self.rect(496., 23., 62., 17., EDGE);
@@ -506,7 +522,7 @@ impl Batch {
                 if i == 0 { 0xffb400 } else { RECESS },
             );
         }
-        self.light([626., 23., 29., 21.], 0xffb400, 0.2 + 0.32 * pulse);
+        self.light([626., 23., 29., 21.], 0xffb400, 0.2);
     }
 
     fn overlay(&mut self, s: &Scene, v: &View) {
@@ -564,7 +580,7 @@ impl Batch {
         self.text(640. - 11. * action.len() as f32, 477., 22., accent, action);
     }
 
-    fn plant(&mut self, s: &Scene, pulse: f32) {
+    fn plant(&mut self, s: &Scene) {
         // Stepped crest. Use the same casing around the raised power strip and
         // main readouts; the two rows below the ladder belong to the run rack.
         self.rect(301., 542., 578., 326., 0x19192c);
@@ -580,9 +596,6 @@ impl Batch {
                     0x1e1f35
                 };
                 self.rect(x, y, 9., 5. + (i * 7 % 5) as f32, c);
-                if i % 9 == 1 {
-                    self.light([x, y, 35., 18.], CYAN, pulse * 0.12);
-                }
             }
         }
         for x in [17., 585.] {
@@ -717,7 +730,8 @@ impl Batch {
     fn burst(&mut self, event: Event, age: f32, angle: f32) {
         let (x, y, color, n) = match event {
             Event::Shot => (150. + angle.cos() * 90., 288. + angle.sin() * 90., HOT, 10),
-            Event::Impact(x, y) => (x, y, WHITE, 9),
+            Event::Impact(x, y) | Event::BondBreak(x, y) => (x, y, WHITE, 9),
+            Event::Sound(_) => return,
             Event::Blast(x, y) => {
                 self.circle(x, y, 24. + 170. * age, 6. * (1. - age / 0.6), HOT);
                 self.light([x, y, 310., 310.], HOT, (1. - age / 0.6) * 0.44);
@@ -725,8 +739,8 @@ impl Batch {
             }
             Event::Clear(y) => {
                 let flash = (1. - age * 4.).max(0.);
-                self.light([1120., y, 750., 230.], COOL, flash * 0.82);
-                self.rect(1120., y, 320., 24. * flash, WHITE);
+                self.light([1120., y, 750., 230.], COOL, flash * 0.35);
+                self.rect(1120., y, 320., 10. * flash, COOL);
                 self.rect(1120., y - age * 130., 320., 4. * flash, COOL);
                 self.text(1056., y - 46. - age * 85., 20., WHITE, "+1 ROW");
                 (1120., y, COOL, 36)
@@ -757,4 +771,23 @@ impl Batch {
             .style = [0., a.cos(), a.sin(), 0.];
         }
     }
+}
+
+#[test]
+fn sky_eases_across_phase_wrap_and_stops_on_pause() {
+    let prev = Beat {
+        phase: TAU - 0.1,
+        energy: 0.,
+        available: true,
+    };
+    let next = Beat {
+        phase: 0.1,
+        energy: 1.,
+        available: true,
+    };
+    let sky = follow_music(prev, next, 1. / 144.);
+    assert!(sky.phase > prev.phase && sky.phase < TAU);
+    assert!(sky.energy > 0. && sky.energy < 0.1);
+    assert_eq!(follow_music(sky, next, 0.).phase, sky.phase);
+    assert!(!follow_music(sky, Beat::default(), 0.1).available);
 }

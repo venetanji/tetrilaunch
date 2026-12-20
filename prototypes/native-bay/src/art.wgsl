@@ -26,21 +26,40 @@ fn linear(c: vec3f) -> vec3f {
     return c * (c * (c * 0.305306 + 0.682171) + 0.012523);
 }
 
-fn dusk(p: vec2f, beat: f32) -> vec3f {
+// Long overlapping sine waves. The surface spanned by each crest fades
+// upwards, leaving the bright dots of the prediction line unobstructed.
+fn ribbon(d: f32, width: f32) -> f32 {
+    let body = max(0.0, 1.0 - abs(d / select(width, 14.0, d > 0.0)));
+    let rim = 1.0 - smoothstep(0.0f, 2.0f, abs(d));
+    return body * body * 0.64 + rim * 0.36;
+}
+
+fn dusk(p: vec2f, phase: f32, level: f32) -> vec3f {
+    let energy = max(0.0, level);
     let glow = length((p - vec2f(688,437)) / vec2f(718,455));
     let g = max(0.0, 1.0 - glow);
     let base = mix(vec3f(0.032,0.055,0.119), vec3f(0.18,0.14,0.35), g);
     var c = mix(base, vec3f(0.83,0.26,0.42), g*g*g);
-    let sun = p - vec2f(688,420);
+    if level >= 0.0 && p.y < 430.0 {
+        let x = p.x * 0.007;
+        let sway = sin(x * 0.55 - phase);
+        let height = 24.0 + 47.0 * energy;
+        let far = 204.0 + height * sin(x + phase) + 34.0 * sway;
+        let near = 233.0 + height * sin(x * 1.34 - phase) - 24.0 * sway;
+        let middle = 246.0 + height * sin(x * 0.86 + 2.0 * phase) + 18.0 * sway;
+        let cool = mix(vec3f(0.02,0.28,0.39), vec3f(0.37,0.14,0.55), energy);
+        let warm = mix(vec3f(0.19,0.09,0.4), vec3f(0.62,0.12,0.29), energy);
+        let sky = cool * ribbon(p.y - far, 102.0) + warm * ribbon(p.y - near, 118.0)
+                + mix(cool, warm, 0.42) * ribbon(p.y - middle, 64.0) * 0.68;
+        c += sky * (0.50 + energy * 0.28);
+    }
+    let sun = p - vec2f(688,420.0 - energy * 23.0);
     let r = length(sun);
     let stripe = fract(sun.y / 13.0);
     let t = smoothstep(-132.0f,35.0f,sun.y);
     let disk = (1.0 - smoothstep(128.0f,129.0f,r)) * smoothstep(t*t*0.86-0.09,t*t*0.86,stripe);
     c = mix(c, mix(vec3f(1,0.66,0.39),vec3f(0.9,0.23,0.43), t), disk * 0.82);
-    c += vec3f(0.20,0.075,0.025) * max(0.0, 1.0 - abs(r - 129) / 80) * (0.55 + beat);
-    let edge = min(min(p.x,1280-p.x),min(p.y,720-p.y));
-    let wash = max(0.0,1.0 - edge / 168);
-    c += vec3f(0.015,0.145,0.20) * wash * wash * beat;
+    c += vec3f(0.20,0.075,0.025) * max(0.0, 1.0 - abs(r - 129) / 80) * (0.55 + energy * 0.55);
     return c;
 }
 
@@ -52,7 +71,7 @@ fn fs(v: Varyings) -> @location(0) vec4f {
     var c = v.ink.rgb;
     var a = v.ink.a;
     switch style {
-        case 1: { c = dusk(p + half, v.style.w); }
+        case 1: { c = dusk(p + half, v.style.w, bitcast<f32>(v.glyph.x)); }
         case 2: {
             let d = length(p) - half.x;
             let width = v.style.w;
