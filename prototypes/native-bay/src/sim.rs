@@ -218,6 +218,10 @@ pub struct Sim {
     lost: u32,
     remaining: u32,
     grace: u32,
+    broke_since: Option<u32>,
+    overtime_since: Option<u32>,
+    last_full_advance: u32,
+    last_clear: u32,
     fixture: bool,
     over: bool,
 }
@@ -249,7 +253,7 @@ impl Weather {
 
     fn advance(&mut self, elapsed: u32) {
         // game.ts advances its seeded wind once per 60 Hz step.
-        if self.max == 0. || elapsed % 2 != 0 {
+        if self.max == 0. || !elapsed.is_multiple_of(2) {
             return;
         }
         let gust = self.max * 0.015;
@@ -632,6 +636,7 @@ impl Sim {
         self.since_shot >= self.reload_ticks()
             && self.funds >= self.cost()
             && !self.over
+            && self.overtime_since.is_none()
             && self.bodies.len() - 1 + 4 <= LIMIT
     }
     pub fn scene(&self) -> Scene {
@@ -737,6 +742,7 @@ impl Sim {
             ready: self.ready(),
             next: self.next,
             rotation: self.rotation,
+            settling: self.overtime_since.is_some() && !self.over,
             over: self.over,
         }
     }
@@ -837,38 +843,94 @@ impl Sim {
         self.fracture(face, &mut events);
         self.detonate_on_contact(&mut events);
         let lost_before = self.lost;
+        let lines_before = self.lines;
         self.settle(&mut events);
         if self.lost != lost_before {
             events.push(Event::Sound(Cue::PieceLost));
         }
         self.remaining = self.remaining.saturating_sub(1);
-        // Keep the last shipment alive through flight and a complete press cycle.
-        self.grace = if self.funds < self.cost() {
-            self.grace + 1
+        if self.config.is_some() {
+            if self.tick == stroke {
+                self.last_full_advance = self.elapsed;
+            }
+            if self.lines != lines_before {
+                self.last_clear = self.elapsed;
+            }
+            self.over = self.campaign_finished(&mut events);
         } else {
-            0
-        };
-        self.over = self.bodies.len() - 1 + 4 > LIMIT
-            || (!self.fixture
-                && (self.grace >= 840 || self.remaining == 0 || self.funds >= self.target()));
-        if !was_ready && self.ready() {
-            events.push(Event::Sound(Cue::ReloadReady));
-        }
-        if self.over {
-            if self.funds < self.target() {
+            self.grace = if self.funds < self.cost() {
+                self.grace + 1
+            } else {
+                0
+            };
+            self.over = self.bodies.len() - 1 + 4 > LIMIT
+                || (!self.fixture
+                    && (self.grace >= 840 || self.remaining == 0 || self.funds >= self.target()));
+            if self.over && self.funds < self.target() {
                 if self.remaining == 0 {
                     events.push(Event::Sound(Cue::TimeUp));
                 } else if self.grace >= 840 {
                     events.push(Event::Sound(Cue::Broke));
                 }
             }
-        } else if self.remaining <= 20 * 120 {
+        }
+        if !was_ready && self.ready() {
+            events.push(Event::Sound(Cue::ReloadReady));
+        }
+        if !self.over && (1..=20 * 120).contains(&self.remaining) {
             let interval = if self.remaining <= 10 * 120 { 60 } else { 120 };
             if self.remaining.is_multiple_of(interval) {
                 events.push(Event::Sound(Cue::TimeLow));
             }
         }
         events
+    }
+
+    fn cargo_at_rest(&self) -> bool {
+        // game.ts isAtRest compares against 2.5 px per 60 Hz frame.
+        self.bodies
+            .iter()
+            .all(|(_, b)| !b.is_dynamic() || b.linvel().norm_squared() < 150. * 150.)
+    }
+
+    fn campaign_finished(&mut self, events: &mut Vec<Event>) -> bool {
+        if self.funds >= self.target() || self.bodies.len() - 1 + 4 > LIMIT {
+            return true;
+        }
+
+        let cycle = 2 * self.stroke();
+        const BACKSTOP: u32 = 30 * 120;
+        const BROKE_CUE_TICKS: u32 = 9600 * 120 / 1000;
+        const TIME_UP_CUE_TICKS: u32 = 12 * 120;
+        if self.funds >= self.cost() {
+            self.broke_since = None;
+        } else if let Some(start) = self.broke_since {
+            // The 9.6s cue and one round trip plus two seconds are both floors.
+            // Motion after latching cannot reset the countdown.
+            let elapsed = self.elapsed - start;
+            let floor = (cycle + 2 * 120).clamp(BROKE_CUE_TICKS, BACKSTOP);
+            if elapsed > floor && (self.last_full_advance > start || elapsed > BACKSTOP) {
+                return true;
+            }
+        } else if self.cargo_at_rest() {
+            self.broke_since = Some(self.elapsed);
+            events.push(Event::Sound(Cue::Broke));
+        }
+
+        if self.remaining > 0 {
+            return false;
+        }
+        let start = *self.overtime_since.get_or_insert_with(|| {
+            events.push(Event::Sound(Cue::TimeUp));
+            self.elapsed
+        });
+        let elapsed = self.elapsed - start;
+        // A full advance after the last payout must find a resting field.
+        // Keep the window open through the 12s cue, with the web game's
+        // six-cycle backstop for a pile which never settles.
+        elapsed >= TIME_UP_CUE_TICKS
+            && (elapsed > (6 * cycle).min(BACKSTOP)
+                || (self.last_full_advance > start.max(self.last_clear) && self.cargo_at_rest()))
     }
 
     fn fracture(&mut self, face: f32, events: &mut Vec<Event>) {
@@ -1047,6 +1109,107 @@ impl Sim {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn campaign_clock_keeps_the_last_paid_shipment_in_play() {
+        let cfg = crate::rules::derive(1, 1, 0, 0, 0);
+        let mut sim = Sim::from_config(140, &cfg);
+        for col in 0..6 {
+            sim.spawn(vector![1260. - CELL * col as f32, 700.], Vector::zeros(), 1);
+        }
+        sim.next = 1;
+        sim.funds = cfg.target - 1;
+        sim.remaining = 1;
+        sim.fire().unwrap();
+        // Pose the paid shipment just above the two vacant slots, still falling
+        // when the last tick of the clock elapses.
+        for (h, [dx, dy]) in sim.in_flight[0].into_iter().zip(offsets(1, 0)) {
+            sim.bodies[h].set_translation(vector![1000. + dx, 640. + dy], true);
+            sim.bodies[h].set_linvel(vector![0., 250.], true);
+        }
+        let events = sim.step();
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, Event::Sound(Cue::TimeUp))));
+        assert!(sim.scene().settling);
+        for _ in 0..800 {
+            assert!(sim.fire().is_none());
+            sim.step();
+            if sim.over {
+                break;
+            }
+        }
+        assert!(sim.scene().won);
+        assert!(!sim.scene().settling);
+    }
+
+    #[test]
+    fn campaign_broke_waits_for_motion_and_allows_recovery() {
+        let cfg = crate::rules::derive(1, 1, 0, 0, 0);
+        let mut sim = Sim::from_config(140, &cfg);
+        sim.funds = cfg.cost;
+        sim.fire().unwrap();
+        assert!(!sim
+            .step()
+            .iter()
+            .any(|e| matches!(e, Event::Sound(Cue::Broke))));
+        let mut latched = false;
+        for _ in 0..1000 {
+            if sim
+                .step()
+                .iter()
+                .any(|e| matches!(e, Event::Sound(Cue::Broke)))
+            {
+                latched = true;
+                break;
+            }
+        }
+        assert!(latched && !sim.over);
+        for col in 0..8 {
+            sim.spawn(vector![1260. - CELL * col as f32, 700.], Vector::zeros(), 1);
+        }
+        for _ in 0..2400 {
+            sim.step();
+        }
+        assert!(sim.ready());
+    }
+
+    #[test]
+    fn campaign_broke_requires_a_new_press_or_the_backstop() {
+        let mut sim = Sim::from_config(140, &crate::rules::derive(1, 1, 0, 0, 0));
+        sim.funds = 0;
+        sim.elapsed = 100;
+        sim.last_full_advance = sim.elapsed;
+        let mut events = Vec::new();
+        assert!(!sim.campaign_finished(&mut events));
+        sim.elapsed += 1200;
+        assert!(!sim.campaign_finished(&mut events));
+        sim.last_full_advance = sim.elapsed;
+        assert!(sim.campaign_finished(&mut events));
+        sim.last_full_advance = 100;
+        sim.elapsed = 100 + 30 * 120 + 1;
+        assert!(sim.campaign_finished(&mut events));
+        assert!(matches!(events.as_slice(), [Event::Sound(Cue::Broke)]));
+    }
+
+    #[test]
+    fn campaign_overtime_on_an_empty_bay_has_one_cue_and_a_verdict() {
+        let cfg = crate::rules::derive(1, 1, 0, 0, 0);
+        let mut sim = Sim::from_config(140, &cfg);
+        sim.remaining = 1;
+        let mut time_up = 0;
+        for _ in 0..12 * 120 {
+            time_up += sim
+                .step()
+                .iter()
+                .filter(|e| matches!(e, Event::Sound(Cue::TimeUp)))
+                .count();
+            assert!(!sim.over && !sim.ready());
+        }
+        sim.step();
+        assert!(sim.over && !sim.scene().won);
+        assert_eq!(time_up, 1);
+    }
+
     #[test]
     fn campaign_gusts_follow_the_preview_without_dealing_extra_shipments() {
         let cfg = crate::rules::derive(4, 1, 0, 0, 0);
