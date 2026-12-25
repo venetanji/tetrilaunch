@@ -97,10 +97,12 @@ fn a_direct_assist_takes_the_tie_but_an_ordinary_slot_does_not() {
     s.cargo[cube.into_raw_parts().0 as usize] = Cargo {
         shipment: 1,
         landed: Some(70),
+        ..Default::default()
     };
     s.cargo[help.into_raw_parts().0 as usize] = Cargo {
         shipment: 2,
         landed: Some(105),
+        ..Default::default()
     };
     assert_eq!(s.grade(&[Some(cube), Some(help)]), ("GOOD", 120));
     assert_eq!(s.grade(&[Some(cube)]), ("EXCELLENT", 150));

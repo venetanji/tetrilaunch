@@ -175,7 +175,7 @@ impl Event {
             Self::Impact(..) => Cue::Impact,
             Self::Snap(..) => Cue::Snap,
             Self::Overload(_) => Cue::Overload,
-            Self::Blast(..) => Cue::Explosion,
+            Self::Blast(..) | Self::Volatile(..) => Cue::Explosion,
             Self::Clear { .. } => Cue::LineClear,
             Self::BondBreak(..) => Cue::BondBreak,
             Self::Sound(cue) => cue,

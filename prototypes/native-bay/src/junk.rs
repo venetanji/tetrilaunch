@@ -1,5 +1,15 @@
-use super::{Batch, GOLD, IRON, NAVY, STEEL, WHITE};
+use super::{Batch, WHITE};
+use crate::model::{Block, Item};
+use crate::sim::{cells, centroid, CELL};
+use std::f32::consts::FRAC_PI_2;
 use wgpu::util::DeviceExt;
+
+const CARGO_Y: u32 = 600 + 360 * 9;
+const CARGO_HEIGHT: u32 = 768;
+const TEXELS: u32 = 24;
+// Left edge in cells, indexed by the native I O T S Z J L order. Both
+// halves use the same layout, intact above and exposed edges below.
+const LEFT: [u32; 7] = [2, 0, 6, 15, 18, 9, 12];
 
 fn decode() -> Vec<u8> {
     let bytes = include_bytes!("../assets/scrapyard.png");
@@ -55,6 +65,23 @@ fn decode() -> Vec<u8> {
         (frame.width, frame.height, frame.color_type),
         (640, 3240, png::ColorType::Rgba)
     );
+    let mut reader = png::Decoder::new(std::io::Cursor::new(include_bytes!("../assets/cargo.png")))
+        .read_info()
+        .unwrap();
+    let mut cargo = vec![0; 504 * CARGO_HEIGHT as usize * 4];
+    let frame = reader.next_frame(&mut cargo).unwrap();
+    assert_eq!(
+        (frame.width, frame.height, frame.color_type),
+        (504, CARGO_HEIGHT, png::ColorType::Rgba)
+    );
+    rgba.resize((640 * (CARGO_Y + CARGO_HEIGHT) * 4) as usize, 0);
+    for (row, dst) in cargo.as_chunks::<{ 504 * 4 }>().0.iter().zip(
+        rgba[640 * CARGO_Y as usize * 4..]
+            .as_chunks_mut::<{ 640 * 4 }>()
+            .0,
+    ) {
+        dst[..row.len()].copy_from_slice(row);
+    }
     rgba
 }
 
@@ -79,7 +106,7 @@ pub(super) fn atlas(
             label: Some("Scrapyard"),
             size: wgpu::Extent3d {
                 width: 640,
-                height: 600 + 360 * 9,
+                height: CARGO_Y + CARGO_HEIGHT,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -117,75 +144,123 @@ impl Batch {
     pub(super) fn preview(
         &mut self,
         shape: u8,
-        serial: u32,
+        finish: u8,
         rotation: u8,
         pos: [f32; 2],
         size: f32,
     ) {
-        let items = crate::model::shipment(shape, serial);
-        let offsets = crate::sim::offsets(shape, rotation);
-        let points = offsets.map(|[x, y]| [pos[0] + x * size / 40., pos[1] + y * size / 40.]);
-        for ([x, y], item) in points.into_iter().zip(items) {
-            self.tile(x, y, size, item, 0.);
-        }
-        for (i, j) in crate::sim::seams(&offsets) {
-            self.clamp([points[i], points[j]], size);
-        }
+        self.whole(
+            shape,
+            finish,
+            pos,
+            size,
+            rotation as f32 * FRAC_PI_2,
+            centroid(shape),
+        );
     }
 
-    // A short steel fishplate and two brass rivets turn with the seam.
-    // Use plain rotated quads here so small previews get no machinery padding.
-    pub(super) fn clamp(&mut self, [[x, y], [u, v]]: [[f32; 2]; 2], size: f32) {
-        let (dx, dy) = (u - x, v - y);
-        let len = dx.hypot(dy).max(0.01);
-        let (cx, cy) = ((x + u) * 0.5, (y + v) * 0.5);
-        let (c, s) = (dx / len, dy / len);
-        for (w, h, color) in [(0.46, 0.20, NAVY), (0.39, 0.14, IRON), (0.30, 0.09, STEEL)] {
-            self.shape([cx, cy, size * w, size * h], color, 0.).style = [0., c, s, 0.];
-        }
-        let pin = (size * 0.08).max(2.);
-        for sign in [-1., 1.] {
-            let d = size * 0.125 * sign;
-            self.rect(cx + c * d, cy + s * d, pin, pin, GOLD);
+    fn whole(
+        &mut self,
+        shape: u8,
+        finish: u8,
+        center: [f32; 2],
+        size: f32,
+        angle: f32,
+        pivot: [f32; 2],
+    ) {
+        let cells = cells(shape);
+        let [w, h] = cells.iter().fold([1u32, 1u32], |[w, h], p| {
+            [w.max(p[0] as u32 + 1), h.max(p[1] as u32 + 1)]
+        });
+        // Pivot coordinates are cell centers. The preview follows the
+        // launch centroid, but live cargo follows its first physical body.
+        let dx = ((w - 1) as f32 * 0.5 - pivot[0]) * size;
+        let dy = ((h - 1) as f32 * 0.5 - pivot[1]) * size;
+        let (s, c) = angle.sin_cos();
+        self.sprite(
+            [
+                center[0] + dx * c - dy * s,
+                center[1] + dx * s + dy * c,
+                size * w as f32,
+                size * h as f32,
+            ],
+            [
+                LEFT[shape as usize] * TEXELS,
+                CARGO_Y + 2 * finish as u32 * TEXELS,
+                w * TEXELS,
+                h * TEXELS,
+            ],
+            angle,
+        );
+    }
+
+    pub(super) fn cargo(&mut self, b: &Block) {
+        match b.item {
+            Item::Scrap(id) => self.tile(b.x, b.y, CELL, id, b.angle),
+            Item::Cargo {
+                cell,
+                turn,
+                finish,
+                linked,
+                intact,
+            } => {
+                // Quarter turns move the launch offsets, not the Rapier body axes.
+                let angle = b.angle + turn as f32 * FRAC_PI_2;
+                if intact {
+                    // One stamp until a real joint is lost. Anchor to the
+                    // same interpolated corner even when the arena reuses slots.
+                    if cell == 0 {
+                        self.whole(b.color, finish, [b.x, b.y], CELL, angle, cells(b.color)[0]);
+                    }
+                    return;
+                }
+                let [x, y] = cells(b.color)[cell as usize];
+                let u = (LEFT[b.color as usize] + x as u32) * TEXELS;
+                let v = CARGO_Y + (finish as u32 * 2 + y as u32) * TEXELS;
+                self.sprite([b.x, b.y, CELL, CELL], [u, v, TEXELS, TEXELS], angle);
+                self.0.last_mut().unwrap().style[3] = exposed(b.color, cell, linked) as f32;
+            }
         }
     }
 }
 
-#[test]
-fn five_loads_per_shape_cover_the_sheet_and_survive_rotation() {
-    let pixels = decode();
-    for shape in 0..7 {
-        let mut seen = std::collections::HashSet::new();
-        for serial in 0..5 {
-            let mut b = Batch::default();
-            let items = crate::model::shipment(shape, serial);
-            for id in items {
-                assert!(id < 20 && seen.insert(id));
-                let [x, y] = item_origin(id).map(|coord| coord as usize);
-                let opaque = (y..y + 24)
-                    .map(|row| {
-                        pixels[4 * (row * 640 + x)..4 * (row * 640 + x + 24)]
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .filter(|p| p[3] == 255)
-                            .count()
-                    })
-                    .sum::<usize>();
-                assert!(opaque > 240, "empty salvage tile {id}");
-            }
-            for rot in 0..4 {
-                b.0.clear();
-                b.preview(shape, serial, rot, [150., 288.], 16.);
-                for (face, id) in b.0.iter().take(4).zip(items) {
-                    let mut pile = Batch::default();
-                    pile.tile(1200., 700., 40., id, 0.8);
-                    assert_eq!(face.glyph, pile.0[0].glyph);
-                }
-                let joins = if shape == 1 { 4 } else { 3 };
-                assert_eq!(b.0.len(), 4 + 5 * joins);
-            }
+// Bits in texture space, before either rotation. A missing neighbor after
+// a row clear exposes exactly the same edge as a severed joint.
+fn exposed(shape: u8, cell: u8, linked: u8) -> u8 {
+    let cells = cells(shape);
+    let [x, y] = cells[cell as usize];
+    let mut mask = 0;
+    for (i, [a, b]) in cells.into_iter().enumerate() {
+        if linked & (1 << i) != 0 {
+            continue;
         }
+        mask |= match (a - x, b - y) {
+            (-1., 0.) => 1,
+            (1., 0.) => 2,
+            (0., -1.) => 4,
+            (0., 1.) => 8,
+            _ => 0,
+        };
+    }
+    mask
+}
+
+#[test]
+fn all_salvage_tiles_remain_available_for_the_yard() {
+    let pixels = decode();
+    for id in 0..20 {
+        let [x, y] = item_origin(id).map(|v| v as usize);
+        let opaque = (y..y + 24)
+            .map(|row| {
+                pixels[4 * (row * 640 + x)..4 * (row * 640 + x + 24)]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| p[3] == 255)
+                    .count()
+            })
+            .sum::<usize>();
+        assert!(opaque > 240, "empty salvage tile {id}");
     }
 }
 
@@ -213,7 +288,7 @@ fn cutouts_keep_dark_ink_along_transparency() {
 #[test]
 fn every_factory_pose_is_present_in_the_gameplay_texture() {
     let pixels = decode();
-    assert_eq!(pixels.len(), 640 * (456 + 3 * 48 + 360 * 9) * 4);
+    assert_eq!(pixels.len(), 640 * (CARGO_Y + CARGO_HEIGHT) as usize * 4);
     for row in 0..3 {
         for col in 0..12 {
             let mut ink = 0;
@@ -225,4 +300,77 @@ fn every_factory_pose_is_present_in_the_gameplay_texture() {
             assert!(ink > 100, "empty factory pose {col}, {row}");
         }
     }
+}
+
+#[test]
+fn preview_is_one_continuous_object_at_every_turn() {
+    let pixels = decode();
+    for shape in 0..7 {
+        for finish in 0..crate::model::FINISHES.len() as u8 {
+            for turn in 0..4 {
+                let mut batch = Batch::default();
+                batch.preview(shape, finish, turn, [150., 288.], CELL);
+                assert_eq!(batch.0.len(), 1);
+                let preview = batch.0[0];
+                let [x, y, w, h] = preview.rect;
+                let [_, c, s, _] = preview.style;
+                let mut live = Batch::default();
+                for (i, [dx, dy]) in crate::sim::offsets(shape, turn).into_iter().enumerate() {
+                    let [a, b] = cells(shape)[i];
+                    let rx = (a + 0.5) * CELL - w * 0.5;
+                    let ry = (b + 0.5) * CELL - h * 0.5;
+                    assert!((x + rx * c - ry * s - (150. + dx)).abs() < 0.001);
+                    assert!((y + rx * s + ry * c - (288. + dy)).abs() < 0.001);
+                    let mut block = Block {
+                        slow: false,
+                        x: 150. + dx,
+                        y: 288. + dy,
+                        angle: 0.,
+                        color: shape,
+                        item: Item::Cargo {
+                            cell: i as u8,
+                            turn,
+                            finish,
+                            linked: 0,
+                            intact: true,
+                        },
+                    };
+                    live.cargo(&block);
+                    if let Item::Cargo { intact, .. } = &mut block.item {
+                        *intact = false;
+                    }
+                    let mut fragment = Batch::default();
+                    fragment.cargo(&block);
+                    let u = (preview.glyph[0] & 65535) + a as u32 * TEXELS;
+                    let v = (preview.glyph[0] >> 16) + b as u32 * TEXELS;
+                    assert_eq!(fragment.0[0].glyph[0], u | (v << 16));
+                    for row in [v, v + CARGO_HEIGHT / 2] {
+                        let ink = (row..row + TEXELS)
+                            .flat_map(|y| (u..u + TEXELS).map(move |x| (640 * y + x) as usize))
+                            .filter(|p| pixels[p * 4 + 3] > 0)
+                            .count();
+                        assert!(ink > 100, "shape {shape}, finish {finish}, cell {i}");
+                    }
+                }
+                assert_eq!(live.0.len(), 1);
+                assert_eq!(live.0[0].glyph, preview.glyph);
+                for (a, b) in live.0[0].rect.into_iter().zip(preview.rect) {
+                    assert!((a - b).abs() < 0.001);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn one_torn_tv_seam_damages_only_the_two_facing_edges() {
+    // Top left and right lose their shared edge. The other three remain.
+    assert_eq!(
+        [4, 8, 9, 6]
+            .into_iter()
+            .enumerate()
+            .map(|(i, linked)| exposed(1, i as u8, linked))
+            .collect::<Vec<_>>(),
+        [2, 1, 0, 0]
+    );
 }

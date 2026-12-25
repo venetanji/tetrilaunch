@@ -64,7 +64,7 @@ impl Batch {
         for (i, &shape) in scene.queue[..2].iter().enumerate() {
             let y = 185. - i as f32 * 60.;
             self.rect(61., y, 92., 54., NAVY);
-            self.preview(shape, scene.serial + i as u32 + 1, 0, [61., y], 21.);
+            self.preview(shape, scene.finish, 0, [61., y], 21.);
         }
         for x in [52., 61., 70.] {
             self.rect(x, 155., 6., 2., IRON);
@@ -73,6 +73,12 @@ impl Batch {
     }
 
     pub(super) fn rack(&mut self, s: &Scene, campaign: bool, hovered: Option<usize>) {
+        if !campaign {
+            self.casing(61., 29., 110., 44.);
+            self.condensed(23., 16., 11., 12., GOLD, "C CARGO");
+            let label = crate::model::FINISHES[s.finish as usize];
+            self.condensed(61. - label.len() as f32 * 5., 30., 10., 12., WHITE, label);
+        }
         let y = RACK_Y;
         self.rect(300., y, 534., 54., NAVY);
         self.rect(300., y + 1., 530., 48., RECESS);

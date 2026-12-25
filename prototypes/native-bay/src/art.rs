@@ -279,10 +279,7 @@ impl Art {
         b.belt(scene);
         b.cannon(scene);
         for block in &scene.blocks {
-            b.tile(block.x, block.y, 40., block.item, block.angle);
-        }
-        for joint in &scene.joints {
-            b.clamp(*joint, 40.);
+            b.cargo(block);
         }
         if let Some([x, y]) = scene.bomb {
             b.bomb(x, y);
@@ -607,7 +604,7 @@ impl Batch {
             } else {
                 20.
             };
-            self.preview(s.next, s.serial, s.rotation, [150., 288.], size);
+            self.preview(s.next, s.finish, s.rotation, [150., 288.], size);
         }
     }
 
@@ -828,6 +825,12 @@ impl Batch {
             Event::Impact(x, y) => (x, y, DIM, 4),
             Event::Overload(face) => (face, crate::sim::PRESS_TOP, HOT, 20),
             Event::Snap(x, y) | Event::BondBreak(x, y) => {
+                // Keep the flash on the joint, even when other corners stay linked.
+                let fade = (1. - age / 0.24).max(0.);
+                if fade > 0. {
+                    self.light([x, y, 104., 104.], GOLD, fade * 0.6);
+                    self.circle(x, y, 8. + (1. - fade) * 24., 3. * fade, WHITE);
+                }
                 // Individual seams shed fewer fragments than a whole pile.
                 let count = if matches!(event, Event::Snap(..)) {
                     3
@@ -848,6 +851,13 @@ impl Batch {
                 return;
             }
             Event::Sound(_) => return,
+            Event::Volatile(x, y) => {
+                let color = 0xd4ff3a;
+                let fade = (1. - age / 0.6).max(0.);
+                self.circle(x, y, 12. + 78. * (1. - fade), 5. * fade, color);
+                self.light([x, y, 192., 192.], color, fade * 0.5);
+                (x, y, color, 16)
+            }
             Event::Blast(x, y) => {
                 self.circle(x, y, 24. + 170. * age, 6. * (1. - age / 0.6), HOT);
                 self.light([x, y, 310., 310.], HOT, (1. - age / 0.6) * 0.44);

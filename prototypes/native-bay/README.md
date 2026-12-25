@@ -24,6 +24,7 @@ Each new shift gets a fresh seed. Use `--seed 140` to replay the test sequence. 
 | Stage / undo an upgrade | + / - or Right / Left, then Enter to install or skip |
 | Retry current bay with the same seed and equipment | R during play or Enter after loss |
 | Start a new shift | Tab then N, or Enter after completing a shift |
+| Cycle cargo for subsequent practice shots | C |
 | Bond Breaker / arm Demolition in practice | B / X |
 | Fullscreen | F11 or the four corners icon |
 | Practice setup | Tab or click the wrench, toggle with 1–9 and 0 or click, Enter leaves the shift for practice, Esc cancels |
@@ -34,9 +35,9 @@ Each new shift gets a fresh seed. Use `--seed 140` to replay the test sequence. 
 | Mute while playback advances | M |
 | Quit | Esc |
 
-The dotted line predicts the center in free flight. Short steel plates with brass rivets show which items are still connected. Short shots fall into the factory intake or settle behind the press. Loft pieces over the striped hydraulic press. Its face advances from x=800 to x=960, compressing 12 open columns into 8, then retracts. The direction indicator warns before each stroke. The press moves independently of music, even with FX disabled.
+The dotted line predicts the center in free flight. The launcher and NEXT feed show the same objects that land in the bay. A flame diamond marks each load. Short shots fall into the factory intake or settle behind the press. Loft pieces over the striped hydraulic press. Its face advances from x=800 to x=960, compressing 12 open columns into 8, then retracts. The direction indicator warns before each stroke. The press moves independently of music, even with FX disabled.
 
-The console shows power, funds, time, affordable launches, cost, base row payout, chain and bay load. Hover an icon to see its shortcut. The shift receipt shows scrap earned. The ring around the loaded shipment turns red during a congested reload. The NEXT feed holds two shipments. The lower one enters the cannon first. Each shipment joins four pieces of junk along shared edges. Light impacts leave them connected. A hard hit can shear individual joints, and the advancing press breaks joints at its face.
+The console shows power, funds, time, affordable launches, cost, base row payout, chain and bay load. Hover an icon to see its shortcut. The shift receipt shows scrap earned. The ring around the loaded shipment turns red during a congested reload. The NEXT feed holds two shipments. The lower one enters the cannon first. Each object covers four cells. A soft landing keeps the object whole. A hard hit can shear a single seam. The advancing press tears seams at its face below the tip. A flash and flying fragments mark the break, and the torn edges stay visible.
 
 ## Locations and music
 
@@ -57,11 +58,13 @@ The shift visits the first four locations in order. For a tour of all ten, press
 
 The three contract tracks (Chill Beginning, 2 Chill and Threes) and the menu track (Pixel Dreams) follow bay 10 in the practice rotation. They reuse scenery from bays 2–4 and 1 respectively. **Tab** then **N** starts a fresh shift.
 
-The factory shows the installed systems and accumulated hazard notches. The second regular shipment includes a throne, a wrecked car, a dented safe and a broken piano. All five junk sets use the same joints, shot cost and collision rules.
+The factory shows the installed systems and accumulated hazard notches. The square is a CRT television. The other shapes are a keyboard (I), hammer (T), chaise (J), crawler (L), duct (S) and engine (Z).
 
 ## Single-bay practice
 
 Use `--practice` to open the original Tier 5 setup directly. Use Left or Right in the practice rack to try tiers 1–10. Select Bay Extension, Launcher Coils, Press Hydraulics, Loader Magazine or Reactor Output and the five numeric notches (target, levy, time, wind and sweeper). These apply for the bay and persist through R until changed. Practice uses one rung per choice.
+
+Press **C** to cycle cargo in practice. The selected load appears above NEXT. Changing it leaves the objects already fired alone. Rebar resists both impact and the press. Use Bond Breaker to separate it. Volatile cargo detonates at a relative speed of 1,320 px/s or higher. The yellow-green blast reaches 1.6 cells and costs one quarter of the spill fine per destroyed cell, rounded per cell. Cryo, slag, tar, magnetic and gold are cosmetic in this build. The shift keeps the standard deal.
 
 Two Bond Breaker and three Demolition charges are stocked for testing. B breaks joints in the settled pile, then shakes and straightens the items. X arms a paid blast shot that preserves the queue. Press X again to disarm.
 
@@ -92,7 +95,7 @@ Reference files under `app/src/game` at staging `18b5bcf`. The native simulation
 | `lineClear.ts` · `zoneGrid`, `settleZoneCubes`, `updateLineClear` | `slots`, `Sim::settle` | Advance only, changing row width, one slow aligned item per slot, limited to rows within reach. |
 | `lineClear.ts` · `stampLandings`, `newestLanding`, `rowClaim`, `grades.ts`, `level.ts` · `payoutMult` | `grades.rs`, `Load::pay`, `Sim::step` | First slow tick, press half-cycle, impact assists, per-row grading, chain and pre-clear load. |
 
-Practice retains independent piece draws, a 0.4 s press warning, test charges and a seven-second rescue window. Demolition has no salvage refund. The shift uses the original seeded seven-bag sequence, continuous press motion, bay-specific weather and no free charges. Rapier uses impact impulses scaled by the original joint stretch ratios. Contact outcomes differ from Matter. Later bays, material rules, saves, Steam and controller bindings remain outside this playtest.
+Practice retains independent piece draws, a 0.4 s press warning, test charges and a seven-second rescue window. Demolition has no salvage refund. The shift uses the original seeded seven-bag sequence, continuous press motion, bay-specific weather and no free charges. Rapier uses impact impulses scaled by the original joint stretch ratios. Contact outcomes differ from Matter. Later bays, the full material system, saves, Steam and controller bindings remain outside this playtest.
 
 From `app/`, run `./node_modules/.bin/tsx sim/native-reference.ts > /tmp/native-reference.json` for 200 bare and stock cases from the original rules. From the native crate, run `cargo test --release --locked first_shift_playthrough -- --ignored --nocapture` to play four bays through the simulator, take three levies and install Reactor II with earned scrap. The run uses seed 140 and aims at gaps. It does not grant money, scrap or clears.
 
@@ -140,7 +143,7 @@ The cross-built binary lands under `target/x86_64-pc-windows-gnu/release/`. No p
 
 - The renderer interpolates cargo, bomb and press poses between fixed ticks. This keeps motion smooth on a 144 Hz screen without changing collision timing or aiming. The simulation uses Rapier 2D for rounded contacts, angular impulses, friction and sleeping under a hard 160-cube budget. It runs at 120 Hz, with up to 100 ms of elapsed time admitted per redraw. The launcher, 40 px cells, 1280 × 720 world and velocity range follow the shipping cannon and engine.
 - winit feeds pointer positions through the same letterbox as the wgpu renderer. An instanced quad pipeline draws the sky, tiles, glyphs, rails and bursts. The shader uses local coordinates for rotating faces. Game events reach the renderer and mixer only after simulation decisions.
-- The sky uses a 640×360 pixel grid. The original yard and sixteen scrap sprites share one GPU texture with the BFL Studio artwork in `assets/refit.png`, `assets/luxury.png` and `assets/locations.png`. The renderer selects one of nine additional backdrops and draws weather and distant machinery behind the aiming guide. Previews, airborne loads and loose items use the same integer texels. Motion and aiming stay at full precision.
+- The sky uses a 640×360 pixel grid. The original yard and sixteen scrap sprites share one GPU texture with the BFL Studio artwork in `assets/refit.png`, `assets/luxury.png`, `assets/locations.png` and `assets/cargo.png`. The renderer selects one of nine additional backdrops and draws weather and distant machinery behind the aiming guide. Previews, airborne loads and loose items use the same integer texels. Motion and aiming stay at full precision.
 - CPAL drives a native output stream. Symphonia decodes 20 effect recordings, six stingers and three congestion loops at startup. A worker loads the selected music and calculates its energy curve. On each track change it also retires the old recording outside the audio callback. Music fades over 450 ms. Each congestion step raises the machinery noise and muffles the song while leaving gameplay cues clear.
 - A sale triggers the clear, refit or shift-complete stinger. The refit cue continues through hazard selection. Loss, overtime and the last-chance rescue each have their own cue. If a rescue succeeds, the song returns in time.
 - The rails stay still. The waves, lamp and changes in lighting use playback frames adjusted for device latency, with 85 ms of smoothing between audio callbacks. A 1.6-second triangular window measures each recording’s RMS level. Its 5th and 95th percentiles set the quiet and intense ends of the palette. Pause freezes playback. Mute leaves the clock running. F turns off the animated sky, traffic and weather.

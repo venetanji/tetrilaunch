@@ -4,6 +4,7 @@ pub enum Event {
     BondBreak(f32, f32),
     Sound(Cue),
     Blast(f32, f32),
+    Volatile(f32, f32),
     Impact(f32, f32),
     Snap(f32, f32),
     Overload(f32),
@@ -38,13 +39,33 @@ pub enum Cue {
     Mount,
     Accept,
 }
+// Rows in cargo.png. Only practice lets the player select special cargo.
+pub const REBAR: u8 = 1;
+pub const VOLATILE: u8 = 2;
+pub const FINISHES: [&str; 8] = [
+    "STANDARD", "REBAR", "VOLATILE", "CRYO", "SLAG", "TAR", "MAGNETIC", "GOLD",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    Scrap(u8),
+    Cargo {
+        cell: u8,
+        turn: u8,
+        finish: u8,
+        // Bit j means this cell still shares a physical joint with cell j.
+        linked: u8,
+        intact: bool,
+    },
+}
+
 pub struct Block {
     pub slow: bool,
     pub x: f32,
     pub y: f32,
     pub angle: f32,
     pub color: u8,
-    pub item: u8,
+    pub item: Item,
 }
 #[derive(Default)]
 pub struct Scene {
@@ -67,12 +88,11 @@ pub struct Scene {
     pub pressing: bool,
     pub warning: bool,
     pub blocks: Vec<Block>,
-    pub joints: Vec<[[f32; 2]; 2]>,
     pub overloaded: bool,
     pub severe: bool,
     pub row_pay: i32,
     pub slots: usize,
-    pub serial: u32,
+    pub finish: u8,
     pub guide: Vec<[f32; 2]>,
     pub angle: f32,
     pub power: f32,
@@ -108,18 +128,4 @@ pub struct View {
     pub paused: bool,
     pub muted: bool,
     pub fx: bool,
-}
-
-// Rotate through all five salvage families without advancing the physics RNG.
-pub fn shipment(shape: u8, serial: u32) -> [u8; 4] {
-    const LOADS: [[u8; 4]; 5] = [
-        [0, 1, 6, 12],    // TV, washer, armchair, radio
-        [16, 17, 18, 19], // throne, wreck, safe, piano
-        [4, 5, 13, 14],   // carton, bag, crushed can, crate
-        [8, 9, 10, 11],   // gearbox, motor, fuel can, cable
-        [7, 2, 15, 3],    // microwave, drum, fan, tire
-    ];
-    let mut load = LOADS[serial as usize % LOADS.len()];
-    load.rotate_left(((serial / LOADS.len() as u32 + shape as u32) % 4) as usize);
-    load
 }

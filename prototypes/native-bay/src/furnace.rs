@@ -92,7 +92,7 @@ fn furnace_follows_supported_stacks_and_cools_after_a_clear() {
         y,
         slow,
         angle: 0.,
-        item: 0,
+        item: crate::model::Item::Scrap(0),
         color: 0,
     };
     scene.blocks = vec![

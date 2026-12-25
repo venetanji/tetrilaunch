@@ -403,6 +403,7 @@ impl Game {
             }
             Space => self.fire(),
             KeyQ => self.sim.rotate(),
+            KeyC if self.view.session.is_none() => self.sim.cycle_finish(),
             KeyE => {
                 for _ in 0..3 {
                     self.sim.rotate()

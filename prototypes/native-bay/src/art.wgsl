@@ -285,7 +285,17 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let origin = vec2u(v.glyph.x & 65535u, v.glyph.x >> 16u);
             let size = vec2u(v.glyph.y & 65535u, v.glyph.y >> 16u);
             let pixel = vec2u((p/half + 1.0)*0.5 * vec2f(size));
-            let tile = textureLoad(atlas, origin + min(pixel,size - 1u), 0);
+            let texel = min(pixel,size - 1u);
+            var source = origin + texel;
+            // A torn edge occupies the outer four texels of a 24px cell.
+            // Sample the damaged half only on sides that lost their joint.
+            let mask = u32(v.style.w);
+            if mask != 0u {
+                let sides = select(0u,1u,texel.x<4u) | select(0u,2u,texel.x>=20u)
+                          | select(0u,4u,texel.y<4u) | select(0u,8u,texel.y>=20u);
+                if (sides & mask) != 0u { source.y += 384u; }
+            }
+            let tile = textureLoad(atlas, source, 0);
             c = tile.rgb;
             a *= tile.a;
         }

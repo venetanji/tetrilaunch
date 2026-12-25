@@ -1,4 +1,4 @@
-use crate::model::{Block, Cue, Event, Scene};
+use crate::model::{Block, Cue, Event, Item, Scene, REBAR, VOLATILE};
 use crate::rules::{Bag, BayConfig, Random};
 use rapier2d::prelude::*;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_3};
@@ -12,7 +12,7 @@ const WARN: u32 = 48;
 const STROKE_LEAD: u32 = (910 * 120 + 500) / 1000;
 const STROKE: u32 = 267; // 160px at Bay 1's 1.2px / 60Hz frame, rounded to the nearest tick
 const DT: f32 = 1. / 120.;
-const CELL: f32 = 40.;
+pub const CELL: f32 = 40.;
 const SETTLE_SPEED_SQ: f32 = 192. * 192.;
 const DOT_INTERVAL: usize = 3;
 pub const DEFAULT_TIER: u8 = 5;
@@ -101,9 +101,9 @@ pub fn seams(points: &[[f32; 2]; 4]) -> impl Iterator<Item = (usize, usize)> + '
     })
 }
 
-// Centering here keeps rotation independent of both cursor and guide.
-pub fn offsets(color: u8, rotation: u8) -> [[f32; 2]; 4] {
-    let shape: [[f32; 2]; 4] = match color {
+// Cell order is shared by the original physics bodies and the cargo cutouts.
+pub fn cells(color: u8) -> [[f32; 2]; 4] {
+    match color {
         0 => [[0., 0.], [1., 0.], [2., 0.], [3., 0.]],
         1 => [[0., 0.], [1., 0.], [0., 1.], [1., 1.]],
         2 => [[0., 0.], [1., 0.], [2., 0.], [1., 1.]],
@@ -111,9 +111,18 @@ pub fn offsets(color: u8, rotation: u8) -> [[f32; 2]; 4] {
         4 => [[0., 0.], [1., 0.], [1., 1.], [2., 1.]],
         5 => [[0., 0.], [0., 1.], [1., 1.], [2., 1.]],
         _ => [[0., 1.], [1., 1.], [2., 1.], [2., 0.]],
-    };
-    let cx = shape.iter().map(|p| p[0]).sum::<f32>() / 4.;
-    let cy = shape.iter().map(|p| p[1]).sum::<f32>() / 4.;
+    }
+}
+
+pub fn centroid(color: u8) -> [f32; 2] {
+    let shape = cells(color);
+    std::array::from_fn(|axis| shape.iter().map(|p| p[axis]).sum::<f32>() / 4.)
+}
+
+// Centering here keeps rotation independent of both cursor and guide.
+pub fn offsets(color: u8, rotation: u8) -> [[f32; 2]; 4] {
+    let shape = cells(color);
+    let [cx, cy] = centroid(color);
     shape.map(|[x, y]| {
         let mut p = [(x - cx) * CELL, (y - cy) * CELL];
         for _ in 0..rotation {
@@ -172,6 +181,8 @@ impl Pose {
 #[derive(Clone, Copy, Default)]
 struct Cargo {
     shipment: u32,
+    turn: u8,
+    finish: u8,
     landed: Option<u32>,
 }
 
@@ -215,6 +226,7 @@ pub struct Sim {
     chain: u32,
     launches: u32,
     serial: u32,
+    finish: u8,
     lost: u32,
     remaining: u32,
     grace: u32,
@@ -490,6 +502,11 @@ impl Sim {
         self.angle = (self.angle + angle).clamp(-FRAC_PI_3, FRAC_PI_3);
         self.power = (self.power + power).clamp(0., 1.);
     }
+    pub fn cycle_finish(&mut self) {
+        if self.config.is_none() && !self.over {
+            self.finish = (self.finish + 1) % crate::model::FINISHES.len() as u8;
+        }
+    }
     pub fn rotate(&mut self) {
         self.rotation = (self.rotation + 1) % 4;
     }
@@ -612,15 +629,17 @@ impl Sim {
             self.charges[1] -= 1;
             self.armed = false;
         } else {
-            let items = crate::model::shipment(self.next, self.serial);
             let points = offsets(self.next, self.rotation);
             let group = std::array::from_fn(|i| {
                 let [dx, dy] = points[i];
-                self.spawn_item(p + vector![dx, dy], v, self.next, items[i])
+                self.spawn_item(p + vector![dx, dy], v, self.next, i as u8)
             });
             self.serial += 1;
             for h in group {
-                self.cargo[h.into_raw_parts().0 as usize].shipment = self.serial;
+                let cargo = &mut self.cargo[h.into_raw_parts().0 as usize];
+                cargo.shipment = self.serial;
+                cargo.turn = self.rotation;
+                cargo.finish = self.finish;
             }
             for (i, j) in seams(&points) {
                 let [x, y] = points[i];
@@ -684,6 +703,18 @@ impl Sim {
             v = flight_velocity(v, wind, self.config.is_some());
             p += v * DT;
         }
+        // Read the live graph after the solver, press, clears and Demolition.
+        // Neither contact nor proximity implies that a seam is broken or joined.
+        let slot = |h: RigidBodyHandle| h.into_raw_parts().0 as usize;
+        let cell = |h: RigidBodyHandle| (self.bodies[h].user_data >> 8) as u8;
+        let mut linked = vec![0u8; self.cargo.len()];
+        let mut joints = vec![0u8; self.serial as usize + 1];
+        for (_, joint) in self.impulse.iter() {
+            let (a, b) = (joint.body1, joint.body2);
+            linked[slot(a)] |= 1 << cell(b);
+            linked[slot(b)] |= 1 << cell(a);
+            joints[self.cargo[slot(a)].shipment as usize] += 1;
+        }
         let mut blocks = Vec::with_capacity(self.bodies.len());
         blocks.extend(
             self.bodies
@@ -691,13 +722,27 @@ impl Sim {
                 .filter(|(h, b)| b.is_dynamic() && Some(*h) != self.bomb)
                 .map(|(h, b)| {
                     let p = pose(h, b);
+                    let cargo = self.cargo[slot(h)];
+                    let color = b.user_data as u8;
                     Block {
                         slow: b.linvel().norm_squared() <= SETTLE_SPEED_SQ,
                         x: p.x,
                         y: p.y,
                         angle: p.angle,
-                        color: b.user_data as u8,
-                        item: (b.user_data >> 8) as u8,
+                        color,
+                        item: if cargo.shipment == 0 {
+                            Item::Scrap(cell(h))
+                        } else {
+                            Item::Cargo {
+                                cell: cell(h),
+                                turn: cargo.turn,
+                                finish: cargo.finish,
+                                linked: linked[slot(h)],
+                                // Only the square has a fourth edge closing a loop.
+                                intact: joints[cargo.shipment as usize]
+                                    == if color == 1 { 4 } else { 3 },
+                            }
+                        },
                     }
                 }),
         );
@@ -735,21 +780,11 @@ impl Sim {
                 || (self.config.is_some() && self.tick + WARN >= 2 * self.stroke()),
             pressing: self.pressing(),
             blocks,
-            serial: self.serial,
+            finish: self.finish,
             overloaded: self.load() != Load::Normal,
             severe: self.load() == Load::Critical,
             row_pay: self.load().pay(self.line_base(), self.chain),
             slots: slots(self.bodies[self.press].translation().x + PRESS_WIDTH * 0.5),
-            joints: self
-                .impulse
-                .iter()
-                .map(|(_, joint)| {
-                    [joint.body1, joint.body2].map(|h| {
-                        let body = pose(h, &self.bodies[h]);
-                        [body.x, body.y]
-                    })
-                })
-                .collect(),
             guide,
             angle: self.angle,
             power: self.power,
@@ -782,12 +817,16 @@ impl Sim {
         self.weather.advance(self.elapsed);
         let wind = self.wind();
         let gated = self.config.is_some();
+        let mut primed = Vec::new();
         for (h, b) in self.bodies.iter_mut() {
             let slot = h.into_raw_parts().0 as usize;
             if slot >= self.previous.len() {
                 self.previous.resize(slot + 1, None);
             }
             self.previous[slot] = Some(Pose::read(h, b));
+            if b.is_dynamic() && Some(h) != self.bomb && self.cargo[slot].finish == VOLATILE {
+                primed.push(h);
+            }
             if b.is_dynamic() && !b.is_sleeping() {
                 b.set_linvel(flight_velocity(*b.linvel(), wind, gated), false);
             }
@@ -811,6 +850,19 @@ impl Sim {
             length_unit: CELL,
             ..Default::default()
         };
+        // Matter reads relative speed at collision start. After the Rapier
+        // solve the same pair may already be stationary.
+        let mut speeds = Vec::new();
+        let mut existing = Vec::new();
+        if !primed.is_empty() {
+            speeds.resize(self.previous.len(), Vector::zeros());
+            for (h, b) in self.bodies.iter() {
+                speeds[h.into_raw_parts().0 as usize] = *b.linvel();
+            }
+            speeds[self.press.into_raw_parts().0 as usize].x =
+                (face - PRESS_WIDTH * 0.5 - self.bodies[self.press].translation().x) / DT;
+            existing.extend(self.volatile_contacts(&primed));
+        }
         self.pipeline.step(
             &Vector::zeros(),
             &params,
@@ -857,6 +909,9 @@ impl Sim {
             }
             true
         });
+        if !primed.is_empty() {
+            self.resolve_volatile(&primed, &existing, &speeds, &mut events);
+        }
         self.fracture(face, &mut events);
         self.detonate_on_contact(&mut events);
         let lost_before = self.lost;
@@ -966,6 +1021,10 @@ impl Sim {
         let break_speed = BREAK_SPEED * self.config.map_or(1., |c| c.joint_stretch / 2.2);
         let mut torn = Vec::new();
         for (id, joint) in self.impulse.iter() {
+            // pieces.ts exempts rebar from both impact and press fracture.
+            if self.cargo[joint.body1.into_raw_parts().0 as usize].finish == REBAR {
+                continue;
+            }
             let a = &self.bodies[joint.body1];
             let b = &self.bodies[joint.body2];
             let pressed =
@@ -985,6 +1044,85 @@ impl Sim {
         for id in torn {
             self.impulse.remove(id, true);
         }
+    }
+
+    fn volatile_contacts<'a>(
+        &'a self,
+        primed: &'a [RigidBodyHandle],
+    ) -> impl Iterator<Item = (RigidBodyHandle, ColliderHandle)> + 'a {
+        primed.iter().flat_map(|&h| {
+            let c = self.bodies[h].colliders()[0];
+            self.narrow
+                .contact_pairs_with(c)
+                .filter(|p| p.has_any_active_contact)
+                .map(move |p| {
+                    (
+                        h,
+                        if p.collider1 == c {
+                            p.collider2
+                        } else {
+                            p.collider1
+                        },
+                    )
+                })
+        })
+    }
+
+    fn resolve_volatile(
+        &mut self,
+        primed: &[RigidBodyHandle],
+        existing: &[(RigidBodyHandle, ColliderHandle)],
+        speeds: &[Vector<f32>],
+        events: &mut Vec<Event>,
+    ) {
+        // Stock lineClear.ts uses pixels per 60 Hz frame and a 1.6-cell blast.
+        const TRIGGER: f32 = 22. * 60.;
+        const RADIUS: f32 = 1.6 * CELL;
+        let speed = |h: RigidBodyHandle| speeds[h.into_raw_parts().0 as usize];
+        let mut centers = Vec::new();
+        for (h, other) in self.volatile_contacts(primed) {
+            if existing.contains(&(h, other)) {
+                continue;
+            }
+            let parent = self.shapes[other].parent();
+            // primedLanding selects the earlier cube once for a pair of
+            // volatile bodies. Arena slots can be reused in any order.
+            let order = |id: RigidBodyHandle| {
+                (
+                    self.cargo[id.into_raw_parts().0 as usize].shipment,
+                    self.bodies[id].user_data >> 8,
+                )
+            };
+            if parent.is_some_and(|id| primed.contains(&id) && order(id) < order(h)) {
+                continue;
+            }
+            let v = parent.map_or_else(Vector::zeros, speed);
+            if (speed(h) - v).norm_squared() >= TRIGGER * TRIGGER {
+                centers.push(*self.bodies[h].translation());
+            }
+        }
+        if centers.is_empty() {
+            return;
+        }
+        // Simultaneous detonations share a victim list and one bill.
+        let mut removed = Vec::new();
+        let mut sum = Vector::zeros();
+        for (h, b) in self.bodies.iter() {
+            if b.is_dynamic()
+                && Some(h) != self.bomb
+                && centers
+                    .iter()
+                    .any(|p| (b.translation() - p).norm_squared() <= RADIUS * RADIUS)
+            {
+                removed.push(h);
+                sum += b.translation();
+            }
+        }
+        let center = sum / removed.len() as f32;
+        let per_cube = (self.economy.fine + 2) / 4;
+        self.funds = (self.funds - removed.len() as i32 * per_cube).max(0);
+        self.remove_and_wake(removed);
+        events.push(Event::Volatile(center.x, center.y));
     }
 
     fn detonate_on_contact(&mut self, events: &mut Vec<Event>) {
@@ -1348,33 +1486,41 @@ mod tests {
     }
     #[test]
     fn interpolated_seams_follow_the_scrap_until_impact() {
-        use crate::model::shipment;
         let mut sim = Sim::empty(140);
         sim.rotate();
+        sim.cycle_finish();
         let before = sim.scene();
-        let expected = shipment(before.next, before.serial);
         sim.fire().unwrap();
-        let scene = sim.scene();
-        assert_eq!(scene.serial, 1);
-        assert_eq!(
-            shipment(scene.next, scene.serial),
-            shipment(before.queue[0], before.serial + 1)
-        );
-        assert_eq!(scene.joints.len(), 4);
+        sim.cycle_finish();
+        assert_eq!(sim.serial, 1);
+        assert_eq!(sim.scene().next, before.queue[0]);
         for _ in 0..300 {
             let impact = sim.step().iter().any(|e| matches!(e, Event::Impact(..)));
             let s = sim.render_scene(0.5);
-            assert_eq!(
-                s.blocks.iter().map(|b| b.item).collect::<Vec<_>>(),
-                expected
-            );
+            assert_eq!(s.blocks.len(), 4);
+            for (i, b) in s.blocks.iter().enumerate() {
+                let Item::Cargo {
+                    cell,
+                    turn,
+                    finish,
+                    linked,
+                    intact,
+                } = b.item
+                else {
+                    panic!()
+                };
+                assert_eq!(
+                    (b.color, cell, turn, finish),
+                    (before.next, i as u8, 1, before.finish)
+                );
+                if !impact {
+                    assert!(intact);
+                    assert_eq!(linked, [6, 9, 9, 6][i]);
+                }
+            }
             if impact {
                 assert!(sim.in_flight.is_empty());
                 return;
-            }
-            assert_eq!(s.joints.len(), 4);
-            for [x, y] in s.joints.into_iter().flatten() {
-                assert!(s.blocks.iter().any(|b| [b.x, b.y] == [x, y]));
             }
         }
         panic!("shipment never landed")
@@ -1436,7 +1582,8 @@ mod tests {
             (after.next, after.queue, after.rotation),
             (before.next, before.queue, before.rotation)
         );
-        assert_eq!(after.serial, before.serial);
+        assert_eq!(s.serial, 0);
+        assert_eq!(after.finish, before.finish);
         assert_eq!(after.charges, [2, 2]);
         assert_eq!(after.active, 0);
         assert_eq!(after.blocks.len(), 6);
@@ -1774,6 +1921,104 @@ mod load_tests {
     }
 
     #[test]
+    fn press_tears_only_the_seams_it_reaches_and_rebar_resists_it() {
+        for finish in [0, REBAR] {
+            let mut sim = Sim::empty(140);
+            sim.finish = finish;
+            sim.fire().unwrap();
+            let group = sim.in_flight[0];
+            let mut events = Vec::new();
+            sim.tick = sim.dwell() + 1;
+            for y in [PRESS_TOP - CELL, 560.] {
+                for (i, h) in group.into_iter().enumerate() {
+                    let [dx, dy] = offsets(1, 0)[i];
+                    sim.bodies[h].set_translation(vector![940. + dx, y + dy], true);
+                    sim.bodies[h].set_linvel(Vector::zeros(), true);
+                }
+                sim.fracture(900., &mut events);
+                if y < PRESS_TOP {
+                    assert!(events.is_empty());
+                }
+            }
+            if finish == REBAR {
+                assert!(events.is_empty());
+                assert_eq!(sim.impulse.iter().count(), 4);
+                assert!(sim.bond().is_some());
+                assert_eq!(sim.impulse.iter().count(), 0);
+            } else {
+                assert_eq!(events.len(), 3);
+                assert_eq!(sim.impulse.iter().count(), 1);
+                for b in sim.scene().blocks {
+                    let Item::Cargo {
+                        cell,
+                        linked,
+                        intact,
+                        ..
+                    } = b.item
+                    else {
+                        panic!()
+                    };
+                    assert!(!intact);
+                    assert_eq!(linked, [0, 8, 0, 2][cell as usize]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn removed_corner_and_recycled_slot_leave_only_surviving_texels() {
+        let mut sim = Sim::empty(140);
+        sim.fire().unwrap();
+        let corner = sim.in_flight[0][0];
+        sim.remove_and_wake(vec![corner]);
+        let new = sim.spawn(vector![400., 100.], Vector::zeros(), 2);
+        assert_eq!(new.into_raw_parts().0, corner.into_raw_parts().0);
+        let mut seen = 0;
+        for b in sim.scene().blocks {
+            match b.item {
+                Item::Scrap(_) => assert_eq!(b.color, 2),
+                Item::Cargo {
+                    cell,
+                    linked,
+                    intact,
+                    ..
+                } => {
+                    assert!(!intact);
+                    assert_eq!(linked, [0, 8, 8, 6][cell as usize]);
+                    seen |= 1 << cell;
+                }
+            }
+        }
+        assert_eq!(seen, 0b1110);
+    }
+
+    #[test]
+    fn volatile_requires_a_hard_landing_and_spares_distant_scrap() {
+        for (speed, blast) in [(30., false), (1250., false), (1400., true)] {
+            let mut sim = Sim::configured(140, [false; 10], 5);
+            sim.finish = VOLATILE;
+            sim.fire().unwrap();
+            for (i, h) in sim.in_flight[0].into_iter().enumerate() {
+                let [dx, dy] = offsets(1, 0)[i];
+                let b = &mut sim.bodies[h];
+                b.set_translation(vector![1160. + dx, 675. + dy], true);
+                b.set_linvel(vector![0., speed], true);
+            }
+            let near = sim.spawn(vector![1096., 700.], Vector::zeros(), 0);
+            let far = sim.spawn(vector![1040., 700.], Vector::zeros(), 0);
+            let before = sim.funds;
+            let fired = (0..20)
+                .flat_map(|_| sim.step())
+                .any(|e| matches!(e, Event::Volatile(..)));
+            assert_eq!(fired, blast);
+            assert_eq!(before - sim.funds, if blast { 15 } else { 0 });
+            assert_eq!(sim.bodies.get(near).is_none(), blast);
+            assert!(sim.bodies.get(far).is_some());
+            assert_eq!(sim.scene().blocks.len(), if blast { 1 } else { 6 });
+        }
+    }
+
+    #[test]
     fn random_volley_load() {
         let mut reached = 0;
         for seed in sweep::seeds() {
@@ -1807,21 +2052,33 @@ mod load_tests {
 
     #[test]
     fn hard_offset_landing_tears_only_the_stressed_seam() {
-        let mut sim = Sim::empty(140);
-        sim.next = 3;
-        sim.fire();
-        for (i, h) in sim.in_flight[0].into_iter().enumerate() {
-            let [dx, dy] = offsets(3, 0)[i];
-            let b = &mut sim.bodies[h];
-            b.set_translation(vector![1160. + dx, 600. + dy], true);
-            b.set_linvel(vector![0., 1280.], true);
+        for (finish, expected) in [(0, 1), (REBAR, 0)] {
+            let mut sim = Sim::empty(140);
+            sim.finish = finish;
+            sim.next = 3;
+            sim.fire();
+            for (i, h) in sim.in_flight[0].into_iter().enumerate() {
+                let [dx, dy] = offsets(3, 0)[i];
+                let b = &mut sim.bodies[h];
+                b.set_translation(vector![1160. + dx, 600. + dy], true);
+                b.set_linvel(vector![0., 1280.], true);
+            }
+            let snaps = (0..40)
+                .flat_map(|_| sim.step())
+                .filter(|e| matches!(e, Event::Snap(..)))
+                .count();
+            assert_eq!(snaps, expected);
+            assert_eq!(sim.impulse.iter().count(), 3 - expected);
+            let mut ends = 0;
+            for b in sim.scene().blocks {
+                let Item::Cargo { linked, intact, .. } = b.item else {
+                    panic!()
+                };
+                assert_eq!(intact, finish == REBAR);
+                ends += linked.count_ones();
+            }
+            assert_eq!(ends, 2 * (3 - expected) as u32);
         }
-        let snaps = (0..40)
-            .flat_map(|_| sim.step())
-            .filter(|e| matches!(e, Event::Snap(..)))
-            .count();
-        assert_eq!(snaps, 1);
-        assert_eq!(sim.scene().joints.len(), 2);
     }
 
     #[test]
