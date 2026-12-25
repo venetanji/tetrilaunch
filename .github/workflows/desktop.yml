@@ -1,47 +1,21 @@
 name: Desktop build & release
 
-# Windows installer, macOS dmg/zip and Linux AppImage, published to a GitHub
-# Release.
-#
-# TAGS AND HAND-DISPATCHES ONLY, for the same reason android.yml rations
-# Gradle: this is three runners, one of them macOS, each downloading ~250 MB of
-# Electron and packaging a 32 MB game bundle into four artifacts. Running that
-# on every push would be minutes of paid macOS time per PR to prove something
-# no PR changes. The code itself is already gated on every push — android.yml
-# typechecks and smoke-tests, ui-fit.yml measures every screen — so by the time
-# a v* tag exists the bundle is known good and this workflow's only remaining
-# job is packaging it.
-#
-# A workflow_dispatch is the dry run: identical build, artifacts uploaded to
-# the run, no release created. Use it after changing electron-builder.yml,
-# because a packaging mistake that only shows up on macOS is not something the
-# Linux build proves.
-#
-# THERE ARE TWO WAYS A RELEASE STARTS and both have to end in the same place.
-# Someone pushes a v* tag from git and this workflow creates the release; or
-# someone publishes a release from the GitHub UI, which creates the tag on the
-# way. Those are different events — `push` and `release` — and both are listed,
-# which is why one release can run this workflow twice: the run history says a
-# UI publish emits both (runs 11 and 12 are one v1.0.4 release, `push` and
-# `release`, one second apart), while a git tag push emits only `push` (run 16,
-# v1.0.5, unpaired). The duplicate costs minutes, not correctness, because the
-# publish step below is create-or-upload. Missing the only event that fires
-# would cost a release its desktop artifacts, which is the worse way to be
-# wrong.
-#
-# THIS WORKFLOW NO LONGER STARTS THE ANDROID RELEASE. It used to: the release
-# job ran `gh workflow run android.yml` at the tag, because android.yml had no
-# tag trigger of its own. That put the entire Play upload downstream of this
-# matrix — the dispatch step sat in a job that is `needs: package` with no
-# `always()`, so one failed leg meant no release, no artifacts and no Android
-# build at all, with nothing anywhere saying Android had been dropped. Eleven
-# of this file's eighteen runs have failed, most recently on macOS signing and
-# notarization, and run 18 needed three attempts. android.yml now takes
-# the tag itself. Tolerating a duplicate run here is still fine for the reason
-# above; over there it would be two versionCodes for one release, which is why
-# the trigger could not simply be copied into both files and left at that —
-# read the header of android.yml before changing either.
+# Native packaging has no npm dependency installation or web bundle.
+# A PR exercises the same packaging steps without a deployment environment.
+# Tag pushes and published releases retain create-or-upload semantics.
 on:
+  pull_request:
+    branches: [staging, main]
+    paths:
+      - 'prototypes/native-bay/**'
+      - '.github/workflows/desktop.yml'
+      - 'app/public/audio/**'
+      - 'app/public/fonts/**'
+      - 'app/desktop/build/**'
+      - 'app/desktop/scripts/check-version.mjs'
+      - 'app/desktop/package*.json'
+      - 'app/package*.json'
+      - 'store/steam/**'
   push:
     tags: ["v*"]
   release:
@@ -72,293 +46,92 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  package:
-    name: ${{ matrix.name }}
+  preview:
+    if: github.event_name == 'pull_request'
+    name: Check ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    # THE macOS SIGNING SECRETS LIVE IN AN ENVIRONMENT, NOT AT REPO LEVEL, and
-    # without this line the job cannot see them: an unbound job reads every
-    # environment secret as the empty string and dies at the guard below with
-    # "Required macOS signing secret CSC_LINK is not configured" — which reads
-    # like a secret nobody ever set, even when all six are sitting in the
-    # environment. That is exactly how run #11 and #12 failed on v1.0.4, with
-    # APPLE_TEAM_ID blank here while ios.yml was reading the same-named secret
-    # fine from `ios-build`. Same trap android.yml and ios.yml document.
-    #
-    # Bound for the whole matrix rather than the macOS leg alone. Windows and
-    # Linux reference none of these secrets, so nothing extra is materialised
-    # into those runners, and `desktop-build` is the honest name for the one
-    # place this workflow's credentials live — including the Windows EV
-    # code-signing certificate that desktop/README.md anticipates buying.
-    # Conditioning the binding on `matrix.script` instead would hang a release
-    # on an empty-string environment name, which is not a bet worth taking for
-    # a workflow that only ever runs on a tag.
-    environment: desktop-build
-    strategy:
-      # One platform's toolchain breaking should still tell you about the other
-      # two, and on a tag build you want to see every failure at once rather
-      # than discover them one re-run at a time.
+    timeout-minutes: 60
+    strategy: &platforms
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
             name: Windows installer
-            script: dist:win
           - os: macos-latest
-            name: macOS dmg + zip
-            script: dist:mac
+            name: macOS dmg (x64 + arm64)
           - os: ubuntu-latest
             name: Linux AppImage
-            script: dist:linux
-    defaults:
-      run:
-        working-directory: app
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
+      - &checkout
+        uses: actions/checkout@v7
         with:
-          # 22, matching android.yml and ui-fit.yml.
-          node-version: "22"
-          cache: npm
-          # Two lockfiles, two packages: app/ holds the game and its build
-          # toolchain, app/desktop/ holds Electron. desktop/README.md explains
-          # why they are not one package.
-          cache-dependency-path: |
-            app/package-lock.json
-            app/desktop/package-lock.json
-
-      # Electron's binary is ~250 MB per platform and electron-builder fetches
-      # its own helpers (appimagetool, 7za, the Windows NSIS toolchain) on top.
-      # Both land in per-user caches keyed by version, so a cache hit takes a
-      # minute or two off every leg and takes the build off the network for the
-      # part of it most likely to be flaky.
-      - name: Cache Electron downloads
-        uses: actions/cache@v6
-        with:
-          # The Windows locations differ; listing all of them is harmless
-          # because a path that does not exist is skipped.
-          path: |
-            ~/.cache/electron
-            ~/.cache/electron-builder
-            ~/Library/Caches/electron
-            ~/Library/Caches/electron-builder
-            ~\AppData\Local\electron\Cache
-            ~\AppData\Local\electron-builder\Cache
-          key: ${{ runner.os }}-electron-${{ hashFiles('app/desktop/package-lock.json') }}
-          restore-keys: ${{ runner.os }}-electron-
-
-      - name: Install the app's dependencies
-        run: npm ci
-
-      # Before anything expensive. On a tag, this asserts that v1.2.3 and the
-      # committed version agree; the script explains why the tag is checked
-      # rather than written into the build.
-      - name: Check the version
+          persist-credentials: false
+      - &build
+        name: Build and stage native Tetrilaunch
+        shell: bash
         env:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-        run: npm --prefix desktop run check:version
-
-      # --mode native, not the plain web build: that mode is what leaves the
-      # service worker out, and a worker inside a shell that already ships every
-      # asset locally caches local files against local files while adding a
-      # stale-code hazard. app/vite.config.ts and desktop/README.md both spell
-      # this out.
-      #
-      # No VITE_REVENUECAT_* keys here, unlike android.yml's release job. The
-      # desktop shell bundles no purchase plugin, so there is no in-app store to
-      # disable — a key would be inlined into a bundle that can never reach a
-      # billing SDK.
-      - name: Build the native-mode web bundle
-        run: npm run build:native
-
-      # The desktop monetization boundary (docs/STEAM.md). The unpacked tree this
-      # workflow can ship to a Steam depot must carry no purchase surface — no
-      # RevenueCat key of any shape, and the two gate markers must survive
-      # minification. This asserts it over the emitted dist/ bundle the same way
-      # `desktop:dist:steam` does locally. Cheap, platform-independent, and it
-      # fails loudly here rather than in a depot. Runs on every leg because the
-      # bundle is the same on all three and the check is a few greps.
-      - name: Verify the desktop bundle carries no store
-        run: npm run verify:store:desktop
-
-      - name: Install the desktop package's dependencies
-        run: npm ci
-        working-directory: app/desktop
-
-      # THE POSTINSTALL GOTCHA (desktop/README.md). Electron's binary is not in
-      # the tarball; a postinstall script downloads it. That script has been
-      # observed to silently not run — reproduced here on npm 10.9.7 as well as
-      # the npm 11 the README recorded — leaving node_modules/electron with a
-      # cli.js and no dist/ or path.txt. The failure surfaces much later, as
-      # electron-builder packaging an app around a missing binary, so check for
-      # the marker file and run the downloader by hand rather than trusting it.
-      #
-      # bash on all three runners: windows-latest ships Git bash, and one
-      # script beats maintaining a PowerShell copy of six lines.
-      - name: Ensure Electron's binary was actually downloaded
-        shell: bash
-        working-directory: app/desktop
-        run: |
-          if [ ! -f node_modules/electron/path.txt ]; then
-            echo "::warning::electron postinstall did not run; fetching the binary by hand"
-            (cd node_modules/electron && node install.js)
-          fi
-          test -f node_modules/electron/path.txt
-
-      - name: Package Windows or Linux
-        if: matrix.script != 'dist:mac'
-        shell: bash
-        env:
-          DESKTOP_PACKAGE_SCRIPT: ${{ matrix.script }}
           STEAM_DEPOT_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.steam_upload }}
-        run: |
-          if [ "$STEAM_DEPOT_BUILD" = "true" ]; then
-            npm run "$DESKTOP_PACKAGE_SCRIPT" -- --config electron-builder.steam.yml
-          else
-            npm run "$DESKTOP_PACKAGE_SCRIPT"
-          fi
-        working-directory: app/desktop
-
-      # electron-builder imports the base64 PKCS#12 from CSC_LINK into a
-      # temporary keychain, signs the app and dmg with Developer ID, then asks
-      # Apple to notarize it. The checked-in config stays ad-hoc so a local
-      # build without secrets remains useful; these overrides are deliberately
-      # confined to the macOS CI leg.
-      #
-      # NOTARIZATION AUTHENTICATES WITH THE App Store Connect API KEY, not an
-      # Apple ID and app-specific password. notarytool takes either, and the
-      # API key is the one this repo already has: ios-build holds the same
-      # three values for the TestFlight upload, so a Developer ID release needs
-      # no second credential invented for it. It is also the more durable half
-      # of the choice — an app-specific password hangs off a personal Apple
-      # account and dies silently when that password is changed or the entry is
-      # revoked, taking the next release with it.
-      #
-      # DO NOT ADD APPLE_ID OR APPLE_APP_SPECIFIC_PASSWORD TO THIS STEP'S env.
-      # app-builder-lib's getNotarizeOptions tests that pair FIRST and, if
-      # either is merely present, commits to it and throws when the rest of the
-      # trio is missing — so a half-set Apple ID would break notarization that
-      # the API key below would otherwise have completed.
-      - name: Package, sign and notarize macOS
-        if: matrix.script == 'dist:mac'
-        working-directory: app/desktop
-        env:
-          STEAM_DEPOT_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.steam_upload }}
-          CSC_LINK: ${{ secrets.MACOS_CERTIFICATE }}
-          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
-          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
-          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
-        run: |
-          set -euo pipefail
-          # Secret name : the env var it arrives as, so the error names the
-          # thing you actually have to go and set.
-          for pair in \
-            "MACOS_CERTIFICATE:CSC_LINK" \
-            "MACOS_CERTIFICATE_PASSWORD:CSC_KEY_PASSWORD" \
-            "MACOS_SIGNING_IDENTITY:MACOS_SIGNING_IDENTITY" \
-            "ASC_API_KEY_P8:ASC_API_KEY_P8" \
-            "ASC_API_KEY_ID:ASC_API_KEY_ID" \
-            "ASC_API_ISSUER_ID:ASC_API_ISSUER_ID"; do
-            secret=${pair%%:*}
-            var=${pair##*:}
-            if [ -z "${!var:-}" ]; then
-              echo "::error::$secret is not set in the desktop-build environment — see the signing table in app/desktop/README.md."
-              exit 1
-            fi
-          done
-
-          # APPLE_API_KEY is a PATH to the .p8, not its contents: @electron/
-          # notarize hands it straight to `notarytool --key`. The secret holds
-          # the key base64-encoded (same shape ios.yml stores it in), so it has
-          # to land on disk first.
-          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_${ASC_API_KEY_ID}.p8"
-          export APPLE_API_KEY_ID="$ASC_API_KEY_ID"
-          export APPLE_API_ISSUER="$ASC_API_ISSUER_ID"
-          printf '%s' "$ASC_API_KEY_P8" | base64 -d > "$APPLE_API_KEY"
-
-          package_args=(
-            --config.mac.identity="$MACOS_SIGNING_IDENTITY"
-            --config.mac.hardenedRuntime=true
-            --config.mac.notarize=true
-            --config.dmg.sign=true
-          )
-          if [ "$STEAM_DEPOT_BUILD" = "true" ]; then
-            package_args+=(--config electron-builder.steam.yml)
-          fi
-          npm run dist:mac -- "${package_args[@]}"
-
-      # NOTARIZATION FAILING IS NOT LOUD. app-builder-lib's notarizeIfProvided
-      # logs "skipped macOS notarization" as a WARNING and returns normally when
-      # it cannot assemble credentials — so a renamed or empty API-key variable
-      # produces a green build, a signed dmg, and a release that every user's
-      # Mac refuses with "Apple could not verify this app is free of malware".
-      # The guard above cannot catch that alone: it proves the secrets are
-      # non-empty, not that Apple accepted them. So assert the outcome.
-      #
-      # stapler validate is the direct question — is the notarization ticket
-      # attached — and @electron/notarize staples the .app (throwing if that
-      # fails) before electron-builder wraps it in the dmg. spctl then asks
-      # Gatekeeper the same question a user's Mac asks on first launch, which
-      # is the one that actually matters.
-      - name: Verify the build is notarized, not just signed
-        if: matrix.script == 'dist:mac'
-        working-directory: app/desktop
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          # One .app per arch: release/mac/ for x64, release/mac-arm64/ for arm64.
-          apps=(release/mac*/*.app)
-          if [ ${#apps[@]} -eq 0 ]; then
-            echo "::error::no .app bundle was produced; nothing was signed"
-            exit 1
-          fi
-          for app in "${apps[@]}"; do
-            echo "--- $app"
-            if ! xcrun stapler validate "$app"; then
-              echo "::error::$app carries no notarization ticket. The package step likely skipped notarization with a warning rather than failing — check its log for 'skipped macOS notarization'."
-              exit 1
-            fi
-            spctl --assess --type execute --verbose=4 "$app"
-          done
-
-      - uses: actions/upload-artifact@v7
+        run: bash prototypes/native-bay/desktop/package.sh
+      - name: Ad-hoc sign and verify the macOS preview
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash prototypes/native-bay/desktop/macos.sh preview
+      - &installers
+        name: Upload native installers
+        if: github.event_name != 'workflow_dispatch' || !inputs.steam_upload
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.os }}
-          # Installers only. release/ also holds the unpacked app trees and
-          # electron-builder's debug yml, which together are several hundred MB
-          # of things nobody downloads. A pattern that matches nothing on a
-          # given runner is fine; if-no-files-found fires only when the whole
-          # set is empty, which is what a silently broken package would look
-          # like.
           path: |
             app/desktop/release/*.exe
             app/desktop/release/*.dmg
-            app/desktop/release/*.zip
             app/desktop/release/*.AppImage
           if-no-files-found: error
           retention-days: 14
 
-      # THE STEAM DEPOT CONTENT — the unpacked application tree, which the `dir`
-      # target in electron-builder.yml produces alongside the installer above and
-      # which the installer upload deliberately omits. Only when a dispatch asked
-      # for a Steam upload, because these trees are ~300–400 MB each and no normal
-      # release consumes them. Per-leg globs: only the matching one exists on a
-      # given runner, and if-no-files-found fires only if the whole set is empty
-      # (a silently broken package). macOS ships the x64 tree (release/mac/) — see
-      # store/steam/depot_build_5270763.vdf for why. The steam-upload job below
-      # stages these back into this same layout so the VDF's ContentRoot resolves.
+  package:
+    if: github.event_name != 'pull_request'
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    environment: desktop-build
+    strategy: *platforms
+    steps:
+      - *checkout
+      - *build
+      - name: Sign and notarize with Developer ID
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          STEAM_DEPOT_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.steam_upload }}
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: bash prototypes/native-bay/desktop/macos.sh distribution
+      - *installers
+
+      # Artifact ZIPs drop executable bits. Tar just the designated depot
+      # so macOS signatures, launcher modes and the VDF roots survive.
+      - name: Archive Steam content
+        if: github.event_name == 'workflow_dispatch' && inputs.steam_upload
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) depot=win-unpacked ;;
+            Linux) depot=linux-unpacked ;;
+            macOS) depot=mac ;;
+          esac
+          COPYFILE_DISABLE=1 tar -czf "depot-$RUNNER_OS.tar.gz" -C app/desktop/release "$depot"
       - name: Upload the unpacked depot trees
         if: github.event_name == 'workflow_dispatch' && inputs.steam_upload
         uses: actions/upload-artifact@v7
         with:
           name: steam-${{ matrix.os }}
-          path: |
-            app/desktop/release/win-unpacked/**
-            app/desktop/release/linux-unpacked/**
-            app/desktop/release/mac/**
+          path: depot-*.tar.gz
           if-no-files-found: error
           retention-days: 3
 
@@ -368,7 +141,7 @@ jobs:
     # Tags only, and never a dispatch. The event_name clause is not redundant
     # with the ref check: a dispatch can be pinned to a tag ref from the Actions
     # tab, and "a dispatch never publishes" should hold however it was started.
-    if: github.event_name != 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    if: (github.event_name == 'push' || github.event_name == 'release') && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The one place in this workflow that can write anything, and all it can
@@ -384,8 +157,15 @@ jobs:
           merge-multiple: true
           path: assets
 
-      - name: List what will be published
-        run: ls -lh assets
+      - name: Require the four public downloads
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          for suffix in win-x64-setup.exe mac-x64.dmg mac-arm64.dmg linux-x86_64.AppImage; do
+            test -s "assets/Tetrilaunch-${TAG#v}-$suffix"
+          done
+          ls -lh assets
 
       # gh, not a third-party release action: it is preinstalled on the runner,
       # it authenticates with the job's own GITHUB_TOKEN, and it is one fewer
@@ -443,18 +223,24 @@ jobs:
         with:
           pattern: steam-*
           merge-multiple: true
-          path: app/desktop/release
+          path: depots
 
-      # A wrong-shaped depot uploads silently, so prove the launch binaries are
-      # where the depot scripts say before spending an upload. tetrilaunch is
-      # lowercase on purpose (linux.executableName).
-      - name: Check the staged content
+      - name: Restore and verify the exact launch and SDK paths
         run: |
           set -euo pipefail
-          ls app/desktop/release
-          test -x app/desktop/release/win-unpacked/Tetrilaunch.exe || test -f app/desktop/release/win-unpacked/Tetrilaunch.exe
-          test -f app/desktop/release/linux-unpacked/tetrilaunch
-          test -d app/desktop/release/mac/Tetrilaunch.app
+          root=app/desktop/release
+          mkdir -p "$root"
+          for os in Windows Linux macOS; do
+            tar -xzf "depots/depot-$os.tar.gz" -C "$root"
+          done
+          test -s "$root/win-unpacked/Tetrilaunch.exe"
+          test -s "$root/win-unpacked/steam_api64.dll"
+          test -x "$root/linux-unpacked/tetrilaunch"
+          test -s "$root/linux-unpacked/libsteam_api.so"
+          test -x "$root/mac/Tetrilaunch.app/Contents/MacOS/Tetrilaunch"
+          test -s "$root/mac/Tetrilaunch.app/Contents/MacOS/libsteam_api.dylib"
+          test -z "$(find "$root" -iname steam_appid.txt -print -quit)"
+          grep -Eq '^[[:space:]]*"SetLive"[[:space:]]+"playtest"' store/steam/app_build_5270760.vdf
 
       # Valve's standalone steamcmd. Fetched from Valve directly rather than a
       # third-party deploy action, for the same supply-chain reason the release
