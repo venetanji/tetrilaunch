@@ -23,7 +23,7 @@ Place the library logo on the left to keep the flying television and cannon visi
 
 The screenshots and [gameplay trailer](trailer.mp4) use the Rust build at b7b87db, shot in a Tier 1 run and Practice. The trailer is 27 seconds of gameplay and closing art, cut to Fire Inside at 140 BPM. The capture uses software rendering, so review motion on a real display before publishing. Video is H.264 at 1080p30 with stereo AAC at 48 kHz. The public site excludes the video and Steam upload files.
 
-From the repository root run `node tests/steam-art.mjs` and `node app/scripts/steam-achievements.mjs --check` after installing the app dependencies. Recheck screenshots against the approved build before making the page live.
+From the repository root run `node tests/steam-art.mjs` and `node app/scripts/steam-achievements.mjs --check` after following the [pinned image setup](../achievements/README.md). Recheck screenshots against the approved build before making the page live.
 
 ## Short description
 
