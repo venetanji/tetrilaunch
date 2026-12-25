@@ -4,7 +4,11 @@ version="0.1.0"
 edition="2021"
 publish=false
 
+[features]
+steam = ["dep:steamworks"]
+
 [dependencies]
+steamworks={version="=0.13.1", optional=true}
 serde={version="1", features=["derive"]}
 serde_json="1"
 gilrs="0.11"

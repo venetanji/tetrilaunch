@@ -13,6 +13,8 @@ mod run;
 mod save;
 mod session;
 mod sim;
+#[cfg(feature = "steam")]
+mod steam;
 
 use model::*;
 use session::{Action, Phase, Session};
@@ -77,8 +79,10 @@ struct Display {
 }
 impl Display {
     async fn new(el: &ActiveEventLoop, benchmark: bool) -> Self {
-        let fullscreen = (!benchmark && std::env::args().any(|a| a == "--fullscreen"))
-            .then_some(winit::window::Fullscreen::Borderless(None));
+        let fullscreen = (!benchmark
+            && (std::env::args().any(|a| a == "--fullscreen")
+                || (cfg!(windows) && !std::env::args().any(|a| a == "--windowed"))))
+        .then_some(winit::window::Fullscreen::Borderless(None));
         let window = Arc::new(
             el.create_window(
                 Window::default_attributes()
@@ -494,7 +498,6 @@ impl ApplicationHandler for App {
         if self.display.is_some() {
             return;
         }
-        let display = pollster::block_on(Display::new(el, self.benchmark.is_some()));
         if self.benchmark.is_none() {
             if std::env::args().any(|s| s == "--reference-refit") {
                 self.game = Some(Game::new());
@@ -509,6 +512,8 @@ impl ApplicationHandler for App {
                 }
             }
         }
+        // Steam must initialize before the graphics device for the overlay.
+        let display = pollster::block_on(Display::new(el, self.benchmark.is_some()));
         display.window.request_redraw();
         self.display = Some(display);
     }
@@ -695,6 +700,10 @@ impl ApplicationHandler for App {
     }
 }
 fn main() {
+    #[cfg(feature = "steam")]
+    if steam::restart() {
+        return;
+    }
     let mut app = App {
         pacing: std::env::args()
             .any(|a| a == "--fps")

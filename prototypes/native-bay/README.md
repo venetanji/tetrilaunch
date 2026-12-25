@@ -4,12 +4,12 @@ The native game runs entirely in Rust. Choose **Play** to open the tier elevator
 
 On the elevator screen, press left from **Start New Run** to focus the selected floor. Move up or down and confirm to ride the lift. Each floor shows the run seal and three contract stamps. Select a contract card to play it or open **Workshop** to spend salvage.
 
-Use `--fullscreen` or press **F11** for borderless fullscreen. The window starts at 1280 × 720. The GPU draws directly at the physical window resolution, including 1920 × 1080 and 3840 × 2160. The 16∶9 playfield stays centered on other aspect ratios. Controls and physics share the same 1280 × 720 coordinate system at every size.
+Use `--fullscreen` or press **F11** for borderless fullscreen. Windows starts fullscreen by default. Use `--windowed` to start at 1280 × 720. The GPU draws directly at the physical window resolution, including 1920 × 1080 and 3840 × 2160. The 16∶9 playfield stays centered on other aspect ratios. Controls and physics share the same 1280 × 720 coordinate system at every size.
 
 ## Playing a career
 
 * In **Deep Run**, earn the quota in ten successive bays. Choose hazards between sales, refit mounted systems with scrap after bays 3, 6 and 9 when an upgrade is available, and face Final Inspection in bay 10. Up to $150 above quota carries forward. A win without a retry earns a seal.
-* The first hazard choice after Bay 1 offers **Rebar Contract** in Tier 1 and **Cryo Contract** in Tier 3. Pick the card to put that material on the belt starting in Bay 2. Both tiers still offer a cash, clock or machinery hazard alongside it.
+* The first hazard choice after Bay 1 offers **Rebar Contract** in Tier 1 and **Cryo Contract** in Tier 3. Pick the card to put that material on the belt starting in Bay 2. Both tiers still offer a non-material alternative.
 * The **daily Contract board** offers limited shots, timing jobs and finite inventories. Complete all three on a page to reveal the next. A retry keeps the ticket and can deal its inventory in a different order. The board changes at midnight UTC.
 * Claim a tier after clearing its run and stamping three contracts. The **Workshop** spends salvage across ten systems and rack slots. A stowed system still uses build budget. The **Field guide** links to drills as they open.
 * **Skydeck** opens after completing the ladder and sealing all ten tiers. Its daily run has cumulative inspections and a single attempt. **Tier S** allows custom setups and keeps separate scores.
@@ -79,6 +79,20 @@ Extract the entire archive. The binary contains the shaders, lettering, sprite s
 - Linux x64 (X11 or XWayland, glibc 2.35+, Vulkan driver, ALSA). Run `chmod +x tetrilaunch-bay && ./tetrilaunch-bay` from the extracted directory.
 - Windows x64 (DX12 or Vulkan, WASAPI). In PowerShell run `.\tetrilaunch-bay.exe`. The Windows build and physical handheld controls require separate testing.
 
+## Windows handheld playtest
+
+Extract `target/ally/Tetrilaunch-Ally.zip` and open `Tetrilaunch.exe`. On a Windows Ally select Gamepad mode. Try moving the landing target with the left stick, rotating with the shoulders and firing with A. Check pause with Start, resume after sleep, then quit and reopen to verify the local pilot. The standalone executable runs offline. It keeps its own native pilot folder and has no Steam DLL dependency.
+
+Run `./package-windows.sh` from this directory on Linux with the Windows GNU Rust target, MinGW-w64, objdump, jq, zip and unzip. The script creates the standalone archive and a dedicated Steam depot folder. It checks Windows imports and never uploads. Keep those outputs separate. If using LLVM-MinGW put its bin directory on PATH and set `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc`.
+
+## Steam playtest
+
+Only `--features steam` builds use Steamworks. The Windows depot is `target/ally/steam/win-unpacked/` with `Tetrilaunch.exe`, `steam_api64.dll` and font notices. The preview definition is [native_windows_preview.vdf](../../store/steam/native_windows_preview.vdf). It uses the existing Windows depot and leaves production packaging alone. Never include `steam_appid.txt`. A preview requires a SteamPipe account. No Steamworks settings, release branch or other depots are changed by building locally.
+
+Launch the Steam edition through App 5270760. Its [Steamworks client](https://docs.rs/steamworks/0.13.1/steamworks/struct.Client.html) starts before graphics. It shows the current location in Rich Presence, pumps callbacks and pauses play during the overlay. Bind Steam Input as a standard gamepad. The 21 approved API names come from the existing [catalog](../../store/steam/achievements/catalog.json). Unlocks come from saved native proofs. Pending stores retry after failure. Account changes stop saves and achievement submission. The disposable practice, reference, benchmark and no-save modes bypass session initialization.
+
+For native Auto-Cloud use the [existing root and OS overrides](../../docs/STEAM-AUTO-CLOUD.md) with a **separate exact filename rule** for `career.json` under `Tetrilaunch/saves/{64BitSteamID}`. Keep the Electron `progress.json` rule. The two formats are independent. Only the account-owned career goes into that new rule. Controls, effects and sound settings remain in `device.json`. Leave temporary files and locks out. A missing career after initialization or an invalid account stops loading. No standalone or legacy saves migrate automatically. This setup still needs the partner configuration, real achievement definitions, a two-device sync check and an overlay test in the Steam client.
+
 ## Build from this checkout
 
 Use a current Rust toolchain. The Linux build was tested with Rust 1.100.1. Build inside `prototypes/native-bay`. The 43 source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and the ALSA and udev development files (Debian packages `build-essential pkg-config libasound2-dev libudev-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
@@ -115,7 +129,7 @@ The cross-built binary lands under `target/x86_64-pc-windows-gnu/release/`. No p
 
 ## Sky transitions
 
-Each recording has a tempo, downbeat offset and section changes in `src/timing.rs`. Tracks with drift use additional timing anchors. These nine cues belong to **Fire inside**. They follow playback even when you restart the bay. Each transformation starts two beats before its entrance and finishes one beat after it. The slower sine waves keep following the recording’s energy between cues. The border stays still.
+Each recording has a tempo, downbeat offset and section changes in `src/timing.rs`. Tracks with drift use additional timing anchors. These nine cues belong to **Fire inside**. They follow playback even when you restart the bay. Each transformation starts two beats before its entrance and finishes one beat after it. The slower sine waves keep following the recording’s energy between cues. The castings stay still as the lamps chase the bar and brighten on individual beats.
 
 | Music time | Change |
 | --- | --- |

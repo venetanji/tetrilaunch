@@ -159,6 +159,8 @@ fn tick(c: &mut Career, sim: &mut sim::Sim, events: &mut Vec<Event>) {
 }
 
 pub struct Native {
+    #[cfg(feature = "steam")]
+    steam: Option<steam::Session>,
     c: Career,
     storage: save::Storage,
     error: Option<Menu>,
@@ -189,15 +191,21 @@ pub struct Native {
 impl Native {
     pub fn new() -> std::io::Result<Self> {
         let practice = std::env::args().any(|s| s == "--practice");
-        let mut storage =
-            save::Storage::open(practice || std::env::args().any(|s| s == "--no-save"))?;
+        let disposable = practice || std::env::args().any(|s| s == "--no-save");
+        #[cfg(feature = "steam")]
+        let (steam, mut storage) = if disposable {
+            (None, save::Storage::open(true)?)
+        } else {
+            let (client, storage) = steam::Session::open()?;
+            (Some(client), storage)
+        };
+        #[cfg(not(feature = "steam"))]
+        let mut storage = save::Storage::open(disposable)?;
         let c = storage.enter(shift_seed(), practice);
-        Ok(Self::with_devices(
-            c,
-            storage,
-            audio::Audio::new(),
-            Gilrs::new().ok(),
-        ))
+        let game = Self::with_devices(c, storage, audio::Audio::new(), Gilrs::new().ok());
+        #[cfg(feature = "steam")]
+        let game = Self { steam, ..game };
+        Ok(game)
     }
     fn with_devices(
         mut c: Career,
@@ -207,6 +215,8 @@ impl Native {
     ) -> Self {
         c.pad_style = controller_style(pad.as_ref());
         Self {
+            #[cfg(feature = "steam")]
+            steam: None,
             c,
             storage,
             error: None,
@@ -280,10 +290,27 @@ impl Native {
         if self.error.is_some() {
             return;
         }
+        #[cfg(feature = "steam")]
+        let saving = self.c.dirty || self.c.switch.is_some();
+        #[cfg(feature = "steam")]
+        if saving && self.steam.as_ref().is_some_and(|sdk| !sdk.current()) {
+            self.error = Some(
+                Menu::new("Steam account changed")
+                    .info("Restart the game from Steam to load this account."),
+            );
+            self.release();
+            return;
+        }
         if let Err(e) = self.storage.flush(&mut self.c) {
             self.error = Some(Menu::new("Save failed").info(format!("{e}. Press Enter to retry.")));
             self.release();
             return;
+        }
+        #[cfg(feature = "steam")]
+        if let Some(sdk) = &mut self.steam {
+            if saving && sdk.current() {
+                sdk.saved(self.storage.saved_awards().chain(self.c.awards.iter()));
+            }
         }
         if std::mem::take(&mut self.c.start_pending) {
             self.load_bay();
@@ -442,7 +469,7 @@ impl Native {
                     self.c.bindings(true);
                 }
             }
-            if !self.focused {
+            if !self.focused || self.overlay_active() {
                 continue;
             }
             match ev.event {
@@ -678,7 +705,35 @@ impl Native {
             self.apply_target();
         }
     }
+    fn overlay_active(&self) -> bool {
+        #[cfg(feature = "steam")]
+        return self.steam.as_ref().is_some_and(|s| s.overlay);
+        #[cfg(not(feature = "steam"))]
+        false
+    }
     fn frame(&mut self, d: &mut Display, frame: wgpu::SurfaceTexture) {
+        #[cfg(feature = "steam")]
+        if let Some(sdk) = &mut self.steam {
+            let previous = sdk.overlay;
+            sdk.update(
+                self.c
+                    .bay
+                    .as_ref()
+                    .map_or("In the yard", |b| b.level.name.as_str()),
+            );
+            if !sdk.current() && self.error.is_none() {
+                self.error = Some(
+                    Menu::new("Steam account changed")
+                        .info("Restart the game from Steam to load this account."),
+                );
+                self.release();
+            } else if previous != sdk.overlay {
+                if sdk.overlay && self.c.menu.is_none() {
+                    self.c.pause();
+                }
+                self.release();
+            }
+        }
         // Refresh an idle board at the UTC boundary. The day on a launched
         // ticket or Skydeck run stays pinned until the player leaves it.
         if self.c.bay.is_none() && self.error.is_none() && self.c.menu.is_some() {
@@ -744,9 +799,10 @@ impl Native {
             self.clear_until = self.view.time + 1.05;
         }
         let end_sweep = self.showing_clear();
+        let overlay = self.overlay_active();
         let v = &mut self.view;
         v.practice_track = self.c.bay.as_ref().map_or(13, |b| b.track.min(13));
-        v.paused = self.c.paused || self.error.is_some() || !self.focused;
+        v.paused = self.c.paused || self.error.is_some() || !self.focused || overlay;
         v.fx = self.c.settings.fx;
         if !v.paused {
             v.time += elapsed as f32;
@@ -811,6 +867,7 @@ impl Native {
                     d.surface.configure(&d.device, &d.config);
                 }
             }
+            _ if self.overlay_active() && !matches!(event, WindowEvent::RedrawRequested) => return,
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,
