@@ -296,13 +296,7 @@ impl Art {
             if scene.overloaded && view.fx {
                 b.vent(scene.press_x, view.time);
             }
-            b.guide(
-                scene,
-                view.pointer.is_some()
-                    && scene.hud.is_some()
-                    && scene.menu.is_none()
-                    && !scene.over,
-            );
+            b.guide(scene);
             b.belt(scene);
             b.cannon(scene);
             for block in &scene.blocks {
@@ -318,6 +312,8 @@ impl Art {
             if let Some([x, y]) = scene.bomb.filter(|_| scene.bombs.is_empty()) {
                 b.bomb(x, y);
             }
+            // Keep the silhouette readable when aiming through settled cargo.
+            b.landing_preview(scene);
             for &(start, event, angle) in &self.bursts {
                 b.burst(event, view.time - start, angle);
             }
@@ -597,13 +593,21 @@ impl Batch {
         }
     }
 
-    fn guide(&mut self, s: &Scene, pointer: bool) {
+    fn guide(&mut self, s: &Scene) {
         for &[x, y] in s.guide.iter().skip(1) {
             self.circle(x, y, 5., 0., NAVY);
             self.circle(x, y, 3.8, 0., if s.ready { WHITE } else { DIM });
         }
+    }
+
+    fn landing_preview(&mut self, s: &Scene) {
         if let Some(&[x, y]) = s.guide.last() {
-            if pointer && (!s.loaded_cells.is_empty() || s.active == 1) {
+            if s.hud.is_some()
+                && s.menu.is_none()
+                && !s.over
+                && !s.settling
+                && (!s.loaded_cells.is_empty() || s.active == 1)
+            {
                 self.footprint(s, [x, y]);
             }
             self.circle(x, y, 13., 3., NAVY);
@@ -1107,4 +1111,24 @@ fn lamp_tracks_the_beat_without_hiding_the_stroke_warning() {
     assert_eq!(lights(0., true, true, true), [WHITE, GOLD, WHITE]);
     assert_eq!(lights(0., false, true, true), [WHITE, EDGE, WHITE]);
     assert_eq!(lights(0., true, false, false), [EDGE; 3]);
+}
+
+#[test]
+fn manual_aim_draws_a_rotated_ghost_without_a_pointer() {
+    let mut sim = crate::sim::Sim::for_bay(&crate::campaign::Bay::default());
+    sim.trim(-0.28, 0.9);
+    for _ in 0..4 {
+        let mut scene = sim.scene();
+        scene.hud = Some(Default::default());
+        let &[x, y] = scene.guide.last().unwrap();
+        let mut batch = Batch::default();
+        batch.landing_preview(&scene);
+        let ghost = batch
+            .0
+            .iter()
+            .find(|s| s.color[3] == 84)
+            .expect("controller silhouette");
+        assert!((ghost.rect[0] - x).hypot(ghost.rect[1] - y) < 0.01);
+        sim.rotate();
+    }
 }

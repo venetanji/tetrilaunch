@@ -23,7 +23,8 @@ The native game runs entirely in Rust. The default entry point opens a local pil
 | Hold Autoloader | F when available |
 | Pause, retry, leave or change settings | P or Escape |
 | Fullscreen | F11 |
-| Controller | A to confirm or fire, B to go back, shoulders to rotate, D-pad to navigate, left stick to aim and Start to pause |
+| Controller | A to confirm or fire, B to go back, shoulders to rotate, D-pad to navigate or fine-tune, Start to pause |
+| Controller aim | Move the landing outline with the right stick. Release to hold the target. Use the left stick for manual angle and power or the optional Stick pull mode |
 
 The Controls menu supports rebinding. Focus loss pauses the bay. The dotted guide follows the center of the rotated outline in free flight. Point at the middle of the gap. The outline stops at the floor or right wall and updates as you rotate. A collision with the press or a pile can deflect the shot. Aim over the striped piston. Fill all the marked slots as it advances. A last shot can still pay out after the clock expires. Press once to skip the final line sweep. Turn effects off for an immediate result and a static Flight School badge.
 

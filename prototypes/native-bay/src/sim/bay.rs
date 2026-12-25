@@ -26,6 +26,13 @@ pub(super) struct Live {
 }
 
 impl Sim {
+    pub fn opening_target(bay: &Bay) -> Option<[f32; 2]> {
+        bay.level
+            .name
+            .eq_ignore_ascii_case("Close the Row")
+            .then_some([1120., 700.])
+    }
+
     pub fn for_bay(bay: &Bay) -> Self {
         let l = &bay.level;
         let cfg = BayConfig {
@@ -120,8 +127,8 @@ impl Sim {
                 }
             }
         }
-        if l.name.eq_ignore_ascii_case("Close the Row") {
-            s.aim_cursor(1120., 700., 1.);
+        if let Some([x, y]) = Self::opening_target(bay) {
+            s.aim_cursor(x, y, 1.);
         }
         s
     }

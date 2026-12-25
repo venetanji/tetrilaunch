@@ -785,7 +785,7 @@ impl Career {
     fn controls(&mut self) {
         let s = &self.settings;
         let mut m=Menu::new("Settings and controls").back(if self.paused{"pause"}else{"home"})
-            .info("Aim with the mouse and click to launch. Scroll for loft. Right-click to rotate. F11 toggles fullscreen.")
+            .info("Right stick moves the target. Left stick adjusts aim. Point and click to launch, scroll for loft or right-click to rotate. F11 toggles fullscreen.")
             .item(Choice::new("Keyboard bindings","keys")).item(Choice::new("Controller bindings","pads"));
         for (title, key, value) in [
             ("Music", "music", s.music),

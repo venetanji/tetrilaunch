@@ -115,6 +115,27 @@ impl Sim {
         }
     }
 
+    pub fn move_target(&self, from: Option<[f32; 2]>, [dx, dy]: [f32; 2]) -> [f32; 2] {
+        let r = self.footprint().radius;
+        // Start from the current endpoint. A low-power manual shot can end
+        // behind the instrument panel, so start those at the rack instead.
+        let [x, y] = from.unwrap_or_else(|| {
+            let end = *self.live_guide().last().unwrap();
+            if end[0] < 590. + r.x || end[1] < 0. {
+                [(self.open() + 1280.) / 2., 720. - r.y]
+            } else {
+                end
+            }
+        });
+        // Clamp before applying motion as well, so rotating a long piece at
+        // the wall never leaves a hidden distance to travel on the way back.
+        let shift = |v: f32, d: f32, lo: f32, hi: f32| (v.clamp(lo, hi) + d).clamp(lo, hi);
+        [
+            shift(x, dx, 590. + r.x, 1280. - r.x),
+            shift(y, dy, r.y, 720. - r.y),
+        ]
+    }
+
     pub fn aim_cursor(&mut self, x: f32, y: f32, loft: f32) {
         let shape = self.footprint();
         let target = vector![

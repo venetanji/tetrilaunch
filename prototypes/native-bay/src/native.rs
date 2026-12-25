@@ -41,6 +41,17 @@ fn dpad(i: usize) -> Key {
 fn stick_rate(v: f32) -> f32 {
     v.signum() * ((v.abs() - 0.22) / 0.78).clamp(0., 1.)
 }
+// Per fixed physics step. A small deflection fine-tunes a gap, a full
+// deflection crosses an eleven-cell rack in a second. Up is positive on pads.
+fn target_delta([x, y]: [f32; 2]) -> Option<[f32; 2]> {
+    let length = x.hypot(y);
+    let rate = stick_rate(length);
+    if rate == 0. {
+        return None;
+    }
+    let gain = 440. * STEP as f32 * rate * (0.22 + 0.78 * rate) / length;
+    Some([x * gain, -y * gain])
+}
 fn stick_pull(smooth: &mut [f32; 2], stick: [f32; 2], assist: bool) -> Option<[f32; 2]> {
     if stick[0].hypot(stick[1]) <= 0.22 {
         *smooth = [0.; 2];
@@ -127,6 +138,7 @@ pub struct Native {
     pad: Option<Gilrs>,
     buttons: [bool; 16],
     stick: [f32; 2],
+    target_stick: [f32; 2],
     smooth: [f32; 2],
     nav_axis: [bool; 2],
     repeat: Option<(usize, Instant)>,
@@ -148,7 +160,20 @@ impl Native {
         let mut storage =
             save::Storage::open(practice || std::env::args().any(|s| s == "--no-save"))?;
         let c = storage.enter(shift_seed(), practice);
-        Ok(Self {
+        Ok(Self::with_devices(
+            c,
+            storage,
+            audio::Audio::new(),
+            Gilrs::new().ok(),
+        ))
+    }
+    fn with_devices(
+        c: Career,
+        storage: save::Storage,
+        audio: audio::Audio,
+        pad: Option<Gilrs>,
+    ) -> Self {
+        Self {
             c,
             storage,
             error: None,
@@ -166,12 +191,13 @@ impl Native {
                 muted: false,
                 fx: true,
             },
-            audio: audio::Audio::new(),
+            audio,
             events: vec![],
             held: HashSet::new(),
-            pad: Gilrs::new().ok(),
+            pad,
             buttons: [false; 16],
             stick: [0.; 2],
+            target_stick: [0.; 2],
             smooth: [0.; 2],
             nav_axis: [false; 2],
             repeat: None,
@@ -186,12 +212,13 @@ impl Native {
             carry: 0.,
             focused: true,
             suspended: false,
-        })
+        }
     }
     fn release(&mut self) {
         self.buttons.fill(false);
         self.held.clear();
         self.stick = [0.; 2];
+        self.target_stick = [0.; 2];
         self.smooth = [0.; 2];
         self.repeat = None;
         self.nav_axis = [false; 2];
@@ -200,7 +227,23 @@ impl Native {
         self.lob = None;
         self.scroll = 0.;
         self.view.hovered = None;
-        self.view.pointer = None;
+        // Pause clears held inputs, but the chosen point belongs to the bay.
+        if self.c.bay.is_none() {
+            self.view.pointer = None;
+        }
+    }
+    fn load_bay(&mut self) {
+        self.release();
+        self.sim = self.c.bay.as_ref().map(sim::Sim::for_bay);
+        self.loft = 1.;
+        // Hold the school preset across both phases of the physics clock
+        // until the player moves the target or switches to manual aim.
+        self.view.pointer = self.c.bay.as_ref().and_then(sim::Sim::opening_target);
+    }
+    fn apply_target(&mut self) {
+        if let (Some(s), Some([x, y])) = (&mut self.sim, self.view.pointer) {
+            s.aim_cursor(x, y, self.loft);
+        }
     }
     fn sync(&mut self, d: &mut Display) {
         if self.error.is_some() {
@@ -212,12 +255,10 @@ impl Native {
             return;
         }
         if std::mem::take(&mut self.c.start_pending) {
-            self.sim = self.c.bay.as_ref().map(sim::Sim::for_bay);
-            self.release();
+            self.load_bay();
             self.events.clear();
             self.clear_until = 0.;
             d.art.reset();
-            self.loft = 1.;
             self.launch_at = self.cursor;
             self.carry = 0.;
             self.last = Instant::now();
@@ -239,12 +280,10 @@ impl Native {
         if self.c.menu.is_some() || self.error.is_some() {
             return;
         }
-        let Some(s) = self.sim.as_mut() else { return };
         if i == 0 {
-            if let Some([x, y]) = self.view.pointer {
-                s.aim_cursor(x, y, self.loft);
-            }
+            self.apply_target();
         }
+        let Some(s) = self.sim.as_mut() else { return };
         match i {
             0 => self.events.extend(s.fire()),
             1 => {
@@ -323,6 +362,15 @@ impl Native {
             self.command(11)
         } else if let Some(i) = bind {
             self.command(i);
+        }
+    }
+    fn pad_axis(&mut self, axis: Axis, value: f32) {
+        match axis {
+            Axis::LeftStickX => self.stick[0] = value,
+            Axis::LeftStickY => self.stick[1] = value,
+            Axis::RightStickX => self.target_stick[0] = value,
+            Axis::RightStickY => self.target_stick[1] = value,
+            _ => (),
         }
     }
     fn pads(&mut self, d: &Display) {
@@ -408,8 +456,7 @@ impl Native {
                         }
                     }
                 }
-                EventType::AxisChanged(Axis::LeftStickX, x, _) => self.stick[0] = x,
-                EventType::AxisChanged(Axis::LeftStickY, y, _) => self.stick[1] = y,
+                EventType::AxisChanged(axis, value, _) => self.pad_axis(axis, value),
                 EventType::Disconnected => {
                     self.release();
                     if self.c.menu.is_none() {
@@ -467,6 +514,18 @@ impl Native {
             || self.buttons.get(settings.pads[10] as usize) == Some(&true);
         let sim = self.sim.as_mut().unwrap();
         sim.set_auto_held(auto);
+        // Share the mouse target and its solver, including aim before fire.
+        // Returning the right stick to neutral keeps the chosen point.
+        if self.drag.is_none() && self.lob.is_none() {
+            if let Some(delta) = target_delta(self.target_stick) {
+                let target = sim.move_target(self.view.pointer, delta);
+                self.view.pointer = Some(target);
+                self.view.hovered = None;
+                self.smooth = [0.; 2];
+                sim.aim_cursor(target[0], target[1], self.loft);
+                return;
+            }
+        }
         let [mut x, mut y] = self.stick.map(stick_rate);
         if settings.stick_sling {
             if let Some([dx, dy]) = stick_pull(&mut self.smooth, self.stick, settings.stick_assist)
@@ -587,9 +646,7 @@ impl Native {
             self.command(if up { 1 } else { 2 });
         } else {
             self.loft = (self.loft + if up { 0.2 } else { -0.2 }).clamp(0., 1.);
-            if let (Some(s), Some([x, y])) = (&mut self.sim, self.view.pointer) {
-                s.aim_cursor(x, y, self.loft);
-            }
+            self.apply_target();
         }
     }
     fn frame(&mut self, d: &mut Display, frame: wgpu::SurfaceTexture) {
@@ -633,9 +690,7 @@ impl Native {
             self.sync(d);
         }
         if self.c.menu.is_none() {
-            if let (Some(sim), Some([x, y])) = (&mut self.sim, self.view.pointer) {
-                sim.aim_cursor(x, y, self.loft);
-            }
+            self.apply_target();
         }
         let mut scene = self.sim.as_ref().map_or_else(Scene::default, |s| {
             s.render_scene((self.carry / STEP) as f32)
@@ -836,6 +891,80 @@ mod tests {
         swap_binding(&mut pad, 0, 2);
         assert_eq!((pad[0], pad[7]), (2, 0));
     }
+    #[test]
+    fn right_stick_moves_holds_and_fires_at_the_school_gap() {
+        let mut storage = save::Storage::open(true).unwrap();
+        let mut c = storage.enter(140, false);
+        navigate(&mut c, Key::Enter);
+        navigate(&mut c, Key::Enter);
+        let mut game = Native::with_devices(c, storage, Default::default(), None);
+        game.load_bay();
+        for _ in 0..2 {
+            game.sim.as_mut().unwrap().step();
+            game.apply_target();
+            let [x, y] = *game.sim.as_ref().unwrap().scene().guide.last().unwrap();
+            assert!((x - 1120.).hypot(y - 700.) < 0.1);
+        }
+        assert!(target_delta([0.1, -0.1]).is_none());
+        assert!(target_delta([0.35, 0.]).unwrap()[0] < 0.3);
+        let [x, y] = target_delta([1., 1.]).unwrap();
+        assert!((x.hypot(y) - 440. * STEP as f32).abs() < 0.001);
+
+        // No mouse event. One 120 Hz step at full deflection moves 3.67 px.
+        game.pad_axis(Axis::RightStickY, 1.);
+        game.movement();
+        assert!((game.view.pointer.unwrap()[1] - 696.3333).abs() < 0.1);
+        game.pad_axis(Axis::RightStickY, -1.);
+        game.pad_axis(Axis::RightStickX, 1.);
+        for _ in 0..40 {
+            game.movement();
+        }
+        assert_eq!(game.view.pointer, Some([1200., 700.]));
+        game.pad_axis(Axis::RightStickY, 0.);
+        game.pad_axis(Axis::RightStickX, -1.);
+        for _ in 0..22 {
+            game.movement();
+        }
+        let target = game.view.pointer.unwrap();
+        assert!((target[0] - 1120.).abs() < 1.);
+        game.pad_axis(Axis::RightStickX, 0.);
+        game.movement();
+        assert_eq!(game.view.pointer, Some(target));
+        assert!(game.cursor.is_none());
+        game.command(0);
+        for _ in 0..2400 {
+            tick(&mut game.c, game.sim.as_mut().unwrap(), &mut game.events);
+            if game.c.report.is_some() {
+                break;
+            }
+        }
+        assert!(game.c.report.unwrap().won);
+    }
+
+    #[test]
+    fn controller_rotation_clamps_the_outline_and_manual_trim_takes_over() {
+        let mut storage = save::Storage::open(true).unwrap();
+        let mut c = storage.enter(140, false);
+        navigate(&mut c, Key::Enter);
+        navigate(&mut c, Key::Enter);
+        let mut game = Native::with_devices(c, storage, Default::default(), None);
+        game.load_bay();
+        game.pad_axis(Axis::RightStickY, -1.);
+        game.movement();
+        game.command(2);
+        game.pad_axis(Axis::RightStickY, 1.);
+        game.movement();
+        assert!((game.view.pointer.unwrap()[1] - 636.3333).abs() < 0.1);
+        game.pad_axis(Axis::RightStickY, 0.);
+        game.pad_axis(Axis::LeftStickX, -0.7);
+        game.movement();
+        assert!(game.view.pointer.is_none());
+        assert!(game.sim.as_ref().unwrap().scene().guide.last().unwrap()[1] > 639.);
+        game.pad_axis(Axis::RightStickX, 1.);
+        game.release();
+        assert_eq!(game.target_stick, [0.; 2]);
+    }
+
     #[test]
     fn school_shot_through_to_the_next_lesson() {
         let mut storage = save::Storage::open(true).unwrap();
