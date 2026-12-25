@@ -1,5 +1,7 @@
 # Desktop shell (Electron)
 
+> The current workflows package Rust by default. See the [release checklist](../../docs/NATIVE.md) for testing, upload controls and outstanding migration work. The shell instructions below apply to the previous version.
+
 Runs the built game in a real desktop window, including the Steam achievement
 bridge. Steam publication and live persistence testing are separate steps.
 

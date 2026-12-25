@@ -1,0 +1,14 @@
+// Preview only. Reuse the existing Linux depot mapping and executable name.
+// Launch this script only from an authorized SteamPipe session.
+"AppBuild"
+{
+    "AppID"       "5270760"
+    "Desc"        "Tetrilaunch native Linux playtest preview"
+    "Preview"     "1"
+    "ContentRoot" "../../prototypes/native-bay/target/ally/steam/"
+    "BuildOutput" "./output/native-linux/"
+    "Depots"
+    {
+        "5270763" "depot_build_5270763.vdf"
+    }
+}
