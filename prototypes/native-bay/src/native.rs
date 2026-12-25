@@ -241,6 +241,10 @@ impl Native {
                 c.home();
             } else {
                 c.action("skip");
+                #[cfg(all(target_os = "ios", target_abi = "sim"))]
+                if std::env::args().any(|s| s == "--test-idle-frames") {
+                    c.action("run:deep");
+                }
             }
         }
         let game = Self::with_devices(c, storage, audio::Audio::new(), Gilrs::new().ok());
@@ -969,7 +973,58 @@ impl Native {
             scene.target_cells.clear();
         }
         d.draw(frame, &scene, v, &self.events);
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        if scene.song_run && !v.paused && scene.menu.is_none() {
+            // simctl launches a fresh, disposable Bay 1 without any input.
+            // Count actual presents and check that the gameplay clock moved.
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static START: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+            static FRAMES: AtomicU32 = AtomicU32::new(0);
+            static CONFIRMED: std::sync::Once = std::sync::Once::new();
+            let first = *START.get_or_init(|| scene.seconds);
+            let frames = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+            if frames >= 30 && first.saturating_sub(scene.seconds) >= 4 {
+                CONFIRMED.call_once(|| {
+                    eprintln!(
+                        "Tetrilaunch advanced without input: {frames} frames, timer {first} to {}",
+                        scene.seconds
+                    )
+                });
+            }
+        }
         self.events.clear();
+    }
+    #[cfg(target_os = "ios")]
+    pub(super) fn active_surface(&self) -> bool {
+        self.focused && !self.suspended
+    }
+    pub(super) fn present(
+        &mut self,
+        d: &mut Display,
+        el: &ActiveEventLoop,
+        pacing: &mut Option<bench::Pacing>,
+    ) {
+        match d.surface.get_current_texture() {
+            Ok(frame) => {
+                self.frame(d, frame);
+                if let Some(stats) = pacing {
+                    if self.view.paused {
+                        stats.reset();
+                    } else {
+                        stats.presented(d);
+                    }
+                }
+            }
+            Err(wgpu::SurfaceError::OutOfMemory) => el.exit(),
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                d.surface.configure(&d.device, &d.config)
+            }
+            Err(e) => eprintln!("Skipped frame {e}"),
+        }
+
+        if self.c.quit {
+            el.exit();
+        }
     }
     pub fn event(
         &mut self,
@@ -1057,28 +1112,11 @@ impl Native {
             },
             WindowEvent::Touch(t) => self.touch(t.id, t.phase, self.input_point(d, t.location)),
             WindowEvent::RedrawRequested if !self.suspended => {
-                match d.surface.get_current_texture() {
-                    Ok(frame) => {
-                        self.frame(d, frame);
-                        if let Some(stats) = pacing {
-                            if self.view.paused {
-                                stats.reset();
-                            } else {
-                                stats.presented(d);
-                            }
-                        }
+                if !cfg!(target_os = "ios") {
+                    self.present(d, el, pacing);
+                    if self.focused {
+                        d.window.request_redraw();
                     }
-                    Err(wgpu::SurfaceError::OutOfMemory) => el.exit(),
-                    Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                        d.surface.configure(&d.device, &d.config)
-                    }
-                    Err(e) => eprintln!("Skipped frame {e}"),
-                }
-                if self.focused {
-                    d.window.request_redraw();
-                }
-                if self.c.quit {
-                    el.exit()
                 }
                 return;
             }

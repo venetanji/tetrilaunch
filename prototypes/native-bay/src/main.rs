@@ -531,6 +531,8 @@ impl Game {
 }
 #[derive(Default)]
 struct App {
+    #[cfg(target_os = "ios")]
+    next_frame: Option<Instant>,
     display: Option<Display>,
     native: Option<native::Native>,
     game: Option<Game>,
@@ -541,7 +543,68 @@ struct App {
     inside: bool,
     cursor: [f32; 2],
 }
+// UIKit may coalesce a request made inside drawRect with the draw that
+// is already in progress. Give Metal its own wake deadline. Early wakes
+// (including continuous touch input) neither advance nor postpone it.
+#[cfg(any(target_os = "ios", test))]
+fn ios_frame_due(next: &mut Option<Instant>, now: Instant, active: bool) -> bool {
+    if !active {
+        *next = None;
+        return false;
+    }
+    let due = next.unwrap_or(now);
+    if now < due {
+        return false;
+    }
+    let step = std::time::Duration::from_nanos(1_000_000_000 / 60);
+    // Maintain cadence, but skip missed frames after a slow draw.
+    *next = Some(if due + step <= now {
+        now + step
+    } else {
+        due + step
+    });
+    true
+}
+
+#[test]
+fn iphone_deadlines_continue_without_input_and_sleep_on_suspend() {
+    let mut deadline = None;
+    let now = Instant::now();
+    assert!(ios_frame_due(&mut deadline, now, true));
+    for _ in 0..180 {
+        let wake = deadline.unwrap();
+        assert!(!ios_frame_due(
+            &mut deadline,
+            wake - std::time::Duration::from_millis(2),
+            true
+        ));
+        assert_eq!(deadline, Some(wake));
+        assert!(ios_frame_due(&mut deadline, wake, true));
+        assert!(deadline.unwrap() > wake);
+    }
+    let late = now + std::time::Duration::from_secs(6);
+    assert!(ios_frame_due(&mut deadline, late, true));
+    assert!(!ios_frame_due(&mut deadline, late, true));
+    assert!(!ios_frame_due(&mut deadline, late, false));
+    assert_eq!(deadline, None);
+    assert!(ios_frame_due(&mut deadline, late, true));
+}
+
 impl ApplicationHandler for App {
+    #[cfg(target_os = "ios")]
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        use winit::event_loop::ControlFlow;
+        if let (Some(game), Some(display)) = (&mut self.native, &mut self.display) {
+            if ios_frame_due(&mut self.next_frame, Instant::now(), game.active_surface()) {
+                game.present(display, el, &mut self.pacing);
+            }
+            el.set_control_flow(
+                self.next_frame
+                    .map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
+            );
+        }
+    }
+
     #[cfg(any(target_os = "android", target_os = "ios"))]
     fn suspended(&mut self, _: &ActiveEventLoop) {
         if let (Some(n), Some(d)) = (&mut self.native, &mut self.display) {
