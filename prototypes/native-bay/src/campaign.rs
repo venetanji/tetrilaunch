@@ -282,6 +282,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 pub struct Hud {
+    pub banner: String,
+    pub bay: Option<u8>,
+    pub wind_max: f32,
+    pub stabilized: bool,
     pub goal_label: &'static str,
     pub title: String,
     pub objective: String,
@@ -796,8 +800,31 @@ impl Career {
         let b = self.bay.as_ref().unwrap();
         let r = self.run.as_ref();
         Hud {
-            title: b.title.clone(),
-            objective: b.objective.clone(),
+            banner: r.map_or_else(
+                || {
+                    match b.mode.as_str() {
+                        "lesson" => "FLIGHT SCHOOL",
+                        "exam" => "SCHOOL / TIER 1",
+                        "drill" => "DRILL",
+                        _ => "CONTRACT",
+                    }
+                    .into()
+                },
+                |run| run.mode().to_uppercase(),
+            ),
+            bay: r.map(|run| run.bay),
+            wind_max: b.level.wind_max,
+            stabilized: b.level.wind_assist > 0.,
+            title: if r.is_some() {
+                b.level.name.clone()
+            } else {
+                b.title.clone()
+            },
+            objective: if r.is_some() {
+                format!("EARN ${}", b.level.target_score)
+            } else {
+                b.objective.clone()
+            },
             rig: b.rig,
             goal_label: match &b.level.lesson_goal {
                 Some(LessonGoal::AtOnce { .. }) => "AT ONCE",

@@ -143,7 +143,7 @@ impl Lobby {
 
 impl Batch {
     fn caption(&mut self, x: f32, y: f32, width: f32, size: f32, c: u32, s: &str) {
-        let w = (size * 0.85).min(width / s.len().max(1) as f32);
+        let w = (size * 0.70).min(width / s.len().max(1) as f32);
         self.condensed(x - w * s.len() as f32 / 2., y - size / 2., w, size, c, s);
     }
     fn lobby_button(

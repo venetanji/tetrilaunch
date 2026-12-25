@@ -54,7 +54,7 @@ impl Run {
     fn ladder(&self) -> bool {
         !self.sandbox && self.skydeck.is_none()
     }
-    fn mode(&self) -> String {
+    pub(crate) fn mode(&self) -> String {
         if self.sandbox {
             "Tier S".into()
         } else if self.skydeck.is_some() {

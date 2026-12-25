@@ -111,16 +111,17 @@ fn system_choice(action: &str) -> Option<usize> {
 impl Batch {
     pub(super) fn fit(&mut self, x: f32, y: f32, max: f32, h: f32, c: u32, s: &str) {
         let clean = clean(s);
-        let w = (max / clean.len().max(1) as f32).min(h * 0.85);
+        let advance = if h >= 21. { 0.85 } else { 0.7 };
+        let w = (max / clean.len().max(1) as f32).min(h * advance);
         self.condensed(x, y, w, h, c, &clean);
     }
     pub(super) fn paragraph(&mut self, x: f32, y: f32, width: f32, height: f32, c: u32, s: &str) {
         let mut size = 16.;
         loop {
-            let rows = wrap(s, (width / (size * 0.8)) as usize);
+            let rows = wrap(s, (width / (size * 0.66)) as usize);
             if rows.len() as f32 * (size + 5.) <= height || size <= 9. {
                 for (i, row) in rows.iter().enumerate() {
-                    self.condensed(x, y + i as f32 * (size + 5.), size * 0.8, size, c, row);
+                    self.condensed(x, y + i as f32 * (size + 5.), size * 0.66, size, c, row);
                 }
                 return;
             }

@@ -29,8 +29,11 @@ fn read_sheet(bytes: &[u8], width: u32, height: u32, pixels: &mut [u8]) {
     );
 }
 
+const SCENERY_HEIGHT: u32 = 144 + 360 * 9;
+const TYPE_HEIGHT: u32 = 640;
+
 fn scenery() -> Vec<u8> {
-    let mut rgba = vec![0; 640 * (144 + 360 * 9) * 4];
+    let mut rgba = vec![0; 640 * (SCENERY_HEIGHT + TYPE_HEIGHT) as usize * 4];
     let mut parts = vec![0; 576 * 144 * 4];
     read_sheet(include_bytes!("../assets/refit.png"), 576, 144, &mut parts);
     for (row, dst) in parts
@@ -41,11 +44,18 @@ fn scenery() -> Vec<u8> {
     {
         dst[..row.len()].copy_from_slice(row);
     }
+    let (background, lettering) = rgba.split_at_mut(640 * SCENERY_HEIGHT as usize * 4);
+    read_sheet(
+        include_bytes!("../assets/lettering.png"),
+        640,
+        TYPE_HEIGHT,
+        lettering,
+    );
     read_sheet(
         include_bytes!("../assets/locations.png"),
         640,
         3240,
-        &mut rgba[640 * 144 * 4..],
+        &mut background[640 * 144 * 4..],
     );
     rgba
 }
@@ -163,8 +173,20 @@ pub(super) fn atlas(
             )
             .create_view(&Default::default())
     };
-    let background = upload("Locations and refit", 640, 144 + 360 * 9, 1, &scenery());
+    let background = upload(
+        "Locations, refit and lettering",
+        640,
+        SCENERY_HEIGHT + TYPE_HEIGHT,
+        1,
+        &scenery(),
+    );
     let yard = upload("Scrapyard", WIDTH, HEIGHT, LEVELS, &with_mips(foreground()));
+    let linear = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("Lettering"),
+        min_filter: wgpu::FilterMode::Linear,
+        mag_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("Scrapyard"),
         layout: &pipeline.get_bind_group_layout(0),
@@ -176,6 +198,10 @@ pub(super) fn atlas(
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: wgpu::BindingResource::TextureView(&yard),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(&linear),
             },
         ],
     })
@@ -545,6 +571,37 @@ fn only_volatile_displays_the_flame_on_every_shape_and_fragment() {
                     (0..=40).all(|dx| at(x + dx, y + half + finish * 2 * TEXELS) == reference(dx));
                 assert_eq!(warning, finish == volatile, "at {x},{y}, row {finish}");
             }
+        }
+    }
+}
+
+#[test]
+fn lettering_keeps_both_sides_of_the_contour_for_all_used_glyphs() {
+    let pixels = scenery();
+    let field = &pixels[640 * SCENERY_HEIGHT as usize * 4..];
+    for code in 33u8..=126 {
+        for channel in 0..3 {
+            if (channel == 1 && !b"0123456789$/.+:-%".contains(&code))
+                || (channel == 2 && !b"TETRILAUNCH".contains(&code))
+            {
+                continue;
+            }
+            let index = usize::from(code - 32);
+            let start = 64 * (index % 10) + 640 * 64 * (index / 10);
+            let mut inside = false;
+            let mut outside = false;
+            for row in 0..64 {
+                for col in 0..64 {
+                    let sample = field[4 * (start + 640 * row + col) + channel];
+                    inside |= sample > 128;
+                    outside |= sample < 128;
+                }
+            }
+            assert!(
+                inside && outside,
+                "missing glyph {} in face {channel}",
+                code as char
+            );
         }
     }
 }

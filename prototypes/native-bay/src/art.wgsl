@@ -143,6 +143,7 @@ fn stamp(bits: vec2u, uv: vec2u) -> bool {
 
 @group(0) @binding(0) var atlas: texture_2d<f32>;
 @group(0) @binding(1) var yard: texture_2d<f32>;
+@group(0) @binding(2) var lettering: sampler;
 
 // The background strip holds the nine locations after Launch Bay. Keep
 // sampling on the native pixel grid, including in water and illuminated fog.
@@ -269,11 +270,10 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             }
         }
         case 2: {
-            let unit = select(1.0,2.0,half.x>=10.0);
-            let d = length((floor(p/unit)+0.5)*unit) - half.x;
+            let d = length(p) - half.x;
             let width = v.style.w;
             let dist = select(d, abs(d + width * 0.5) - width * 0.5, width > 0.0);
-            a *= select(0.0,1.0,dist <= 0.0);
+            a *= clamp(0.5 - dist / world_per_pixel, 0., 1.);
         }
         case 3: {
             let falloff = max(0.0, 1.0 - length((floor(p/2.0)*2.0+1.0) / half));
@@ -313,11 +313,21 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             a *= tile.a;
         }
         case 6: {
-            // Sample rotated machinery in a two-unit grid around its pivot.
-            let rotation = mat2x2f(v.style.y, v.style.z, -v.style.z, v.style.y);
-            let sample = floor((rotation*p)*0.5)*2.0 + 1.0;
-            let q = abs(transpose(rotation)*sample);
-            a *= select(0.0,1.0,all(q <= half - 2.0));
+            let edge = abs(p) - half + 2.0;
+            a *= clamp(0.5 - max(edge.x,edge.y)/world_per_pixel, 0., 1.);
+        }
+        case 10: {
+            // The last 640 rows contain 64px signed-distance glyphs.
+            // One screen pixel of coverage keeps curves sharp at any DPI.
+            let dim = vec2f(textureDimensions(atlas));
+            let tile = vec2f(f32(v.glyph.x % 10u), f32(v.glyph.x / 10u));
+            let extent = vec2f(24.,28.);
+            let local = 32. + p/half * extent;
+            let uv = (vec2f(0.,dim.y-640.) + tile*64. + local)/dim;
+            let field = textureSampleLevel(atlas,lettering,uv,0.)[v.glyph.y];
+            let distance = (field * 255. - 128.) / 16.;
+            let pixel = world_per_pixel * max(extent.x / half.x, extent.y / half.y);
+            a *= smoothstep(-0.7 * pixel,0.7 * pixel,distance);
         }
         case 7: {
             // Quiet the yard behind the pile without a hard edge at the top row.

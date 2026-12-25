@@ -27,7 +27,6 @@ use crate::{
     GpuFrame,
 };
 use bytemuck::{Pod, Zeroable};
-use font8x8::{UnicodeFonts, BASIC_FONTS};
 use std::f32::consts::TAU;
 
 const NAVY: u32 = 0x100f20;
@@ -88,7 +87,7 @@ impl Batch {
     fn rod(&mut self, start: [f32; 2], end: [f32; 2], width: f32, c: u32) {
         let ([x, y], [u, v]) = (start, end);
         let len = (u - x).hypot(v - y).max(0.01);
-        // Pad machinery by one texel for the stair steps at a rotated edge.
+        // Pad machinery for screen-space edge smoothing on rotated rods.
         // Small icon strokes keep their exact width.
         let (style, pad) = if width >= 4. { (6., 4.) } else { (0., 0.) };
         self.shape(
@@ -116,12 +115,27 @@ impl Batch {
         self.condensed(x, y, size, size, c, s);
     }
     fn condensed(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, s: &str) {
+        // Keep tabular advances for animated values. The three distance
+        // fields share one tile: JetBrains Mono, Orbitron, Press Start 2P.
+        let (face, advance, line) = if h >= 50. {
+            (2, 40., 44.)
+        } else if h >= 21.
+            && s.bytes()
+                .all(|ch| ch.is_ascii_digit() || b"$/ .:+-%".contains(&ch))
+        {
+            (1, 33., 35.)
+        } else {
+            (0, 28., 43.)
+        };
+        // Crop the empty border from each tile. Its 48 x 56 inner
+        // rectangle contains every printable contour and its smoothing.
+        let gw = 48. * w / advance;
+        let gh = 56. * h / line;
         for (i, ch) in s.chars().enumerate() {
-            if ch == ' ' {
-                continue;
-            }
-            if let Some(bits) = BASIC_FONTS.get(ch) {
-                self.glyph([x + w * (i as f32 + 0.5), y + h / 2., w, h], c, bits);
+            if ch.is_ascii_graphic() {
+                let code = ch as u32 - 32;
+                let rect = [x + w * (i as f32 + 0.5), y + h * 0.5 + gh / 28., gw, gh];
+                self.shape(rect, c, 10.).glyph = [code, face];
             }
         }
     }
@@ -706,7 +720,9 @@ impl Batch {
         self.circle(x, y, 11., 2.5, WHITE);
         self.circle(x, y, 5., 0., NAVY);
         self.circle(x, y, 3.8, 0., if s.ready { WHITE } else { DIM });
-        self.fade_from(first, clarity);
+        // Preserve the final 15% of the exponential lock animation, but
+        // let the existing pile show through the entire landing indicator.
+        self.fade_from(first, 0.75 * clarity);
     }
     fn fade_from(&mut self, first: usize, opacity: f32) {
         if opacity < 1. {
@@ -1194,8 +1210,9 @@ fn manual_aim_draws_a_rotated_ghost_without_a_pointer() {
         let ghost = batch
             .0
             .iter()
-            .find(|s| s.color[3] == 84)
+            .find(|s| s.style[0] == 5.)
             .expect("controller silhouette");
+        assert_eq!(ghost.color[3], 63);
         assert!((ghost.rect[0] - x).hypot(ghost.rect[1] - y) < 0.01);
         sim.rotate();
     }
@@ -1235,8 +1252,8 @@ fn reload_scatter_matches_the_original_and_moves_the_entire_landing_preview() {
     b.landing_preview(&s, Some(landing));
     let ghost = &b.0[first];
     let reticle = b.0.last().unwrap();
-    assert_eq!(ghost.color[3], 8);
-    assert_eq!(reticle.color[3], 24);
+    assert_eq!(ghost.color[3], 6);
+    assert_eq!(reticle.color[3], 18);
     for shape in [ghost, reticle] {
         assert!((shape.rect[0] - x).hypot(shape.rect[1] - y) < 0.001);
     }
@@ -1270,10 +1287,14 @@ fn landing_opacity_rises_until_lock_and_motion_is_optional() {
             previous = landing.clarity;
             b.landing_preview(&s, Some(landing));
             let opacity = b.0[first].color[3];
+            if s.ready {
+                assert_eq!(b.0.last().unwrap().color[3], 191);
+                assert!(b.0[first..].iter().all(|shape| shape.color[3] <= 191));
+            }
             // The first few samples can round to the same 8-bit texture alpha.
             assert!(opacity >= prior);
             prior = opacity;
         }
-        assert_eq!(prior, 84);
+        assert_eq!(prior, 63);
     }
 }

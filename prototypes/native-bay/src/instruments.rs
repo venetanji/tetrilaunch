@@ -298,7 +298,7 @@ impl Batch {
         // Reserve the width of the final count throughout a sale.
         let digits = score.to_string().len().max(visible.to_string().len()) + unit.len();
         let after = 55. + (digits as f32 * 29.).min(142.);
-        self.fit(after, 439., 301. - after, 22., WHITE, &format!("/ {goal}"));
+        self.fit(after, 439., 301. - after, 22., WHITE, &format!("/{goal}"));
         self.gauge(
             45.,
             473.,
@@ -469,21 +469,101 @@ impl Batch {
             &status,
         );
         self.systems(s, h, v);
-        self.fit(45., 686., 320., 16., WHITE, &h.title);
-        self.fit(
-            374.,
-            686.,
-            185.,
-            14.,
-            if s.wind < 0. { HOT } else { COOL },
-            &s.survey.map_or_else(
-                || format!("WIND {:+.2}", s.wind),
-                |w| format!("WIND {:+.2} AVG {:+.2}", s.wind, w),
-            ),
-        );
-        if !h.objective.is_empty() && s.menu.is_none() {
-            self.casing(402., 41., 526., 66.);
-            self.paragraph(155., 23., 493., 40., WHITE, &h.objective);
+        if h.bay.is_some() {
+            self.fit(45., 685., 310., 17., WHITE, &h.title);
+            self.fit(370., 686., 181., 15., GOLD, &h.objective);
+        } else {
+            self.fit(45., 686., 170., 15., COOL, &h.banner);
+            self.fit(219., 685., 339., 17., WHITE, &h.title);
+        }
+        if s.menu.is_none() {
+            self.bay_banner(s, h);
+        }
+    }
+
+    fn bay_banner(&mut self, s: &Scene, h: &Hud) {
+        let bottom = if let Some(bay) = h.bay {
+            // Same centerline as the original bay-banner. The goal and
+            // location stay at the plant so the strip can sit above high lobs.
+            self.casing(640., 31., 404., 50.);
+            self.rect(506., 32., 98., 28., RECESS);
+            self.fit(465., 23., 84., 18., COOL, &h.banner);
+            self.fit(571., 24., 38., 16., LABEL, "BAY");
+            self.fit(610., 20., 82., 23., WHITE, &format!("{bay}/10"));
+            for i in 1..=10 {
+                let x = 705. + (i - 1) as f32 * 12.;
+                let ink = if i < bay {
+                    COOL
+                } else if i == bay {
+                    GOLD
+                } else {
+                    EDGE
+                };
+                self.rect(x, 32., 9., if i == bay { 13. } else { 8. }, ink);
+            }
+            56.
+        } else if !h.objective.is_empty() {
+            let width = h.objective.chars().count() as f32 * 11.2;
+            if width <= 512. {
+                self.casing(640., 31., (width + 54.).max(320.), 50.);
+                self.fit(640. - width * 0.5, 24., 512., 16., WHITE, &h.objective);
+                56.
+            } else {
+                self.casing(640., 39., 552., 66.);
+                self.paragraph(384., 21., 512., 42., WHITE, &h.objective);
+                72.
+            }
+        } else {
+            return;
+        };
+        if h.wind_max <= 0. {
+            return;
+        }
+        let ratio = (s.wind / h.wind_max).clamp(-1., 1.);
+        let calm = ratio.abs() < 0.05;
+        let ink = if calm {
+            COOL
+        } else {
+            let t = (ratio.abs() - 0.05) / 0.95;
+            let green = (176. - 106. * t).round() as u32;
+            let blue = (32. + 50. * t).round() as u32;
+            0xff0000 | green << 8 | blue
+        };
+        let y = bottom + 8.;
+        self.rect(640., y, 266., 24., EDGE);
+        self.rect(640., y - 1., 262., 22., NAVY);
+        self.fit(519., y - 7., 45., 13., LABEL, "WIND");
+        self.rect(640., y, 138., 6., STEEL);
+        let reach = ratio * 68.;
+        self.rect(640. + reach / 2., y, reach.abs(), 6., ink);
+        if !calm {
+            let tip = 640. + reach;
+            let sign = reach.signum();
+            for i in 0..4 {
+                self.rect(
+                    tip + sign * (i as f32 - 1.5),
+                    y,
+                    1.,
+                    10. - 2. * i as f32,
+                    ink,
+                );
+            }
+        }
+        self.rect(640., y, 2., 12., LABEL);
+        if let Some(avg) = s.survey {
+            let x = 640. + 68. * (avg / h.wind_max).clamp(-1., 1.);
+            self.rect(x, y, 4., 12., NAVY);
+            self.rect(x, y, 2., 12., WHITE);
+        }
+        if h.stabilized || calm {
+            self.fit(
+                718.,
+                y - 7.,
+                45.,
+                13.,
+                COOL,
+                if h.stabilized { "STAB" } else { "CALM" },
+            );
         }
     }
 }
@@ -491,6 +571,70 @@ impl Batch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_banner_uses_the_current_bay_and_the_actual_rig() {
+        use crate::{
+            campaign::Career,
+            progression::{play_run, Run},
+        };
+        let mut c = Career::default();
+        c.profile.licence = 10;
+        let mut run = Run::new(140, 1, [0; 10], 0);
+        play_run(&mut c, run);
+        let mut b = Batch::default();
+        let first = c.hud();
+        assert_eq!(first.banner, "TIER 1");
+        assert_eq!(first.bay, Some(1));
+        assert_eq!(first.wind_max, 0.);
+        b.bay_banner(&Scene::default(), &first);
+        assert!(!b.0.iter().any(|s| s.rect[1] > 56.));
+        run.bay = 4;
+        run.tiers[1] = 1;
+        play_run(&mut c, run);
+        let windy = c.hud();
+        assert!(windy.stabilized && windy.wind_max > 0.);
+        assert_eq!(windy.bay, Some(4));
+        b.0.clear();
+        b.bay_banner(&Scene::default(), &windy);
+        let pips = b.0.iter().filter(|s| s.rect[2] == 9.).collect::<Vec<_>>();
+        assert_eq!(pips.len(), 10);
+        assert_eq!(pips[3].rect[3], 13.);
+        assert_eq!(&pips[2].color[..3], &COOL.to_be_bytes()[1..]);
+        assert_eq!(&pips[4].color[..3], &EDGE.to_be_bytes()[1..]);
+    }
+
+    #[test]
+    fn wind_reaches_left_and_right_with_independent_survey_and_status() {
+        let mut h = Hud {
+            bay: Some(5),
+            wind_max: 0.08,
+            ..Default::default()
+        };
+        for (wind, center, width, assist, status) in [
+            (-0.04, 623., 34., false, ""),
+            (0.16, 674., 68., false, ""),
+            (0., 640., 0., false, "CALM"),
+            (0., 640., 0., true, "STAB"),
+        ] {
+            let s = Scene {
+                wind,
+                survey: Some(0.02),
+                ..Default::default()
+            };
+            let mut b = Batch::default();
+            h.stabilized = assist;
+            b.bay_banner(&s, &h);
+            assert!(b.0.iter().any(|p| p.rect == [center, 64., width, 6.]));
+            assert!(b.0.iter().any(|p| p.rect == [657., 64., 2., 12.]));
+            let label =
+                b.0.iter()
+                    .filter(|p| p.style[0] == 10. && p.rect[1] > 56.)
+                    .map(|p| (p.glyph[0] as u8 + 32) as char)
+                    .collect::<String>();
+            assert_eq!(label, format!("WIND{status}"));
+        }
+    }
 
     #[test]
     fn sales_retarget_from_the_visible_count_and_stop_with_the_clock() {
