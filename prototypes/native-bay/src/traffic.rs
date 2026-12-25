@@ -31,6 +31,62 @@ impl Batch {
         }
     }
 
+    // The audio clock wraps every 16 beats. Keep motion local to the
+    // skyline so a downbeat never washes over the aiming dots or cargo.
+    pub(super) fn song_lights(&mut self, bay: usize, beat: Beat) {
+        if !beat.available {
+            return;
+        }
+        let bars = beat.phase * (4. / std::f32::consts::TAU);
+        let beat_n = bars * 4.;
+        let ink = match bay {
+            2 | 6 | 9 => 0x85d5ef,
+            3 | 5 | 10 => AMBER,
+            7 => 0x9bdca4,
+            _ => 0xf3adbc,
+        };
+        // One small glint per beat with a staggered trail. Their positions
+        // stay fixed, even when the mix fades or the tempo drifts.
+        for i in 0..16 {
+            let age = (beat_n - i as f32).rem_euclid(16.);
+            if age >= 1.5 {
+                continue;
+            }
+            let x = 128. + ((i * 263 + bay * 83) % 1064) as f32;
+            let y = 32. + ((i * 61 + bay * 27) % 154) as f32;
+            let a = (1. - age / 1.5).powi(2) * (0.28 + 0.72 * beat.energy);
+            let r = pixel(4. + 12. * a);
+            self.light([x, y, 32., 32.], ink, a * 0.42);
+            for (w, h) in [(r, 2.), (2., r)] {
+                self.shape([x, y, w, h], ink, 0.).color[3] = (a * 205.) as u8;
+            }
+        }
+        if bay != 1 {
+            return;
+        }
+
+        // The crane's four bulbs chase up the girder. The stack behind
+        // the press vents once per bar, with the kick lighting its rim.
+        for n in 0..4 {
+            let t = (beat_n - n as f32).rem_euclid(4.);
+            let a = (1. - t).max(0.).powi(2) * (0.55 + 0.45 * beat.energy);
+            let x = 211. + n as f32 * 44.;
+            let y = 260. - n as f32 * 32.;
+            self.light([x, y, 44., 38.], AMBER, a * 0.78);
+            self.shape([x, y, 6., 4.], AMBER, 0.).color[3] = (60. + 195. * a) as u8;
+        }
+        let kick = (1. - bars.fract()).powi(6) * (0.3 + beat.energy * 0.7);
+        self.light([1080., 236., 75., 44.], AMBER, kick * 0.65);
+        for i in 0..10 {
+            let t = (bars - i as f32 * 0.034).rem_euclid(1.);
+            let x = pixel(1080. + t * 50. + (i as f32 * 2.4).sin() * (4. + t * 18.));
+            let y = pixel(232. - t * 95.);
+            let r = pixel(5. + t * 14.);
+            self.shape([x, y, r, r * 0.63], ink, 0.).color[3] =
+                ((1. - t).powi(2) * (25. + beat.energy * 45.)) as u8;
+        }
+    }
+
     fn beacon(&mut self, x: f32, y: f32, ink: u32, pulse: f32) {
         self.rect(x, y, 4., 4., ink);
         self.light([x, y, 28., 24.], ink, 0.23 + pulse * 0.65);
@@ -362,4 +418,29 @@ fn traffic_stays_bounded_and_off_the_launch_bay() {
             }
         }
     }
+}
+
+#[test]
+fn launch_yard_lights_follow_song_position_without_a_free_running_timer() {
+    let lights = |phase, available| {
+        let mut b = Batch::default();
+        b.song_lights(
+            1,
+            Beat {
+                phase,
+                energy: 0.8,
+                available,
+                ..Default::default()
+            },
+        );
+        b.0.into_iter()
+            .map(|s| (s.rect, s.color))
+            .collect::<Vec<_>>()
+    };
+    assert!(lights(0., false).is_empty());
+    let first = lights(0., true);
+    assert!(first.len() <= 26 && !first.is_empty());
+    assert_eq!(first, lights(0., true));
+    assert_ne!(first, lights(std::f32::consts::TAU / 16., true));
+    assert_eq!(first, lights(std::f32::consts::TAU, true));
 }

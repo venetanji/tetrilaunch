@@ -203,7 +203,6 @@ fn button(x: f32, y: f32, building: bool) -> Option<Key> {
         Key::KeyB,
         Key::KeyX,
         Key::KeyP,
-        Key::F11,
     ];
     art::control_at(x, y).map(|i| keys[i])
 }
@@ -723,7 +722,6 @@ fn pile_is_aimable_and_console_icons_are_clickable() {
         (300., Key::KeyB),
         (368., Key::KeyX),
         (452., Key::KeyP),
-        (520., Key::F11),
     ] {
         assert_eq!(button(x, 586., false), Some(key));
         assert!(on_console(x, 586.));
@@ -733,6 +731,7 @@ fn pile_is_aimable_and_console_icons_are_clickable() {
     assert_eq!(button(1070., 130., true), Some(Key::ArrowRight));
     assert_eq!(button(1070., 130., false), None);
     assert_eq!(button(256., 586., false), None);
+    assert_eq!(button(520., 586., false), None);
 }
 
 #[test]

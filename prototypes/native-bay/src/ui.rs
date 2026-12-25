@@ -136,6 +136,9 @@ impl Batch {
         self.rect(r.0, r.1, r.2, r.3, paint);
         self.center(r.0, r.1 - 9., 18., ink, label);
     }
+    pub(super) fn equipment(&mut self, i: usize, x: f32, y: f32, size: f32, age: f32) {
+        self.part(PARTS[i], x, y, size, age);
+    }
     pub(super) fn rig_part(&mut self, i: usize, x: f32, y: f32) {
         self.part(PARTS[i], x, y, 28., 0.);
     }

@@ -100,6 +100,12 @@ fn navigate(c: &mut Career, k: Key) {
             }
         }
         _ if len == 0 => (),
+        Key::ArrowRight | Key::KeyD if menu.is_draft() => c.focus = 1,
+        Key::ArrowLeft | Key::KeyA if menu.is_draft() => c.focus = 0,
+        Key::ArrowDown | Key::KeyS if menu.is_draft() => c.focus = 2,
+        Key::ArrowUp | Key::KeyW if menu.is_draft() => {
+            c.focus = menu.items.iter().position(|ch| ch.selected).unwrap_or(0)
+        }
         Key::ArrowDown | Key::KeyS | Key::Tab => c.focus = (c.focus + 1) % len,
         Key::ArrowUp | Key::KeyW => c.focus = (c.focus + len - 1) % len,
         Key::PageDown | Key::ArrowRight | Key::KeyD => c.focus = (c.focus + page).min(len - 1),
@@ -597,14 +603,14 @@ impl Native {
                 return;
             }
             self.launch_at = None;
-            self.view.hovered = art::control_at(x, y);
+            self.view.hovered = art::system_at(x, y);
             if self.cursor.is_some() && !on_console(x, y) {
                 self.view.pointer = self.cursor;
                 s.aim_cursor(x, y, self.loft);
             }
         }
     }
-    fn press(&mut self, d: &Display, touch: Option<u64>) {
+    fn press(&mut self, touch: Option<u64>) {
         if self.skip_clear() {
             return;
         }
@@ -627,12 +633,6 @@ impl Native {
                 None => (),
             }
             self.launch_at = self.cursor;
-        } else if let Some(i) = art::control_at(x, y) {
-            if i == 6 {
-                Self::fullscreen(d)
-            } else {
-                self.command([9, 1, 2, 7, 8, 11][i]);
-            }
         } else if self.launch_at.is_none() && !on_console(x, y) {
             if let Some(id) = touch {
                 self.view.pointer = None;
@@ -718,6 +718,9 @@ impl Native {
             scene.survey = self.sim.as_ref().map(sim::Sim::wind_average);
         }
         scene.menu = self.error.clone().or_else(|| self.c.menu.clone());
+        if let Some(m) = &mut scene.menu {
+            m.pad = self.c.pad_style;
+        }
         scene.focus = self.c.focus;
         if self.c.settings.fx && self.events.iter().any(|e| matches!(e, Event::Clear { .. })) {
             self.clear_until = self.view.time + 1.05;
@@ -807,7 +810,7 @@ impl Native {
             }
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             WindowEvent::MouseInput { state, button, .. } => match (button, state.is_pressed()) {
-                (MouseButton::Left, true) => self.press(d, None),
+                (MouseButton::Left, true) => self.press(None),
                 (MouseButton::Left, false) => {
                     if std::mem::take(&mut self.click)
                         && self.cursor.is_some_and(|[x, y]| !on_console(x, y))
@@ -826,7 +829,7 @@ impl Native {
             WindowEvent::Touch(t) if self.drag.is_none_or(|(id, _)| id == t.id) => {
                 self.point(d, t.location);
                 match t.phase {
-                    TouchPhase::Started => self.press(d, Some(t.id)),
+                    TouchPhase::Started => self.press(Some(t.id)),
                     TouchPhase::Ended => {
                         if let (Some((_, [a, b])), Some([x, y]), Some(s)) =
                             (self.drag.take(), self.cursor, &mut self.sim)
@@ -893,6 +896,47 @@ mod tests {
             .position(|i| !i.disabled && i.action == action)
             .unwrap_or_else(|| panic!("Missing {action} on {:?}", c.menu));
         navigate(c, Key::Enter);
+    }
+    #[test]
+    fn draft_navigation_previews_a_choice_and_launches_the_shown_build() {
+        let mut storage = save::Storage::open(true).unwrap();
+        let mut c = storage.enter(140, false);
+        c.action("skip");
+        let rig = [1, 2, 3, 1, 3, 2, 2, 3, 1, 3];
+        crate::progression::play_run(&mut c, crate::progression::Run::new(140, 1, rig, 90));
+        crate::progression::finish(
+            &mut c,
+            campaign::Report {
+                won: true,
+                funds: 1200,
+                ..Default::default()
+            },
+        );
+        select(&mut c, "run:continue");
+        assert!(c.menu.as_ref().unwrap().is_draft());
+        navigate(&mut c, Key::ArrowDown);
+        navigate(&mut c, Key::Enter);
+        assert!(c.menu.as_ref().unwrap().items[2].disabled);
+        navigate(&mut c, Key::ArrowRight);
+        navigate(&mut c, Key::Enter);
+        assert!(c.menu.as_ref().unwrap().items[1].selected);
+        navigate(&mut c, Key::ArrowDown);
+        navigate(&mut c, Key::Enter);
+        assert!(c.menu.is_none());
+        assert_eq!(c.hud().rig, rig);
+        assert_eq!(c.hud().hazards.iter().sum::<u8>(), 1);
+    }
+
+    #[test]
+    fn hud_uses_loaned_drill_and_school_levels() {
+        let mut storage = save::Storage::open(true).unwrap();
+        let mut c = storage.enter(140, false);
+        select(&mut c, "mission:school");
+        select(&mut c, "mission:flight:0");
+        assert_eq!(c.hud().rig, [0; 10]);
+        c.home();
+        c.drill("magazine");
+        assert_eq!(c.hud().rig, [0, 0, 0, 3, 0, 0, 0, 0, 0, 0]);
     }
     #[test]
     fn pad_dials_sling_deadzone_and_bindings() {

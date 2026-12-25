@@ -142,6 +142,7 @@ pub fn ticket(
         detail,
         pattern,
         bay: Bay {
+            rig: [0; 10],
             level,
             seed,
             title: name,

@@ -222,6 +222,7 @@ fn launch(c: &mut Career, run: Run) {
     c.report = None;
     let level = level_for_run(&run);
     c.start(Bay {
+        rig: run.tiers,
         seed: run.seed,
         title: format!("Bay {} / 10 - {}", run.bay, level.name),
         objective: format!("{}   Earn ${}", run.mode(), level.target_score),

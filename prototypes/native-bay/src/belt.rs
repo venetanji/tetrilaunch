@@ -1,7 +1,7 @@
 use super::{Batch, Scene, COOL, EDGE, GOLD, HOT, IRON, LABEL, NAVY, RECESS, STEEL, WHITE};
 
-// Separate setup, rotation, consumables and window controls by one gutter.
-const CENTERS: [f32; 7] = [72., 154., 222., 304., 372., 454., 522.];
+// Separate setup, rotation, consumables and pause by one gutter.
+const CENTERS: [f32; 6] = [72., 154., 222., 304., 372., 454.];
 const RACK_Y: f32 = 586.;
 pub fn control_at(x: f32, y: f32) -> Option<usize> {
     CENTERS
@@ -11,7 +11,7 @@ pub fn control_at(x: f32, y: f32) -> Option<usize> {
 
 // Mirror the app's rotation arrows and pack the controls as glyphs.
 const TURN: [u8; 8] = [0x80, 0xdc, 0xe2, 0xf3, 0x03, 0xc3, 0x66, 0x3c];
-const ICONS: [([u8; 8], &str); 7] = [
+const ICONS: [([u8; 8], &str); 6] = [
     (
         [0x20, 0xb0, 0xf0, 0x78, 0x1c, 0x0e, 0x07, 0x02],
         "TAB  BUILD",
@@ -30,10 +30,6 @@ const ICONS: [([u8; 8], &str); 7] = [
         "X  DEMOLITION",
     ),
     ([0x00, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x00], "P  PAUSE"),
-    (
-        [0xe7, 0x81, 0x81, 0, 0, 0x81, 0x81, 0xe7],
-        "F11  FULLSCREEN",
-    ),
 ];
 
 const SETUP: [(&str, &str); 10] = [
@@ -99,7 +95,7 @@ impl Batch {
     }
 
     pub(super) fn rack(&mut self, s: &Scene, campaign: bool, hovered: Option<usize>) {
-        if !campaign && s.hud.is_none() {
+        if !campaign {
             self.casing(61., 29., 110., 44.);
             self.condensed(23., 16., 11., 12., GOLD, "C CARGO");
             let label = crate::model::FINISHES[s.finish as usize];
@@ -126,27 +122,9 @@ impl Batch {
             } else {
                 hint
             };
-            let hint_owned;
-            let hint = if let Some(h) = &s.hud {
-                let labels = [
-                    "THAW LANCE",
-                    "ROTATE LEFT",
-                    "ROTATE RIGHT",
-                    "BOND BREAKER",
-                    "DEMOLITION",
-                    "PAUSE",
-                    "FULLSCREEN",
-                ];
-                let k = if i == 6 { "F11" } else { &h.hint_keys[i] };
-                hint_owned = format!("{}  {}", k.to_uppercase(), labels[i]);
-                &hint_owned
-            } else {
-                hint
-            };
             let selected = hovered == Some(i);
             let armed = i == 4 && s.active == 1;
             let stock = match i {
-                0 if s.hud.is_some() => Some(s.thaw),
                 3 => Some(s.charges[0]),
                 4 => Some(s.charges[1]),
                 _ => None,
@@ -163,32 +141,7 @@ impl Batch {
                 self.rect(x, y + 22., 60., 3., color);
             }
             let center = if stock.is_some() { x - 8. } else { x };
-            let bits = if s.hud.is_some() && i == 0 {
-                [0x18, 0x5a, 0x3c, 0xff, 0x3c, 0x5a, 0x18, 0]
-            } else if s.hud.is_some() && (i == 1 || i == 2) {
-                ICONS[3 - i].0
-            } else {
-                bits
-            };
-            let label = s
-                .hud
-                .as_ref()
-                .and_then(|h| h.pad_hints.as_ref())
-                .and_then(|buttons| buttons.get(i));
-            let cy = if let Some(name) = label {
-                let w = (57. / name.len() as f32).min(11.);
-                self.condensed(
-                    x - w * name.len() as f32 / 2.,
-                    y + 8.,
-                    w,
-                    12.,
-                    if stock == Some(0) { IRON } else { WHITE },
-                    name,
-                );
-                y - 7.
-            } else {
-                y
-            };
+            let cy = y;
             self.glyph([center, cy, 24., 24.], color, bits);
             if let Some(n) = stock {
                 self.condensed(x + 9., cy - 7., 12., 14., color, &n.to_string());

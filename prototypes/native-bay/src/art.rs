@@ -1,7 +1,10 @@
 #[path = "celebration.rs"]
 mod celebration;
+#[path = "instruments.rs"]
+mod instruments;
 #[path = "yard.rs"]
 mod yard;
+pub use instruments::system_at;
 pub use yard::{hit as yard_hit, Hit, PAGE};
 #[path = "belt.rs"]
 mod belt;
@@ -160,6 +163,7 @@ fn location(scene: &Scene, view: &View) -> usize {
 
 pub struct Art {
     sky: Beat,
+    counters: instruments::Counters,
     furnace: Furnace,
     pipeline: wgpu::RenderPipeline,
     atlas: wgpu::BindGroup,
@@ -220,6 +224,7 @@ impl Art {
         let skyline_len = batch.0.len();
         Self {
             sky: Beat::default(),
+            counters: Default::default(),
             furnace: Furnace::default(),
             atlas: junk::atlas(device, queue, &pipeline),
             pipeline,
@@ -244,6 +249,7 @@ impl Art {
 
     pub fn reset(&mut self) {
         self.award_at = None;
+        self.counters = Default::default();
         self.last_time = 0.;
         self.furnace = Furnace::default();
         self.bursts.clear();
@@ -297,9 +303,10 @@ impl Art {
         .to_bits();
         if view.fx {
             b.weather(bay, view.time, self.sky.energy);
+            b.song_lights(bay, self.sky);
             b.traffic(bay, view.time, self.sky);
         }
-        if scene.menu.is_none() || scene.hud.is_some() {
+        if scene.menu.is_none() || (scene.hud.is_some() && view.paused) {
             b.rails(scene);
             for &[x, y] in &scene.target_cells {
                 b.shape([x, y, 38., 38.], COOL, 0.).color[3] = 70;
@@ -335,19 +342,19 @@ impl Art {
             }
             b.plant(scene);
             if let Some(h) = &scene.hud {
-                b.instruments(scene, h, view);
+                b.instruments(scene, h, view, &mut self.counters);
             } else {
                 b.factory(scene, view);
+                b.rack(
+                    scene,
+                    view.session.is_some(),
+                    if view.paused || scene.over {
+                        None
+                    } else {
+                        view.hovered
+                    },
+                );
             }
-            b.rack(
-                scene,
-                view.session.is_some(),
-                if view.paused || scene.over {
-                    None
-                } else {
-                    view.hovered
-                },
-            );
         }
         if scene.menu.as_ref().and_then(|m| m.flight).is_none() {
             self.award_at = None;
@@ -891,6 +898,9 @@ impl Batch {
             &format!("{:>3}%", (s.power * 100.).round()),
         );
 
+        if s.hud.is_some() {
+            return;
+        }
         self.rect(300., 447., 536., 98., NAVY);
         for (x, label) in [
             (46., "FUNDS"),
@@ -900,51 +910,20 @@ impl Batch {
         ] {
             self.condensed(x, 410., 12., 14., LABEL, label);
         }
-        let quota = s.hud.is_some() && (s.target <= 0 || s.target == i32::MAX);
-        if quota {
-            self.rect(203., 447., 318., 90., NAVY);
-            self.fit(46., 409., 129., 14., LABEL, "LINES");
-            self.fit(205., 409., 149., 14., LABEL, "PROGRESS");
-            self.fit(46., 433., 136., 30., COOL, &s.lines.to_string());
-            self.fit(
-                205.,
-                433.,
-                143.,
-                30.,
-                WHITE,
-                &format!("{}/{}", s.objective_current, s.objective_goal),
-            );
-        }
         let cash = if s.funds < s.cost { HOT } else { COOL };
-        let time = if !s.timed && s.hud.is_some() {
-            LABEL
-        } else if s.seconds <= 10 {
-            HOT
-        } else {
-            WHITE
-        };
-        if !quota {
-            self.condensed(46., 433., 24., 30., cash, &format!("${}", s.funds));
-            self.condensed(211., 433., 24., 30., WHITE, &format!("${}", s.target));
-        }
+        let time = if s.seconds <= 10 { HOT } else { WHITE };
+        self.condensed(46., 433., 24., 30., cash, &format!("${}", s.funds));
+        self.condensed(211., 433., 24., 30., WHITE, &format!("${}", s.target));
         self.condensed(
             371.,
             433.,
             24.,
             30.,
             time,
-            &if s.hud.is_some() && !s.timed {
-                "--:--".into()
-            } else {
-                format!("{}:{:02}", s.seconds / 60, s.seconds % 60)
-            },
+            &format!("{}:{:02}", s.seconds / 60, s.seconds % 60),
         );
         let shots = if s.settling {
             0
-        } else if s.hud.is_some() && s.launches_left >= 0 {
-            s.launches_left
-        } else if s.hud.is_some() && s.pieces_left >= 0 {
-            s.pieces_left
         } else if s.cost == 0 {
             -1
         } else {
@@ -967,16 +946,10 @@ impl Batch {
             479.,
             25,
             12.,
-            if quota {
-                s.objective_current as f32 / s.objective_goal.max(1) as f32
-            } else {
-                s.funds as f32 / s.target.max(1) as f32
-            },
+            s.funds as f32 / s.target.max(1) as f32,
             cash,
         );
-        if quota && !s.settling {
-            self.fit(371., 472., 170., 15., COOL, "NO LAUNCH FEE");
-        } else if s.settling {
+        if s.settling {
             self.condensed(371., 472., 14., 16., GOLD, "SETTLING");
         } else {
             self.condensed(371., 472., 12., 14., LABEL, "COST");

@@ -97,6 +97,7 @@ fn lesson(i: usize, rig: [u8; 10]) -> Bay {
     let Some(f) = LESSONS.get(i) else {
         let level = level_for_run(&Run::new(0, 1, rig, 0));
         return Bay {
+            rig,
             seed,
             track: 0,
             title: "Final Exam".into(),
@@ -145,6 +146,7 @@ fn lesson(i: usize, rig: [u8; 10]) -> Bay {
         level.landing_target = Some(target(&level.standing_wall, shape));
     }
     Bay {
+        rig: if i < 4 { [0; 10] } else { rig },
         level,
         seed,
         track: 0,
@@ -237,6 +239,7 @@ fn drill(id: &str) -> Option<Bay> {
         (s ^ u32::from(b)).wrapping_mul(0x01000193)
     });
     Some(Bay {
+        rig,
         level: l,
         seed,
         title: name.into(),

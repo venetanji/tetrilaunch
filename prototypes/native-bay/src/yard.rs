@@ -1,6 +1,6 @@
 // All rectangles are in the same 1280x720 coordinate system as the cannon.
 use super::*;
-use crate::campaign::Menu;
+use crate::campaign::{Menu, PadStyle};
 
 pub const PAGE: usize = 8;
 pub enum Hit {
@@ -9,7 +9,20 @@ pub enum Hit {
     Page(isize),
     Beacon,
 }
+// The same bounds drive drawing, pointer focus and activation.
+const DRAFT: [[f32; 4]; 3] = [
+    [381., 318., 488., 288.],
+    [899., 318., 488., 288.],
+    [640., 593., 520., 62.],
+];
+
 pub fn hit(m: &Menu, focus: usize, x: f32, y: f32) -> Option<Hit> {
+    if m.is_draft() {
+        return DRAFT
+            .iter()
+            .position(|&[u, v, w, h]| (x - u).abs() <= w / 2. && (y - v).abs() <= h / 2.)
+            .map(Hit::Row);
+    }
     if m.title == "Tetrilaunch" && (x - 1099.).hypot(y - 94.) <= 26. {
         return Some(Hit::Beacon);
     }
@@ -70,13 +83,27 @@ fn wrap(text: &str, cols: usize) -> Vec<String> {
     lines
 }
 
+fn system_choice(action: &str) -> Option<usize> {
+    let (verb, index) = action.rsplit_once(':')?;
+    if !matches!(
+        verb,
+        "run:system" | "run:add" | "run:undo" | "run:buy" | "run:mount" | "run:drill"
+    ) {
+        return None;
+    }
+    index
+        .parse()
+        .ok()
+        .filter(|i: &usize| *i < crate::progression::SYSTEMS.len())
+}
+
 impl Batch {
     pub(super) fn fit(&mut self, x: f32, y: f32, max: f32, h: f32, c: u32, s: &str) {
         let clean = clean(s);
         let w = (max / clean.len().max(1) as f32).min(h * 0.85);
         self.condensed(x, y, w, h, c, &clean);
     }
-    fn paragraph(&mut self, x: f32, y: f32, width: f32, height: f32, c: u32, s: &str) {
+    pub(super) fn paragraph(&mut self, x: f32, y: f32, width: f32, height: f32, c: u32, s: &str) {
         let mut size = 16.;
         loop {
             let rows = wrap(s, (width / (size * 0.8)) as usize);
@@ -114,11 +141,27 @@ impl Batch {
         self.circle(1095., 90., 4., 0., WHITE);
         self.fit(147., 74., 790., 30., GOLD, &menu.title.to_uppercase());
         self.fit(148., 119., 985., 16., COOL, &menu.subtitle);
+        if menu.is_draft() {
+            self.draft_choices(menu, focus, v);
+            return;
+        }
         let start = focus / PAGE * PAGE;
         for (i, ch) in menu.items.iter().enumerate().skip(start).take(PAGE) {
             let y = 199. + 50. * (i - start) as f32;
             let on = i == focus;
-            self.rect(393., y, 514., 44., if on { GOLD } else { EDGE });
+            self.rect(
+                393.,
+                y,
+                514.,
+                44.,
+                if on {
+                    GOLD
+                } else if ch.selected {
+                    COOL
+                } else {
+                    STEEL
+                },
+            );
             self.rect(393., y, 510., 40., if on { 0x3c3140 } else { NAVY });
             let color = if ch.disabled {
                 DIM
@@ -142,9 +185,30 @@ impl Batch {
                     STEEL
                 },
             );
-            self.fit(163., y - 9., 444., 18., color, &ch.label);
+            let shift = if on && v.fx {
+                (v.time * 4.).sin() * 2.
+            } else {
+                0.
+            };
+            if on {
+                self.light([215., y, 214., 39.], GOLD, 0.13);
+            }
+            if let Some(n) = system_choice(&ch.action) {
+                self.system_art(n, [176., y], 38., 0., color);
+                self.fit(202., y - 9., 403., 18., color, &ch.label);
+            } else {
+                self.fit(165., y - 9., 441., 18., color, &ch.label);
+            }
+            if ch.disabled {
+                self.glyph(
+                    [625., y, 16., 16.],
+                    DIM,
+                    [0x3c, 0x66, 0x66, 0xff, 0xe7, 0xe7, 0xff, 0],
+                );
+                continue;
+            }
             self.text(
-                618.,
+                618. + shift,
                 y - 8.,
                 16.,
                 color,
@@ -165,7 +229,15 @@ impl Batch {
                 159.,
                 16.,
                 WHITE,
-                if home { "ESC  EXIT" } else { "ESC  BACK" },
+                &format!(
+                    "{}  {}",
+                    match menu.pad {
+                        Some(PadStyle::PlayStation) => "Circle",
+                        Some(PadStyle::Standard) => "B",
+                        None => "ESC",
+                    },
+                    if home { "EXIT" } else { "BACK" }
+                ),
             );
         }
         if menu.items.len() > PAGE {
@@ -205,6 +277,27 @@ impl Batch {
         let choice = menu.items.get(focus);
         if let Some(n) = menu.flight {
             self.wings(n, award_age);
+        } else if let Some(i) = choice.and_then(|c| system_choice(&c.action)).or_else(|| {
+            crate::progression::SYSTEMS
+                .iter()
+                .position(|&s| s == menu.title)
+        }) {
+            let age = if v.fx { v.time % 3. } else { 0. };
+            self.light([913., 249., 345., 142.], COOL, 0.23);
+            self.system_art(i, [913., 242.], 102., age, COOL);
+            for side in [-1., 1.] {
+                for n in 0..4 {
+                    self.rect(
+                        913. + side * (91. + n as f32 * 16.),
+                        246.,
+                        7.,
+                        24. - n as f32 * 4.,
+                        STEEL,
+                    );
+                }
+            }
+            let name = crate::progression::SYSTEMS[i].to_uppercase();
+            self.condensed(913. - name.len() as f32 * 6., 296., 12., 14., COOL, &name);
         } else {
             let art = choice.map_or("", |i| &i.action);
             // Expose the same markings on the belt selector, guide and draft
@@ -283,109 +376,32 @@ impl Batch {
             );
             self.paragraph(696., 480., 435., 142., WHITE, &ch.detail);
         }
-        self.condensed(
-            148.,
-            675.,
-            12.,
-            14.,
-            WHITE,
-            "UP / DOWN   SELECT      ENTER   CONFIRM      LEFT / RIGHT   PAGE",
-        );
+        self.menu_footer(menu);
     }
-    pub(super) fn instruments(&mut self, s: &Scene, h: &crate::campaign::Hud, v: &View) {
-        self.rect(300., 649., 532., 56., NAVY);
-        for i in 0..10 {
-            let x = 55. + i as f32 * 29.;
-            let tier = h.rig[i];
-            let color = if tier > 0 { COOL } else { STEEL };
-            if tier > 0 && i < 5 {
-                self.rig_part(i, x, 641.);
-            } else {
-                self.text(
-                    x - 6.,
-                    635.,
-                    12.,
-                    color,
-                    ["B", "L", "H", "M", "R", "B", "D", "T", "C", "I"][i],
-                );
-            }
-            for j in 0..3 {
-                self.rect(
-                    x - 7. + j as f32 * 7.,
-                    661.,
-                    5.,
-                    5.,
-                    if j < tier { GOLD } else { STEEL },
-                );
-            }
-        }
-        self.rect(344., 649., 2., 36., EDGE);
-        let hazards = h
-            .hazards
-            .iter()
-            .zip(["Q", "$", "T", "W", "P", "C", "R", "S", "V", "T", "M"])
-            .filter(|(n, _)| **n > 0)
-            .map(|(n, id)| format!("{id}{n}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        self.fit(
-            358.,
-            631.,
-            196.,
+
+    fn menu_footer(&mut self, menu: &Menu) {
+        let enter = match menu.pad {
+            Some(PadStyle::PlayStation) => "CROSS",
+            Some(PadStyle::Standard) => "A",
+            None => "ENTER",
+        };
+        let text = if menu.is_draft() {
+            format!("LEFT / RIGHT   CHOOSE      {enter}   TOGGLE      DOWN   GO TO LAUNCH")
+        } else if menu.items.len() > PAGE {
+            format!("UP / DOWN   SELECT      {enter}   CONFIRM      LEFT / RIGHT   PAGE")
+        } else {
+            format!("UP / DOWN   SELECT      {enter}   CONFIRM")
+        };
+        self.rect(640., 681., 1080., 38., NAVY);
+        let w = 13.;
+        self.condensed(
+            640. - text.len() as f32 * w * 0.5,
+            675.,
+            w,
             15.,
-            HOT,
-            if hazards.is_empty() {
-                "NO HAZARDS"
-            } else {
-                &hazards
-            },
+            WHITE,
+            &text,
         );
-        self.fit(
-            358.,
-            653.,
-            196.,
-            14.,
-            GOLD,
-            &format!("SCRAP {}", h.reserve + s.scrap as i32),
-        );
-        self.rect(300., 693., 532., 24., NAVY);
-        self.fit(45., 685., 365., 16., WHITE, &h.title);
-        self.fit(
-            431.,
-            686.,
-            126.,
-            14.,
-            if s.wind < 0. { HOT } else { COOL },
-            &s.survey.map_or_else(
-                || format!("WIND {:+.2}", s.wind),
-                |w| format!("WIND {:+.2} AVG {:+.2}", s.wind, w),
-            ),
-        );
-        if !h.objective.is_empty() && s.menu.is_none() {
-            self.casing(402., 41., 526., 66.);
-            self.paragraph(155., 23., 493., 40., WHITE, &h.objective);
-        }
-        if s.objective_goal > 0 && s.target > 0 && s.target != i32::MAX && v.hovered.is_none() {
-            self.rect(301., 543., 525., 21., NAVY);
-            self.fit(
-                47.,
-                537.,
-                490.,
-                14.,
-                if s.objective_current >= s.objective_goal {
-                    COOL
-                } else {
-                    GOLD
-                },
-                &format!(
-                    "GOAL {}/{}    {}",
-                    s.objective_current, s.objective_goal, s.hint
-                ),
-            );
-        } else if !s.hint.is_empty() && v.hovered.is_none() {
-            self.rect(301., 543., 525., 21., NAVY);
-            self.fit(47., 537., 490., 14., GOLD, &s.hint);
-        }
     }
 }
 #[test]
@@ -400,4 +416,162 @@ fn pages_keep_hit_targets_and_focus_aligned() {
         assert!(matches!(hit(&menu,focus,214.,y),Some(Hit::Row(i)) if i==focus));
     }
     assert!(hit(&menu, 18, 214., 370.).is_none());
+}
+
+#[test]
+fn draft_cards_and_launch_have_separate_hit_regions() {
+    use crate::campaign::Choice;
+    let menu = Menu::new("Hazard draft")
+        .item(Choice::new("Fuel Levy", "run:pick:1"))
+        .item(Choice::new("Crosswind", "run:pick:3"))
+        .item(Choice::new("Launch bay 2", "run:launch").disabled(true));
+    for (x, y, row) in [(390., 298., 0), (900., 298., 1), (640., 580., 2)] {
+        assert!(matches!(hit(&menu,0,x,y),Some(Hit::Row(i)) if i==row));
+    }
+    assert!(hit(&menu, 0, 640., 298.).is_none());
+}
+
+impl Batch {
+    fn draft_choices(&mut self, menu: &Menu, focus: usize, v: &View) {
+        for (i, &[x, y, w, h]) in DRAFT[..2].iter().enumerate() {
+            let ch = &menu.items[i];
+            let on = i == focus;
+            let ink = if ch.selected { COOL } else { GOLD };
+            self.rect(x, y + 4., w, h, NAVY);
+            self.rect(
+                x,
+                y,
+                w,
+                h,
+                if on {
+                    GOLD
+                } else if ch.selected {
+                    COOL
+                } else {
+                    EDGE
+                },
+            );
+            self.rect(x, y, w - 6., h - 6., NAVY);
+            self.rect(x, 242., w - 8., 128., if on { 0x39293a } else { RECESS });
+            self.rect(x, 306., w - 8., 3., if ch.selected { COOL } else { STEEL });
+            let left = x - w / 2. + 20.;
+            self.fit(
+                left,
+                194.,
+                114.,
+                15.,
+                if on { GOLD } else { LABEL },
+                if i == 0 { "01" } else { "02" },
+            );
+            if ch.selected {
+                self.fit(x + 118., 194., 114., 15., COOL, "SELECTED");
+            }
+            let age = if v.fx && on { v.time % 2. } else { 0. };
+            self.light([x, 238., 293., 120.], ink, if on { 0.21 } else { 0.09 });
+            let id = ch
+                .action
+                .rsplit(':')
+                .next()
+                .and_then(|n| n.parse::<usize>().ok())
+                .unwrap_or_default();
+            let inspection = menu.title == "Final Inspection";
+            // Each clause shows its actual material or the machinery it changes.
+            let material = if inspection {
+                match id {
+                    6 | 7 => 3,
+                    8 | 9 | 19 => 1,
+                    10 | 11 => 4,
+                    12 | 13 => 2,
+                    14 | 15 => 5,
+                    _ => 0,
+                }
+            } else {
+                [0, 0, 0, 0, 0, 3, 1, 4, 2, 5, 6]
+                    .get(id)
+                    .copied()
+                    .unwrap_or(0)
+            };
+            if material != 0 {
+                let lift = if on && v.fx {
+                    (v.time * 3.).sin() * 3.
+                } else {
+                    0.
+                };
+                self.preview(1, material, 0, [x, 241. + lift], 49.);
+            } else if inspection && id == 18 {
+                for (j, m) in [1, 3, 2].into_iter().enumerate() {
+                    self.preview(1, m, 0, [x - 81. + j as f32 * 81., 242.], 31.);
+                }
+            } else {
+                let part = if inspection {
+                    match id {
+                        0 => 5,
+                        1 => 4,
+                        2 | 3 => 8,
+                        4 | 16 => 2,
+                        5 => 0,
+                        _ => 6,
+                    }
+                } else {
+                    id.min(4) + 5
+                };
+                self.equipment(part, x, 241., 108., age);
+            }
+            self.fit(
+                left,
+                323.,
+                w - 40.,
+                22.,
+                if on { GOLD } else { WHITE },
+                &ch.label.to_uppercase(),
+            );
+            self.paragraph(
+                left,
+                361.,
+                w - 40.,
+                89.,
+                if on || ch.selected { WHITE } else { LABEL },
+                &ch.detail,
+            );
+        }
+        self.rect(640., 512., 1006., 72., NAVY);
+        self.fit(155., 504., 118., 15., LABEL, "NEXT BAY");
+        let preview = &menu.items[2].detail;
+        if preview.len() <= 65 {
+            self.fit(281., 504., 838., 16., WHITE, preview);
+        } else {
+            self.paragraph(281., 485., 838., 57., WHITE, preview);
+        }
+        let [x, y, w, h] = DRAFT[2];
+        let go = &menu.items[2];
+        let ink = if go.disabled { STEEL } else { COOL };
+        self.rect(x, y, w, h, if focus == 2 { GOLD } else { ink });
+        self.rect(
+            x,
+            y,
+            w - 8.,
+            h - 8.,
+            if focus == 2 && !go.disabled {
+                COOL
+            } else {
+                NAVY
+            },
+        );
+        let label = go.label.to_uppercase();
+        self.condensed(
+            x - 9. * label.len() as f32,
+            y - 11.,
+            18.,
+            22.,
+            if go.disabled {
+                LABEL
+            } else if focus == 2 {
+                NAVY
+            } else {
+                COOL
+            },
+            &label,
+        );
+        self.menu_footer(menu);
+    }
 }

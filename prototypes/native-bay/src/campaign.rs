@@ -93,6 +93,9 @@ pub struct Level {
 
 #[derive(Clone, Debug, Default)]
 pub struct Bay {
+    // The first lessons and contracts use stock machinery. Drills loan a
+    // specific build, even when the pilot owns different equipment.
+    pub rig: [u8; 10],
     pub level: Level,
     pub seed: u32,
     pub title: String,
@@ -119,6 +122,7 @@ pub struct Report {
 }
 #[derive(Default, Clone, Debug)]
 pub struct Menu {
+    pub pad: Option<PadStyle>,
     pub flight: Option<u8>,
     pub title: String,
     pub subtitle: String,
@@ -135,6 +139,9 @@ pub struct Choice {
     pub action: String,
 }
 impl Menu {
+    pub fn is_draft(&self) -> bool {
+        matches!(self.items.as_slice(), [a,b,go] if a.action.starts_with("run:pick:") && b.action.starts_with("run:pick:") && go.action == "run:launch")
+    }
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -268,6 +275,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 pub struct Hud {
+    pub goal_label: &'static str,
     pub title: String,
     pub objective: String,
     pub rig: [u8; 10],
@@ -836,7 +844,14 @@ impl Career {
         Hud {
             title: b.title.clone(),
             objective: b.objective.clone(),
-            rig: r.map_or_else(|| self.profile.mounted(), |r| r.tiers),
+            rig: b.rig,
+            goal_label: match &b.level.lesson_goal {
+                Some(LessonGoal::AtOnce { .. }) => "AT ONCE",
+                Some(LessonGoal::Combo { .. }) => "CHAIN",
+                Some(LessonGoal::TimedStreak { .. }) => "STREAK",
+                Some(LessonGoal::Grade { .. }) => "GRADE",
+                None => "LINES",
+            },
             hazards: r.map_or([0; 11], |r| r.hazards),
             reserve: r.map_or(0, |r| r.scrap),
             limit: (32 + b.level.pile_allowance).max(1) as usize,
