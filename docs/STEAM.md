@@ -1,5 +1,7 @@
 # Steam
 
+> The current workflows package Rust by default. See the [release checklist](NATIVE.md) for testing, upload controls and outstanding migration work. The shell instructions below apply to the previous version.
+
 The plan for shipping the Electron desktop build on Steam. The desktop shell,
 Steam packaging path and provisional achievement integration are implemented.
 Live achievement persistence, the overlay, Steam Cloud and store publication
