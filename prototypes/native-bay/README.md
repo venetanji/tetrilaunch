@@ -61,9 +61,13 @@ Each bay has a set of seven breakable objects. Launch Bay keeps its CRT televisi
 
 Three scenes change at the climax of their track. The express enters the neon city, polar dawn breaks over the ice palace and a ringed planet crosses the launch window. Each transition starts one bar before the climax and fades out during the fourth bar. The game renders these scenes from the playback clock.
 
+## Distribution
+
+Use the [native release checklist](../../docs/NATIVE.md) before tagging. The Rust project builds all five platforms. PR artifacts are for testing only.
+
 ## Local full-song playtest
 
-Run `./target/release/tetrilaunch-bay --song-run --seed 140` to start at the Tier 1 elevator with a disposable pilot. Add `--practice` to select any bay or tier. This mode does not touch saved pilots or Steam. Launch without `--song-run` to compare the original clock.
+Run `./target/release/tetrilaunch-bay --song-run --seed 140` to start at the Tier 1 elevator with a disposable pilot. Add `--practice` to select any bay or tier. This mode does not touch saved pilots or Steam. Normal launches save the pilot and run full songs. Use `--clock-run --no-save` to compare the original clock.
 
 Each bay uses the full track. The target keeps the old required net funds per second after hazards, relative to eight launches and a stock Reactor. Shift Cut raises that rate. Upgrades and carry still give you a head start.
 

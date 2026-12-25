@@ -61,6 +61,21 @@ pub fn system_at(x: f32, y: f32) -> Option<usize> {
     })
 }
 
+const TOUCH: [(f32, &str, usize); 3] = [
+    (121., "TURN LEFT", 1),
+    (300., "TURN RIGHT", 2),
+    (479., "PAUSE", 11),
+];
+pub fn touch_command(x: f32, y: f32) -> Option<usize> {
+    if let Some(i @ 5..=7) = system_at(x, y) {
+        return Some(i + 2);
+    }
+    TOUCH
+        .iter()
+        .find(|(cx, _, _)| (x - cx).abs() < 87. && (y - 671.).abs() < 21.)
+        .map(|p| p.2)
+}
+
 fn launches(s: &Scene) -> i32 {
     if s.settling {
         return 0;
@@ -200,7 +215,11 @@ impl Batch {
                     87.,
                     13.,
                     if n == 0 && !hot { LABEL } else { ink },
-                    key(button),
+                    if cfg!(any(target_os = "ios", target_os = "android")) {
+                        "TAP"
+                    } else {
+                        key(button)
+                    },
                 );
                 y + 18.
             } else {
@@ -215,6 +234,13 @@ impl Batch {
                     if j < tier { ink } else { STEEL },
                 );
             }
+        }
+        if cfg!(any(target_os = "ios", target_os = "android")) {
+            for (x, label, _) in TOUCH {
+                self.rect(x, 671., 174., 42., RECESS);
+                self.fit(x - 70., 663., 140., 16., WHITE, label);
+            }
+            return;
         }
         self.rect(300., 666., 532., 25., NAVY);
         if let Some(i) = v.hovered.filter(|&i| i < SYSTEMS.len()) {
@@ -1108,5 +1134,19 @@ mod tests {
             assert!(crate::on_console(x, y));
         }
         assert_eq!(system_at(600., 600.), None);
+    }
+}
+
+#[test]
+fn touch_targets_leave_the_pile_free() {
+    for (i, command) in [7, 8, 9].into_iter().enumerate() {
+        let [x, y] = slot(5 + i);
+        assert_eq!(touch_command(x, y), Some(command));
+    }
+    for (x, _, command) in TOUCH {
+        assert_eq!(touch_command(x, 671.), Some(command));
+    }
+    for y in 0..720 {
+        assert!(touch_command(595., y as f32).is_none());
     }
 }

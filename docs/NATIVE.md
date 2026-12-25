@@ -1,4 +1,19 @@
-# Shipping Tetrilaunch on Android & iOS
+# Rust distribution and release checklist
+
+Build from [native-bay](../prototypes/native-bay/README.md). Keep the project and both npm manifests and lockfiles on the same version. Run `node app/desktop/scripts/check-version.mjs` from the repository root with RELEASE_TAG set to the intended tag.
+
+| Target | Pull request rehearsal | Release |
+| --- | --- | --- |
+| Desktop | `desktop.yml` packages Windows NSIS, Intel and Apple Silicon DMGs and a Linux AppImage | Signed and notarized macOS builds, all installers attached to the GitHub Release. A separate manual Steam dispatch stages depots for playtest only. |
+| Android | `android.yml` builds and inspects an arm64 NativeActivity debug APK and release bundle | Existing com.tetrilaunch.app signing identity and Play internal track |
+| iOS | `ios.yml` builds an unsigned arm64 device app and launches the simulator build through its first frame | Existing com.tetrilaunch.game identity and TestFlight |
+| Game | `native.yml` checks formatting, Clippy, Rust tests, complete shifts and a software-rendered benchmark | No publishing |
+
+Use the Actions artifacts for review. A manual branch dispatch exercises the protected packaging environment where allowed. Mobile dispatches can still select Capacitor for comparison. Publish only via the approved release process. A version tag starts all three distribution workflows independently. A mobile manual dispatch needs both a version tag and the publish checkbox to upload. Production web deployment and Steam promotion stay separate.
+
+**Before a public cutover**, test an update over a real installation with saved progress and purchases. Rust uses its own save format. Legacy progress migration, mobile entitlements and restore, account services and online leaderboard parity are outstanding. Verify touch, audio, suspend/resume, safe areas, controller input and saves on hardware, and check the signed Steam overlay, achievements and Cloud paths in playtest. Do not promise those services or automatic migration based on a successful packaging run. Keep the existing web game, Capacitor and Electron sources for comparison.
+
+## Legacy Capacitor instructions
 
 The app has always been a Capacitor project on paper, but there was no working
 native path: no platform packages installed, no generated projects, no build

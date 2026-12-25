@@ -1,0 +1,46 @@
+name: Rust game checks
+on:
+  pull_request:
+    branches: [staging]
+    paths:
+      - 'prototypes/native-bay/**'
+      - 'app/public/audio/**'
+      - '.github/workflows/native.yml'
+  push:
+    branches: [staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rust-checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  game:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: prototypes/native-bay
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install native build and rendering dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libgl1-mesa-dri xvfb xauth
+          rustup show active-toolchain
+          rustup component add rustfmt clippy
+      - name: Check versions and formatting
+        run: |
+          node ../../app/desktop/scripts/check-version.mjs
+          cargo fmt --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+      - name: Test the game and full-length runs
+        run: |
+          cargo test --locked --release
+          cargo test --locked --release -- --ignored
+      - name: Compare rendered physics with effects enabled and disabled
+        run: |
+          cargo build --locked --release --bin tetrilaunch-bay
+          xvfb-run -a -s '-screen 0 1280x720x24' env WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 target/release/tetrilaunch-bay --bench

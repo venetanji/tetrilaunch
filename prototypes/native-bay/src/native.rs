@@ -210,7 +210,7 @@ pub struct Native {
     suspended: bool,
 }
 impl Native {
-    pub fn new() -> std::io::Result<Self> {
+    pub fn new(_el: &ActiveEventLoop) -> std::io::Result<Self> {
         let practice = std::env::args().any(|s| s == "--practice");
         let song_run = std::env::args().any(|s| s == "--song-run");
         let disposable = practice || song_run || std::env::args().any(|s| s == "--no-save");
@@ -221,11 +221,22 @@ impl Native {
             let (client, storage) = steam::Session::open()?;
             (Some(client), storage)
         };
-        #[cfg(not(feature = "steam"))]
+        #[cfg(all(target_os = "android", not(feature = "steam")))]
+        let mut storage = {
+            use winit::platform::android::ActiveEventLoopExtAndroid;
+            let dir = _el
+                .android_app()
+                .internal_data_path()
+                .ok_or_else(|| std::io::Error::other("No Activity files directory"))?;
+            save::Storage::load(Some(dir.join("tetrilaunch-native")))?
+        };
+        #[cfg(not(any(feature = "steam", target_os = "android")))]
         let mut storage = save::Storage::open(disposable)?;
         let mut c = storage.enter(shift_seed(), practice);
+        // Persist the music-timed career on normal launches. The explicit
+        // rehearsal flag still starts a clean, disposable elevator session.
+        c.song_run = song_run || !std::env::args().any(|s| s == "--clock-run");
         if song_run {
-            c.song_run = true;
             if practice {
                 c.home();
             } else {
@@ -286,6 +297,23 @@ impl Native {
             focused: true,
             suspended: false,
         }
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn background(&mut self, d: &mut Display) {
+        self.suspended = true;
+        self.focused = false;
+        self.release();
+        if self.c.menu.is_none() {
+            self.c.pause();
+        }
+        self.audio.update(true, false, &[]);
+        self.sync(d);
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn foreground(&mut self) {
+        self.suspended = false;
+        self.focused = true;
+        self.last = Instant::now();
     }
     fn release(&mut self) {
         self.buttons.fill(false);
@@ -690,6 +718,12 @@ impl Native {
         let Some([x, y]) = self.cursor else { return };
         if self.c.capture.is_some() || self.error.is_some() {
             return;
+        }
+        if touch.is_some() && self.c.menu.is_none() {
+            if let Some(action) = art::touch_command(x, y) {
+                self.command(action);
+                return;
+            }
         }
         if let Some(m) = &self.c.menu {
             match art::yard_hit(m, self.c.focus, x, y) {

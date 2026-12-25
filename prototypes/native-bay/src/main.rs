@@ -165,6 +165,11 @@ impl Display {
         );
         self.queue.submit([encoder.finish()]);
         frame.present();
+        #[cfg(target_os = "ios")]
+        {
+            static FIRST: std::sync::Once = std::sync::Once::new();
+            FIRST.call_once(|| eprintln!("Tetrilaunch presented first frame"));
+        }
     }
 }
 const DIGITS: [Key; 10] = [
@@ -495,15 +500,35 @@ struct App {
     cursor: [f32; 2],
 }
 impl ApplicationHandler for App {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        if let (Some(n), Some(d)) = (&mut self.native, &mut self.display) {
+            n.background(d);
+        }
+        // Android invalidates the native window before the callback returns.
+        // Keep career, simulation and playback state across surface changes.
+        #[cfg(target_os = "android")]
+        {
+            self.display = None;
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Some(n) = &mut self.native {
+            n.foreground();
+            if let Some(d) = &self.display {
+                d.window.request_redraw();
+            }
+        }
         if self.display.is_some() {
             return;
         }
-        if self.benchmark.is_none() {
+        if self.benchmark.is_none() && self.native.is_none() && self.game.is_none() {
             if std::env::args().any(|s| s == "--reference-refit") {
                 self.game = Some(Game::new());
             } else {
-                match native::Native::new() {
+                match native::Native::new(el) {
                     Ok(game) => self.native = Some(game),
                     Err(e) => {
                         eprintln!("Cannot open native career: {e}");
@@ -700,11 +725,16 @@ impl ApplicationHandler for App {
         }
     }
 }
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn main() {
     #[cfg(feature = "steam")]
     if steam::restart() {
         return;
     }
+    launch(EventLoop::new().unwrap());
+}
+
+fn launch(event_loop: EventLoop<()>) {
     let mut app = App {
         pacing: std::env::args()
             .any(|a| a == "--fps")
@@ -714,7 +744,7 @@ fn main() {
             .then(|| bench::Trial::new(None)),
         ..Default::default()
     };
-    EventLoop::new().unwrap().run_app(&mut app).unwrap();
+    event_loop.run_app(&mut app).unwrap();
 }
 
 #[test]

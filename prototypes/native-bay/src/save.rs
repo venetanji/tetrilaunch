@@ -102,7 +102,7 @@ impl Storage {
         let dir = root.join("Tetrilaunch/saves").join(&owner);
         Self::load_for(Some(dir), Some(owner))
     }
-    fn load(dir: Option<PathBuf>) -> io::Result<Self> {
+    pub(crate) fn load(dir: Option<PathBuf>) -> io::Result<Self> {
         Self::load_for(dir, None)
     }
     fn load_for(dir: Option<PathBuf>, owner: Option<String>) -> io::Result<Self> {

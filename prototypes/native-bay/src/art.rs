@@ -8,7 +8,7 @@ mod instruments;
 mod workshop;
 #[path = "yard.rs"]
 mod yard;
-pub use instruments::system_at;
+pub use instruments::{system_at, touch_command};
 pub use yard::{hit as yard_hit, Hit, PAGE};
 #[path = "belt.rs"]
 mod belt;

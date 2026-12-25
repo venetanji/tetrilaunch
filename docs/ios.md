@@ -1,5 +1,7 @@
 # iOS (Capacitor) — build, sign, ship
 
+> The current workflows package Rust by default. See the [release checklist](NATIVE.md) for testing, upload controls and outstanding migration work. The shell instructions below apply to the previous version.
+
 The native iOS project lives in **`app/ios/`** and is committed to the repo. Everything
 below assumes a paid **Apple Developer Program** membership ($99/yr — required for
 TestFlight and the App Store; a free Apple ID can only side-load to your own device for
