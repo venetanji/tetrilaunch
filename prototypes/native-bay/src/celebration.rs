@@ -26,30 +26,27 @@ impl Batch {
             (lo + hi) * CELL * 0.5
         };
         let pivot = [x - mid(0), y - mid(1)];
+        let first = self.0.len();
         if s.size == 4 {
             self.preview(s.next, s.finish, s.rotation, pivot, CELL);
-            self.0.last_mut().unwrap().color[3] = 84;
-        }
-        for &[a, b] in &s.loaded_cells {
-            let (u, v) = (pivot[0] + a * CELL, pivot[1] + b * CELL);
-            self.shape([u, v, CELL, CELL], ink, 0.).color[3] = 38;
-            for (i, j) in [(-1., 0.), (1., 0.), (0., -1.), (0., 1.)] {
-                if s.loaded_cells
-                    .iter()
-                    .any(|[c, d]| (c - a - i).abs() + (d - b - j).abs() < 0.01)
-                {
-                    continue;
-                }
-                for (w, c) in [(4., NAVY), (2., ink)] {
-                    self.rect(
-                        u + i * (CELL / 2. - 2.),
-                        v + j * (CELL / 2. - 2.),
-                        if i == 0. { CELL } else { w },
-                        if j == 0. { CELL } else { w },
-                        c,
-                    );
-                }
+        } else {
+            for &[a, b] in &s.loaded_cells {
+                self.special(
+                    pivot[0] + a * CELL,
+                    pivot[1] + b * CELL,
+                    CELL,
+                    0.,
+                    s.finish,
+                    false,
+                );
             }
+        }
+        // Tint the same cutout as live cargo. The old 63/255 sprite and
+        // 29/255 tint combined to 84/255 at lock, after the shared fade.
+        let [_, r, g, b] = ink.to_be_bytes();
+        for sprite in &mut self.0[first..] {
+            sprite.style[0] = 11.;
+            sprite.color = [r, g, b, 112];
         }
     }
 

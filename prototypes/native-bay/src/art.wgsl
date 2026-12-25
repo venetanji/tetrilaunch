@@ -283,7 +283,7 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let uv = vec2u(clamp((p/half+1.0)*4.0,vec2f(0),vec2f(7.99)));
             a *= select(0.0,1.0,stamp(v.glyph,uv));
         }
-        case 5, 9: {
+        case 5, 9, 11: {
             let origin = vec2u(v.glyph.x & 65535u, v.glyph.x >> 16u);
             let size = vec2u(v.glyph.y & 65535u, v.glyph.y >> 16u);
             let pixel = vec2u((p/half + 1.0)*0.5 * vec2f(size));
@@ -309,6 +309,11 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let density = world_per_pixel * f32(size.y) / (2.0 * half.y);
             let lod = select(0u,1u,density >= 1.7) + select(0u,1u,density >= 3.4);
             let tile = textureLoad(yard, source >> vec2u(lod), i32(lod));
+            if style == 11 {
+                // Mask the ready/load tint with the worn rim and transparent
+                // corners of the cargo. Tint accounts for 29/84 of the ghost.
+                return vec4f(mix(linear(tile.rgb), linear(c), 29.0/84.0), a * tile.a);
+            }
             c = tile.rgb;
             a *= tile.a;
         }

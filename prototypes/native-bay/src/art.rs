@@ -1210,11 +1210,39 @@ fn manual_aim_draws_a_rotated_ghost_without_a_pointer() {
         let ghost = batch
             .0
             .iter()
-            .find(|s| s.style[0] == 5.)
+            .find(|s| s.style[0] == 11.)
             .expect("controller silhouette");
-        assert_eq!(ghost.color[3], 63);
+        assert_eq!(ghost.color[3], 84);
         assert!((ghost.rect[0] - x).hypot(ghost.rect[1] - y) < 0.01);
         sim.rotate();
+    }
+}
+
+#[test]
+fn landing_uses_only_the_live_cutout_and_reticle() {
+    let mut s = crate::sim::Sim::for_bay(&crate::campaign::Bay::default()).scene();
+    s.hud = Some(Default::default());
+    let point = [940., 450.];
+    for shape in 0..7 {
+        for turn in 0..4 {
+            s.next = shape;
+            s.rotation = turn;
+            s.loaded_cells = crate::sim::offsets(shape, turn)
+                .map(|[x, y]| [x / crate::sim::CELL, y / crate::sim::CELL])
+                .to_vec();
+            let mut live = Batch::default();
+            live.preview(shape, s.finish, turn, point, crate::sim::CELL);
+            let mut b = Batch::default();
+            b.landing_preview(&s, Some(Landing { point, clarity: 1. }));
+            let ghost = b.0[0];
+            assert_eq!(ghost.glyph, live.0[0].glyph);
+            assert_eq!(ghost.style[1..], live.0[0].style[1..]);
+            assert_eq!(ghost.style[0], 11.);
+            assert_eq!(ghost.color[3], 84);
+            assert!((ghost.rect[0] - point[0]).hypot(ghost.rect[1] - point[1]) < 0.01);
+            assert_eq!(b.0.len(), 5);
+            assert!(b.0[1..].iter().all(|s| s.style[0] == 2.));
+        }
     }
 }
 
@@ -1252,7 +1280,7 @@ fn reload_scatter_matches_the_original_and_moves_the_entire_landing_preview() {
     b.landing_preview(&s, Some(landing));
     let ghost = &b.0[first];
     let reticle = b.0.last().unwrap();
-    assert_eq!(ghost.color[3], 6);
+    assert_eq!(ghost.color[3], 8);
     assert_eq!(reticle.color[3], 18);
     for shape in [ghost, reticle] {
         assert!((shape.rect[0] - x).hypot(shape.rect[1] - y) < 0.001);
@@ -1295,6 +1323,6 @@ fn landing_opacity_rises_until_lock_and_motion_is_optional() {
             assert!(opacity >= prior);
             prior = opacity;
         }
-        assert_eq!(prior, 63);
+        assert_eq!(prior, 84);
     }
 }
