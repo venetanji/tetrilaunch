@@ -22,7 +22,6 @@ use session::{Action, Phase, Session};
 use std::{collections::HashSet, sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
-    dpi::PhysicalSize,
     event::{ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode as Key, PhysicalKey},
@@ -84,16 +83,22 @@ impl Display {
             && (std::env::args().any(|a| a == "--fullscreen")
                 || (cfg!(windows) && !std::env::args().any(|a| a == "--windowed"))))
         .then_some(winit::window::Fullscreen::Borderless(None));
-        let window = Arc::new(
-            el.create_window(
-                Window::default_attributes()
-                    .with_title("Tetrilaunch  /  Native Bay")
-                    .with_inner_size(PhysicalSize::new(1280, 720))
-                    .with_fullscreen(fullscreen)
-                    .with_resizable(!benchmark),
-            )
-            .unwrap(),
-        );
+        let attributes = Window::default_attributes()
+            .with_title("Tetrilaunch  /  Native Bay")
+            .with_fullscreen(fullscreen)
+            .with_resizable(!benchmark);
+        // Mobile surfaces belong to the OS. A physical desktop size here
+        // makes UIKit create a small window in one corner of a Retina screen.
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        let attributes = attributes.with_inner_size(winit::dpi::PhysicalSize::new(1280, 720));
+        #[cfg(target_os = "ios")]
+        let attributes = {
+            use winit::platform::ios::{ValidOrientations, WindowAttributesExtIOS};
+            attributes
+                .with_valid_orientations(ValidOrientations::Landscape)
+                .with_prefers_status_bar_hidden(true)
+        };
+        let window = Arc::new(el.create_window(attributes).unwrap());
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
         let surface = instance.create_surface(window.clone()).unwrap();
         let adapter = instance
@@ -168,7 +173,12 @@ impl Display {
         #[cfg(target_os = "ios")]
         {
             static FIRST: std::sync::Once = std::sync::Once::new();
-            FIRST.call_once(|| eprintln!("Tetrilaunch presented first frame"));
+            FIRST.call_once(|| {
+                eprintln!(
+                    "Tetrilaunch presented first frame {}x{} px",
+                    self.config.width, self.config.height
+                )
+            });
         }
     }
 }

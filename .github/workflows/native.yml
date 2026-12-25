@@ -16,7 +16,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   game:
-    runs-on: ubuntu-24.04
+    # Pin the replay host. The older libm on 24.04 perturbs long collision
+    # sequences in the fixed-seed balance tests. Keep their original thresholds.
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     defaults:
       run:

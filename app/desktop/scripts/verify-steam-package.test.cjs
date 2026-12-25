@@ -4,7 +4,6 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const asar = require("@electron/asar");
-const { spawnSync } = require("node:child_process");
 const vm = require("node:vm");
 const { createRequire } = require("node:module");
 const yaml = require("js-yaml");
@@ -163,46 +162,35 @@ test("workflow only marks explicit Steam uploads and preserves all macOS signing
     { event: "push", upload: true, steam: false },
     { event: "release", upload: true, steam: false },
   ];
-  for (const script of ["dist:win", "dist:linux", "dist:mac"]) {
-    for (const scenario of scenarios) {
-      await t.test(`${script} ${scenario.event} steam_upload=${scenario.upload}`, async (subtest) => {
-        const root = await fs.mkdtemp(path.join(os.tmpdir(), "tetrilaunch-workflow-"));
-        subtest.after(() => fs.rm(root, { recursive: true, force: true }));
-        const binaryDir = path.join(root, "bin");
-        const argsFile = path.join(root, "npm-args.json");
-        await fs.mkdir(binaryDir);
-        await fs.writeFile(path.join(binaryDir, "npm"),
-          "#!/usr/bin/env node\nrequire('node:fs').writeFileSync(process.env.PACKAGE_ARGS_FILE, JSON.stringify(process.argv.slice(2)));\n",
-          { mode: 0o755 });
-        const secrets = {
-          MACOS_CERTIFICATE: "fixture-certificate", MACOS_CERTIFICATE_PASSWORD: "fixture-password",
-          MACOS_SIGNING_IDENTITY: "Fixture Identity", ASC_API_KEY_P8: "Zml4dHVyZQ==",
-          ASC_API_KEY_ID: "fixture-key-id", ASC_API_ISSUER_ID: "fixture-issuer",
-        };
-        const context = { github: { event_name: scenario.event }, inputs: { steam_upload: scenario.upload },
-          matrix: { script }, secrets };
-        const expand = (value) => value.replace(/\$\{\{\s*(.*?)\s*\}\}/g,
-          (_, expression) => String(vm.runInNewContext(expression, context)));
-        const step = workflow.jobs.package.steps.find(({ name }) => name ===
-          (script === "dist:mac" ? "Package, sign and notarize macOS" : "Package Windows or Linux"));
-        const interpreter = step.shell ?? (script === "dist:win" ? "pwsh" : "bash");
-        const result = spawnSync(interpreter, ["-c", expand(step.run)], {
-          cwd: root, encoding: "utf8",
-          env: { ...process.env, ...Object.fromEntries(Object.entries(step.env ?? {}).map(([key, value]) => [key, expand(value)])),
-            PATH: binaryDir + path.delimiter + process.env.PATH, RUNNER_TEMP: root, PACKAGE_ARGS_FILE: argsFile },
-        });
-        assert.equal(result.status, 0, result.stderr);
-        const expected = script === "dist:mac" ? ["run", "dist:mac", "--",
-          "--config.mac.identity=Fixture Identity", "--config.mac.hardenedRuntime=true",
-          "--config.mac.notarize=true", "--config.dmg.sign=true"] : ["run", script];
-        if (scenario.steam) {
-          if (script !== "dist:mac") expected.push("--");
-          expected.push("--config", "electron-builder.steam.yml");
-        }
-        assert.deepEqual(JSON.parse(await fs.readFile(argsFile, "utf8")), expected);
-      });
-    }
+  const { preview, package: release } = workflow.jobs;
+  const build = release.steps.find(step => step.run?.endsWith("/package.sh"));
+  const sign = release.steps.find(step => step.run?.endsWith("/macos.sh distribution"));
+  assert.deepEqual(preview.steps.find(step => step.run === build.run), build);
+  assert.equal(sign.if, "runner.os == 'macOS'");
+  assert.equal(preview.environment, undefined);
+  assert.equal(release.environment, "desktop-build");
+  assert.equal(JSON.stringify(preview).includes("secrets."), false);
+  const stage = release.steps.filter(step => step.name?.includes("depot") || step.name === "Archive Steam content");
+  assert.equal(stage.length, 2);
+  for (const scenario of [...scenarios, { event: "pull_request", upload: true, steam: false }]) {
+    await t.test(scenario.event + " steam_upload=" + scenario.upload, () => {
+      const context = { github: { event_name: scenario.event }, inputs: { steam_upload: scenario.upload } };
+      const evaluate = expression => vm.runInNewContext(expression.replace(/^\$\{\{|\}\}$/g, ""), context);
+      for (const step of [build, sign]) assert.equal(evaluate(step.env.STEAM_DEPOT_BUILD), scenario.steam);
+      for (const step of stage) assert.equal(evaluate(step.if), scenario.steam);
+      assert.equal(evaluate(release.steps.find(step => step.name === "Upload native installers").if), !scenario.steam);
+    });
   }
+  for (const key of ["MACOS_CERTIFICATE", "MACOS_CERTIFICATE_PASSWORD", "MACOS_SIGNING_IDENTITY",
+    "ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID"]) {
+    assert.equal(sign.env[key], "$" + "{{ secrets." + key + " }}");
+  }
+  const script = await fs.readFile(path.resolve(__dirname, "../../../prototypes/native-bay/desktop/macos.sh"), "utf8");
+  assert.match(script, /flags\+=\(--timestamp --options runtime\)/);
+  assert.match(script, /codesign --sign "\$identity" "\$\{flags\[@\]\}" "\$app"/);
+  assert.match(script, /codesign --force --sign "\$identity" --timestamp "\$dmg"/);
+  assert.match(script, /notarytool submit[\s\S]*?--wait/);
+  assert.match(script, /stapler validate/);
 });
 test('packaged payload rejects omitted Auto-Cloud save implementation',async t=>{
  const built=await packaged(t,{omit:'steam-save.js'});

@@ -711,6 +711,15 @@ impl Native {
             }
         }
     }
+    // A second finger may tap a control while the first owns the slingshot.
+    // Do not feed its position or release to the drag.
+    fn secondary_touch(&mut self, phase: TouchPhase, [x, y]: [f32; 2]) {
+        if phase == TouchPhase::Started {
+            if let Some(action) = art::touch_command(x, y) {
+                self.command(action);
+            }
+        }
+    }
     fn press(&mut self, touch: Option<u64>) {
         if self.skip_clear() {
             return;
@@ -994,7 +1003,16 @@ impl Native {
                 (MouseButton::Middle, true) => self.command(1),
                 _ => (),
             },
-            WindowEvent::Touch(t) if self.drag.is_none_or(|(id, _)| id == t.id) => {
+            WindowEvent::Touch(t) if self.drag.is_some_and(|(id, _)| id != t.id) => {
+                let point = world_point(
+                    d.config.width,
+                    d.config.height,
+                    t.location.x as f32,
+                    t.location.y as f32,
+                );
+                self.secondary_touch(t.phase, point);
+            }
+            WindowEvent::Touch(t) => {
                 self.point(d, t.location);
                 match t.phase {
                     TouchPhase::Started => self.press(Some(t.id)),
@@ -1284,6 +1302,32 @@ mod tests {
             }
         }
         assert!(game.c.report.unwrap().won);
+    }
+
+    #[test]
+    fn second_finger_rotates_without_redirecting_or_firing_the_drag() {
+        let mut storage = save::Storage::open(true).unwrap();
+        let mut c = storage.enter(140, false);
+        navigate(&mut c, Key::Enter);
+        navigate(&mut c, Key::Enter);
+        let mut game = Native::with_devices(c, storage, Default::default(), None);
+        game.load_bay();
+        game.cursor = Some([100., 110.]);
+        let drag = Some((1, [200., 210.]));
+        game.drag = drag;
+        let before = game.sim.as_ref().unwrap().scene().rotation;
+        for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended] {
+            game.secondary_touch(phase, [300., 671.]);
+        }
+        assert_eq!(game.drag, drag);
+        assert_eq!(game.cursor, Some([100., 110.]));
+        assert_eq!(
+            game.sim.as_ref().unwrap().scene().rotation,
+            (before + 1) % 4
+        );
+        game.secondary_touch(TouchPhase::Started, [479., 671.]);
+        assert!(game.c.paused);
+        assert_eq!(game.drag, None);
     }
 
     #[test]

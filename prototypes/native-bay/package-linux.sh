@@ -42,7 +42,7 @@ for channel in linux-unpacked Tetrilaunch; do
     fi
     cargo rustc --locked --release --bin tetrilaunch-bay "${args[@]}" \
         --message-format=json-render-diagnostics -- "${link[@]}" "${extra[@]}" > "$stage/build.json"
-    exe=$(jq -er 'select(.reason=="compiler-artifact" and .target.name=="tetrilaunch-bay" and .executable!=null)|.executable' "$stage/build.json")
+    exe=$(jq -ser '[.[] | select(.reason=="compiler-artifact" and .target.name=="tetrilaunch-bay" and .executable!=null)|.executable] | last' "$stage/build.json")
     out="$stage/$channel"
     mkdir "$out"
     install -m755 "$exe" "$out/tetrilaunch"
@@ -50,7 +50,7 @@ for channel in linux-unpacked Tetrilaunch; do
     grep -q "Advanced Micro Devices X86-64" <<<"$(readelf -h "$exe")"
     check_abi "$exe"
     if [[ "$channel" == linux-unpacked ]]; then
-        sdk=$(jq -er 'select(.reason=="build-script-executed" and (.package_id|contains("steamworks-sys")))|.out_dir' "$stage/build.json")
+        sdk=$(jq -ser '[.[] | select(.reason=="build-script-executed" and (.package_id|contains("steamworks-sys")))|.out_dir] | last' "$stage/build.json")
         install -m644 "$sdk/libsteam_api.so" "$out/"
         check_abi "$out/libsteam_api.so"
     fi

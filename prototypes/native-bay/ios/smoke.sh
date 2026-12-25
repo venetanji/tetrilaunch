@@ -23,7 +23,7 @@ for ((i=0; i<90; i++)); do
         sleep 3
         kill -0 "$console"
         xcrun simctl io "$udid" screenshot "$out/smoke/first-frame.png"
-        echo "Tetrilaunch presented first frame"
+        python3 ios/verify-frame.py "$log" "$out/smoke/first-frame.png"
         exit 0
     fi
     kill -0 "$console" 2>/dev/null || break

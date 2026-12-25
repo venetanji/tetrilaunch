@@ -22,9 +22,9 @@ build() {
     if [[ $steam == true ]]; then flags+=(--features steam); fi
     cargo build --target "$target" --bin tetrilaunch-bay \
         "${flags[@]}" --message-format=json-render-diagnostics > "$stage/build.json"
-    exe=$(jq -er 'select(.reason=="compiler-artifact" and .target.name=="tetrilaunch-bay" and .executable!=null)|.executable' "$stage/build.json" | tr -d '\r')
+    exe=$(jq -ser '[.[] | select(.reason=="compiler-artifact" and .target.name=="tetrilaunch-bay" and .executable!=null)|.executable] | last' "$stage/build.json" | tr -d '\r')
     if [[ $steam == true ]]; then
-        sdk=$(jq -er 'select(.reason=="build-script-executed" and (.package_id|contains("steamworks-sys")))|.out_dir' "$stage/build.json" | tr -d '\r')
+        sdk=$(jq -ser '[.[] | select(.reason=="build-script-executed" and (.package_id|contains("steamworks-sys")))|.out_dir] | last' "$stage/build.json" | tr -d '\r')
     fi
 }
 
