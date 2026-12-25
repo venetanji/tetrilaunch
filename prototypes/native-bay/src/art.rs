@@ -1,0 +1,1279 @@
+#[path = "celebration.rs"]
+mod celebration;
+#[path = "front.rs"]
+mod front;
+#[path = "instruments.rs"]
+mod instruments;
+#[path = "yard.rs"]
+mod yard;
+pub use instruments::system_at;
+pub use yard::{hit as yard_hit, Hit, PAGE};
+#[path = "belt.rs"]
+mod belt;
+#[path = "furnace.rs"]
+mod furnace;
+use furnace::Furnace;
+#[path = "junk.rs"]
+mod junk;
+#[path = "traffic.rs"]
+mod traffic;
+pub use belt::control_at;
+#[path = "ui.rs"]
+mod ui;
+pub use ui::{menu_click, menu_key};
+
+use crate::{
+    model::{Beat, Event, Scene, View},
+    GpuFrame,
+};
+use bytemuck::{Pod, Zeroable};
+use font8x8::{UnicodeFonts, BASIC_FONTS};
+use std::f32::consts::TAU;
+
+const NAVY: u32 = 0x100f20;
+const STEEL: u32 = 0x313145;
+const COOL: u32 = 0x77dfbe;
+const GOLD: u32 = 0xffbd48;
+const LABEL: u32 = 0xb6b9cc;
+const PANEL: u32 = 0x1a1929;
+const RECESS: u32 = 0x29283c;
+const EDGE: u32 = 0x50495a;
+const IRON: u32 = 0x776c72;
+const HOT: u32 = 0xff7650;
+const WHITE: u32 = 0xffefd1;
+const DIM: u32 = 0xada6b0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Shape {
+    rect: [f32; 4],
+    color: [u8; 4],
+    style: [f32; 4],
+    glyph: [u32; 2],
+}
+
+struct Landing {
+    point: [f32; 2],
+    clarity: f32,
+}
+
+// Same 32-bit wrapping arithmetic as render.ts arcJitter. Pausing freezes
+// the sample, and rendering never consumes any of the gameplay RNG.
+fn arc_jitter(index: u32, step: u32, axis: u32) -> f32 {
+    let h = index
+        .wrapping_mul(374_761_393)
+        .wrapping_add(step.wrapping_mul(668_265_263))
+        .wrapping_add(axis.wrapping_mul(2_246_822_519));
+    let h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    (h >> 8) as f32 / 8_388_608. - 1.
+}
+
+#[derive(Default)]
+struct Batch(Vec<Shape>);
+
+impl Batch {
+    fn shape(&mut self, rect: [f32; 4], hex: u32, kind: f32) -> &mut Shape {
+        let [_, r, g, b] = hex.to_be_bytes();
+        self.0.push(Shape {
+            rect,
+            color: [r, g, b, 255],
+            style: [kind, 1., 0., 0.],
+            glyph: [0, 0],
+        });
+        self.0.last_mut().unwrap()
+    }
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32) {
+        self.shape([x, y, w, h], c, 0.);
+    }
+    fn rod(&mut self, start: [f32; 2], end: [f32; 2], width: f32, c: u32) {
+        let ([x, y], [u, v]) = (start, end);
+        let len = (u - x).hypot(v - y).max(0.01);
+        // Pad machinery by one texel for the stair steps at a rotated edge.
+        // Small icon strokes keep their exact width.
+        let (style, pad) = if width >= 4. { (6., 4.) } else { (0., 0.) };
+        self.shape(
+            [(x + u) * 0.5, (y + v) * 0.5, len + pad, width + pad],
+            c,
+            style,
+        )
+        .style = [style, (u - x) / len, (v - y) / len, 0.];
+    }
+    fn circle(&mut self, x: f32, y: f32, r: f32, width: f32, c: u32) {
+        self.shape([x, y, r * 2., r * 2.], c, 2.).style[3] = width;
+    }
+    fn light(&mut self, rect: [f32; 4], c: u32, a: f32) {
+        if a > 0.01 {
+            self.shape(rect, c, 3.).color[3] = (a * 255.) as u8;
+        }
+    }
+    fn glyph(&mut self, rect: [f32; 4], color: u32, bits: [u8; 8]) {
+        self.shape(rect, color, 4.).glyph = [
+            u32::from_le_bytes(bits[..4].try_into().unwrap()),
+            u32::from_le_bytes(bits[4..].try_into().unwrap()),
+        ];
+    }
+    fn text(&mut self, x: f32, y: f32, size: f32, c: u32, s: &str) {
+        self.condensed(x, y, size, size, c, s);
+    }
+    fn condensed(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, s: &str) {
+        for (i, ch) in s.chars().enumerate() {
+            if ch == ' ' {
+                continue;
+            }
+            if let Some(bits) = BASIC_FONTS.get(ch) {
+                self.glyph([x + w * (i as f32 + 0.5), y + h / 2., w, h], c, bits);
+            }
+        }
+    }
+}
+
+// The audio device reports whole buffers. Smooth the motion between those
+// updates, following the shortest path when the 16-beat phase wraps.
+fn follow_music(previous: Beat, target: Beat, dt: f32) -> Beat {
+    if !previous.available || !target.available {
+        return target;
+    }
+    let blend = 1. - (-dt.max(0.) / 0.085).exp();
+    let delta = target.phase - previous.phase;
+    let arc = delta - TAU * (delta / TAU).round();
+    Beat {
+        phase: (previous.phase + arc * blend).rem_euclid(TAU),
+        energy: previous.energy + (target.energy - previous.energy) * blend,
+        weights: std::array::from_fn(|i| {
+            previous.weights[i] + (target.weights[i] - previous.weights[i]) * blend
+        }),
+        available: true,
+    }
+}
+
+fn location(scene: &Scene, view: &View) -> usize {
+    if let Some(session) = view.session {
+        // Settlement advances the run before the player leaves the old bay.
+        if scene.over && scene.won {
+            if let Some(receipt) = session.receipt {
+                return usize::from(receipt.bay);
+            }
+        }
+        return usize::from(session.run.bay);
+    }
+    match view.practice_track {
+        n @ 0..=9 => n + 1,
+        n @ 10..=12 => n - 8,
+        _ => 1,
+    }
+}
+
+pub struct Art {
+    sky: Beat,
+    lobby: front::Lobby,
+    counters: instruments::Counters,
+    furnace: Furnace,
+    pipeline: wgpu::RenderPipeline,
+    atlas: wgpu::BindGroup,
+    buffer: wgpu::Buffer,
+    batch: Batch,
+    skyline_len: usize,
+    uploaded: bool,
+    award_at: Option<f32>,
+    bursts: Vec<(f32, Event, f32)>,
+    last_time: f32,
+}
+
+impl Art {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::include_wgsl!("art.wgsl"));
+        let attrs = wgpu::vertex_attr_array![
+            0 => Float32x4,
+            1 => Unorm8x4,
+            2 => Float32x4,
+            3 => Uint32x2
+        ];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Bay / instanced quads"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Shape>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &attrs,
+                }],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+        // The skyline is in world coordinates, so a resize only changes the
+        // viewport. Keep its instances resident at the front of both buffers.
+        let mut batch = Batch::default();
+        batch.skyline();
+        let skyline_len = batch.0.len();
+        Self {
+            sky: Beat::default(),
+            lobby: Default::default(),
+            counters: Default::default(),
+            furnace: Furnace::default(),
+            atlas: junk::atlas(device, queue, &pipeline),
+            pipeline,
+            buffer: Self::buffer(device, 2048),
+            batch,
+            skyline_len,
+            uploaded: false,
+            award_at: None,
+            bursts: vec![],
+            last_time: 0.,
+        }
+    }
+
+    fn buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Bay / shapes"),
+            size: (count * size_of::<Shape>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    pub fn reset(&mut self) {
+        self.award_at = None;
+        self.counters = Default::default();
+        self.last_time = 0.;
+        self.furnace = Furnace::default();
+        self.bursts.clear();
+    }
+
+    pub fn draw(&mut self, gpu: GpuFrame<'_>, scene: &Scene, view: &View, events: &[Event]) {
+        if !view.fx || view.time < self.last_time {
+            self.bursts.clear();
+        }
+        self.furnace.update(scene, view.time - self.last_time);
+        self.sky = follow_music(self.sky, view.beat, view.time - self.last_time);
+        let elapsed = (view.time - self.last_time).clamp(0., 0.1);
+        self.last_time = view.time;
+        self.bursts.retain(|(start, e, _)| {
+            view.time - *start
+                < if matches!(e, Event::Clear { .. }) {
+                    celebration::CLEAR_DURATION
+                } else {
+                    0.6
+                }
+        });
+        if view.fx {
+            self.bursts.extend(
+                events
+                    .iter()
+                    .filter(|e| !matches!(e, Event::Sound(_) | Event::Clear { .. }))
+                    .take(12)
+                    .chain(events.iter().filter(|e| matches!(e, Event::Clear { .. })))
+                    .map(|&e| (view.time, e, scene.angle)),
+            );
+            self.bursts.drain(..self.bursts.len().saturating_sub(32));
+        }
+        let b = &mut self.batch;
+        b.0.truncate(self.skyline_len);
+        let bay = location(scene, view);
+        // Only Launch Bay uses the original transparent yard silhouette.
+        b.0[1].color[3] = if bay == 1 { 255 } else { 0 };
+        let sky = &mut b.0[0];
+        sky.style[3] = self.sky.phase;
+        // The fullscreen quad does not rotate. Its two rotation channels
+        // and spare glyph word carry full-precision moon, eclipse, twin weights.
+        let [moon, eclipse, twins] = if view.fx { self.sky.weights } else { [0.; 3] };
+        sky.style[1] = moon;
+        sky.style[2] = eclipse;
+        sky.color = [bay as u8, (twins * 255.).round() as u8, 0, 255];
+        sky.glyph[1] = view.time.to_bits();
+        sky.glyph[0] = if view.fx && self.sky.available {
+            self.sky.energy
+        } else {
+            -1.0
+        }
+        .to_bits();
+        if view.fx {
+            b.weather(bay, view.time, self.sky.energy);
+            b.song_lights(bay, self.sky);
+            b.traffic(bay, view.time, self.sky);
+        }
+        if scene.menu.is_none() || (scene.hud.is_some() && view.paused) {
+            b.rails(scene);
+            for &[x, y] in &scene.target_cells {
+                b.shape([x, y, 38., 38.], COOL, 0.).color[3] = 70;
+                b.circle(x, y, 16., 2., COOL);
+            }
+            if view.fx {
+                self.furnace.draw(b, view.time);
+            }
+            b.compactor(scene, view.fx, view.beat);
+            if scene.overloaded && view.fx {
+                b.vent(scene.press_x, view.time);
+            }
+            let landing = b.guide(scene, view.time, view.fx);
+            b.belt(scene);
+            b.cannon(scene);
+            for block in &scene.blocks {
+                b.cargo(block);
+                if block.struck && matches!(block.item, crate::model::Item::Cargo { finish: 3, .. })
+                {
+                    b.circle(block.x, block.y, 9., 2., COOL);
+                }
+            }
+            for &[x, y] in &scene.bombs {
+                b.bomb(x, y);
+            }
+            if let Some([x, y]) = scene.bomb.filter(|_| scene.bombs.is_empty()) {
+                b.bomb(x, y);
+            }
+            // Keep the silhouette readable when aiming through settled cargo.
+            b.landing_preview(scene, landing);
+            for &(start, event, angle) in &self.bursts {
+                b.burst(event, view.time - start, angle);
+            }
+            b.plant(scene);
+            if let Some(h) = &scene.hud {
+                b.instruments(scene, h, view, &mut self.counters);
+            } else {
+                b.factory(scene, view);
+                b.rack(
+                    scene,
+                    view.session.is_some(),
+                    if view.paused || scene.over {
+                        None
+                    } else {
+                        view.hovered
+                    },
+                );
+            }
+        }
+        if scene.menu.as_ref().and_then(|m| m.flight).is_none() {
+            self.award_at = None;
+        }
+        if let Some(menu) = &scene.menu {
+            let age = if menu.flight.is_some() && view.fx {
+                view.time - *self.award_at.get_or_insert(view.time)
+            } else {
+                f32::INFINITY
+            };
+            if !self.lobby.draw(b, menu, scene.focus, view, elapsed) {
+                b.yard(menu, scene.focus, view, age);
+            }
+        } else if let Some(draft) = view.draft {
+            b.setup(draft);
+        } else if let Some(s) = view.session.filter(|_| scene.over && !view.paused) {
+            b.station(s, scene, view);
+        } else if view.paused || scene.over {
+            b.overlay(scene, view);
+        }
+        let bytes = bytemuck::cast_slice(&b.0);
+        if bytes.len() as u64 > self.buffer.size() {
+            self.buffer = Self::buffer(gpu.device, b.0.len().next_power_of_two());
+            self.uploaded = false;
+        }
+        if self.uploaded {
+            // Only the sky, silhouette and the dynamic suffix can change.
+            let offset = self.skyline_len * size_of::<Shape>();
+            gpu.queue
+                .write_buffer(&self.buffer, 0, &bytes[..2 * size_of::<Shape>()]);
+            gpu.queue
+                .write_buffer(&self.buffer, offset as u64, &bytes[offset..]);
+        } else {
+            gpu.queue.write_buffer(&self.buffer, 0, bytes);
+            self.uploaded = true;
+        }
+        let mut pass = gpu.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Bay"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: gpu.target,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        let [x, y, w, h] = crate::viewport(gpu.width, gpu.height);
+        pass.set_viewport(x, y, w, h, 0., 1.);
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.atlas, &[]);
+        pass.set_vertex_buffer(0, self.buffer.slice(..));
+        pass.draw(0..4, 0..b.0.len() as u32);
+    }
+}
+
+impl Batch {
+    fn skyline(&mut self) {
+        self.shape([640., 360., 1280., 720.], 0, 1.);
+        // Cut away the transparent top of the skyline. Leave the sky shader
+        // visible through the lattice and between the stacks.
+        self.yard_skyline();
+        self.rect(640., 685., 1280., 70., NAVY);
+        for i in 0..20 {
+            let x = i as f32 * 64. + 32.;
+            self.rect(x, 688., 58., 48., PANEL);
+            for j in 0..3 {
+                self.rect(x, 674. + 12. * j as f32, 42., 6., NAVY);
+            }
+            self.rect(x, 654., 62., 8., STEEL);
+            self.rect(x, 651., 60., 2., EDGE);
+        }
+    }
+
+    fn weather(&mut self, bay: usize, time: f32, energy: f32) {
+        let (dx, dy, w, h, color) = match bay {
+            2 => (-58., 230., 2., 12., 0x7fcbd9),
+            3 => (73., -6., 6., 2., 0xf9c287),
+            5 | 10 => (8., -72., 2., 5., 0xff8843),
+            6 => (-14., 29., 4., 4., 0xc3f1ff),
+            7 => (-4., -28., 3., 3., 0xadff41),
+            8 => (-106., 47., 14., 2., 0xffdec2),
+            _ => return,
+        };
+        let n = if bay == 8 { 8 } else { 70 };
+        for i in 0..n {
+            let r = i as f32;
+            let speed = 0.55 + (r * 0.618).fract();
+            let y = (r * 197.3 + dy * time * speed).rem_euclid(620.);
+            let x = (r * 317.4 + dx * time * speed + (y * 0.02 + r).sin() * 13.).rem_euclid(1280.);
+            let alpha = (0.48 + energy * 0.4) * (y * 0.005067).sin() * speed;
+            let shape = self.shape([x.round(), y.round(), w, h], color, 0.);
+            shape.color[3] = (alpha * 155.) as u8;
+            let angle: f32 = match bay {
+                2 => 0.23,
+                8 => -0.42,
+                _ => 0.,
+            };
+            shape.style[1] = angle.cos();
+            shape.style[2] = angle.sin();
+        }
+    }
+
+    fn rails(&mut self, s: &Scene) {
+        let overloaded = s.overloaded;
+        // Fade distant detail across the full press travel, including the extended bay.
+        self.shape([940., 420., 680., 600.], 0x090b1d, 7.);
+        for i in 0..9 {
+            self.rect(960. + 40. * i as f32, 540., 1., 360., 0x243450);
+            self.rect(1120., 360. + 40. * i as f32, 320., 1., 0x243450);
+        }
+        for i in 0..s.slots {
+            let x = 1260. - 40. * i as f32;
+            self.rect(x, 717., 34., 5., if overloaded { HOT } else { COOL });
+            for dir in [-1., 1.] {
+                self.rod([x + dir * 6., 687.], [x, 693.], 2., 0x377588);
+            }
+        }
+        for i in 0..18 {
+            self.rect(
+                1279. - s.slots as f32 * 40.,
+                370. + i as f32 * 20.,
+                2.,
+                10.,
+                if overloaded { HOT } else { 0x5ca7b4 },
+            );
+        }
+    }
+    fn piston(&mut self, plate: f32, axis: f32) {
+        // Slice the 96×48 piston at the socket and the end cap. The shaft
+        // runs through row 27. Stretch only its opaque chrome cross-section
+        // and tuck both ends under the rigid parts, even at fractional x.
+        const SCALE: f32 = 1.5;
+        let socket = 664.; // Leaves 6 px of exposed shaft with Bay Extension.
+        let joint = plate - 24.;
+        let span = joint - socket + 6.;
+        self.machine(
+            [(socket + joint) * 0.5, axis, span, 10. * SCALE],
+            [239, 22, 1, 10],
+            0.,
+        );
+        let barrel = 74. * SCALE;
+        self.machine(
+            [
+                socket - barrel * 0.5,
+                axis - 3. * SCALE,
+                barrel,
+                48. * SCALE,
+            ],
+            [160, 0, 74, 48],
+            0.,
+        );
+        self.machine(
+            [joint + 6. * SCALE, axis, 12. * SCALE, 14. * SCALE],
+            [244, 20, 12, 14],
+            0.,
+        );
+
+        // Bolt the moving cap to the back of the press.
+        self.rect(plate - 4., axis, 14., 44., NAVY);
+        self.rect(plate - 4., axis, 10., 40., IRON);
+        self.rect(plate - 3., axis + 1., 8., 38., STEEL);
+        for y in [axis - 15., axis + 15.] {
+            self.rect(plate - 5., y, 6., 6., NAVY);
+            self.rect(plate - 5., y - 1., 4., 3., GOLD);
+        }
+    }
+    fn compactor(&mut self, scene: &Scene, fx: bool, beat: Beat) {
+        let press_top = if scene.press_top > 0. {
+            scene.press_top
+        } else {
+            crate::sim::PRESS_TOP
+        };
+        let press_width = if scene.press_width > 0. {
+            scene.press_width
+        } else {
+            crate::sim::PRESS_WIDTH
+        };
+        let x = scene.press_x;
+        let left = x - press_width;
+        let mid = (x + left) * 0.5;
+        let height = 720. - press_top;
+        let y = press_top + height * 0.5;
+        let amber = GOLD;
+        let signal = if scene.warning {
+            WHITE
+        } else if scene.pressing {
+            amber
+        } else {
+            COOL
+        };
+        // Drive both joints from the same interpolated face as the plate.
+        for dy in [-86., 86.] {
+            self.piston(left, y + dy);
+        }
+        self.rect(mid, y, press_width, height, NAVY);
+        self.rect(mid, y, press_width - 6., height - 8., STEEL);
+        self.rect(left + 4., y, 4., height - 12., IRON);
+        for i in 0..((height - 12.) / 24.) as usize {
+            let py = press_top + 20. + i as f32 * 24.;
+            self.rod([left + 4., py + 6.], [x - 5., py - 6.], 10., 0xae5d21);
+            self.rod([left + 5., py + 4.], [x - 6., py - 7.], 7., amber);
+            if i % 4 == 1 {
+                self.rect(mid, py + 11., 20., 10., STEEL);
+                self.rect(mid, py + 11., 6., 6., NAVY);
+                self.rect(mid, py + 10., 4., 2., DIM);
+            }
+        }
+        self.rect(x - 2., y, 4., height, signal);
+        self.rect(mid, press_top + 3., press_width, 6., signal);
+        if fx {
+            self.light(
+                [x, press_top, 76., 55.],
+                signal,
+                if scene.warning { 0.7 } else { 0.23 },
+            );
+        }
+        // Keep the warning lights off the moving rod and visible with FX off.
+        for x in [610., 636.] {
+            self.rect(x, y - 118., 8., 12., NAVY);
+            self.rect(x, y - 118., 4., 10., STEEL);
+        }
+        self.rect(623., y - 127., 58., 16., NAVY);
+        self.rect(623., y - 128., 54., 12., STEEL);
+        // The sky eases across callbacks. The lamp needs the audible beat.
+        let lamp = if fx && beat.available && (beat.phase * 16.).cos() > 0.72 {
+            if scene.overloaded {
+                HOT
+            } else {
+                GOLD
+            }
+        } else {
+            EDGE
+        };
+        let side = if scene.warning { WHITE } else { lamp };
+        for (x, color) in [(607., side), (623., lamp), (639., side)] {
+            self.rect(x, y - 128., 12., 6., color);
+        }
+    }
+
+    fn vent(&mut self, face: f32, time: f32) {
+        // Confine exhaust and embers to the hot press. These short plumes
+        // never wash out the cargo or pulse the whole screen.
+        let x = face - crate::sim::PRESS_WIDTH * 0.5;
+        let y = crate::sim::PRESS_TOP;
+        self.light([x, y, 110., 98.], HOT, 0.55);
+        for i in 0..12 {
+            let t = (time * 1.3 + i as f32 / 12.).fract();
+            let drift = (t * 6. + i as f32 * 2.4).sin();
+            let px = x - 32. * t + drift * t * 20.;
+            let py = y - 6. - t * 84.;
+            if i % 3 == 0 {
+                let w = 8. + (t * 6.).floor() * 4.;
+                self.shape([px, py, w, w * 0.75], IRON, 0.).color[3] = (170. * (1. - t)) as u8;
+            } else {
+                self.rect(px, py, 3., 5., if t < 0.4 { GOLD } else { HOT });
+            }
+        }
+    }
+
+    // Port of render.ts drawTrajectory. Use the same reload ratio as the
+    // cannon ring so magazine upgrades and pile congestion shift both cues.
+    fn guide(&mut self, s: &Scene, seconds: f32, fx: bool) -> Option<Landing> {
+        let last = s.guide.len().checked_sub(1)?;
+        if last == 0 {
+            return None;
+        }
+        let reload = s.reload.clamp(0., 1.);
+        let ramp = |k: f32| (k * reload).exp_m1() / k.exp_m1();
+        let moving = fx && reload < 1.;
+        let clarity = if reload >= 1. { 1. } else { ramp(1.6) };
+        // expm1(.85*k) / expm1(k) = .5. The footprint has a much
+        // larger lit area than a dot, so let it form later than the arc.
+        let preview = if reload >= 1. { 1. } else { ramp(4.550_970_6) };
+        let cue = if moving {
+            // Three blinks per reload, accelerating towards lock.
+            let beat = (TAU * 3. * ramp(2.5)).cos();
+            clarity * (1. - 0.45 * 0.5 * (1. - beat))
+        } else {
+            clarity
+        };
+        if cue < 0.004 {
+            return None;
+        }
+
+        let scatter = if moving { 26. * (1. - clarity) } else { 0. };
+        let step = (seconds * 18.).floor() as u32;
+        for (i, &[x, y]) in s.guide.iter().enumerate().skip(1) {
+            let t = i as f32 / last as f32;
+            let spread = scatter * (0.3 + 0.7 * t);
+            let [x, y] = if spread > 0. {
+                // The simulation already samples one dot per three frames.
+                let index = i as u32 * 3;
+                [
+                    x + arc_jitter(index, step, 0) * spread,
+                    y + arc_jitter(index, step, 1) * spread,
+                ]
+            } else {
+                [x, y]
+            };
+            if i == last {
+                // Pass this exact sample through the cargo draw. The ring
+                // and whole piece converge together without blinking out.
+                return Some(Landing {
+                    point: [x, y],
+                    clarity: preview,
+                });
+            }
+            let opacity = ((0.9 * (1. - t) + 0.15) * cue).min(1.);
+            let radius = 4. * (1. - t) + 2.;
+            let ink = if s.ready { WHITE } else { DIM };
+            if fx {
+                self.light([x, y, 8. * radius, 8. * radius], ink, opacity * 0.35);
+            }
+            let first = self.0.len();
+            self.circle(x, y, radius + 1.2, 0., NAVY);
+            self.circle(x, y, radius, 0., ink);
+            self.fade_from(first, opacity);
+        }
+        None
+    }
+
+    fn landing_preview(&mut self, s: &Scene, landing: Option<Landing>) {
+        let Some(Landing {
+            point: [x, y],
+            clarity,
+        }) = landing
+        else {
+            return;
+        };
+        let first = self.0.len();
+        if s.hud.is_some()
+            && s.menu.is_none()
+            && !s.over
+            && !s.settling
+            && (!s.loaded_cells.is_empty() || s.active == 1)
+        {
+            self.footprint(s, [x, y]);
+        }
+        self.circle(x, y, 13., 3., NAVY);
+        self.circle(x, y, 11., 2.5, WHITE);
+        self.circle(x, y, 5., 0., NAVY);
+        self.circle(x, y, 3.8, 0., if s.ready { WHITE } else { DIM });
+        self.fade_from(first, clarity);
+    }
+    fn fade_from(&mut self, first: usize, opacity: f32) {
+        if opacity < 1. {
+            for shape in &mut self.0[first..] {
+                shape.color[3] = (shape.color[3] as f32 * opacity).round() as u8;
+            }
+        }
+    }
+
+    fn cannon(&mut self, s: &Scene) {
+        let color = if s.active == 1 || (s.overloaded && !s.ready) {
+            HOT
+        } else if s.ready {
+            COOL
+        } else {
+            GOLD
+        };
+        // The leg rests on the lower shoulder, leaving the raised feed clear.
+        self.rect(141., 353., 53., 61., NAVY);
+        self.rect(141., 353., 43., 61., IRON);
+        self.rect(141., 353., 29., 61., RECESS);
+        for y in [343., 352., 361.] {
+            self.rect(141., y, 19., 4., color);
+        }
+        for (w, c) in [(16., NAVY), (9., IRON)] {
+            self.rod([128., 317.], [87., 380.], w, c);
+        }
+        self.rect(125., 377., 122., 13., NAVY);
+        self.rect(125., 377., 115., 8., IRON);
+        for x in [79., 174.] {
+            self.circle(x, 377., 3., 0., NAVY);
+        }
+
+        let at = |a: f32, r: f32| [150. + a.cos() * r, 288. + a.sin() * r];
+        let dir = |r| at(s.angle, r);
+        let [bx, by] = dir(68.);
+        self.machine([bx, by, 96., 48.], [64, 0, 96, 48], s.angle);
+        self.circle(150., 288., 55., 0., NAVY);
+        self.machine([150., 288., 116., 116.], [0, 0, 64, 64], 0.);
+        self.circle(150., 288., 40., 0., NAVY);
+        for i in 0..36 {
+            let a = -TAU * 0.25 + i as f32 * TAU / 36.;
+            self.rod(
+                at(a, 36.),
+                at(a, 39.),
+                5.,
+                if (i as f32) < s.reload * 36. {
+                    color
+                } else {
+                    STEEL
+                },
+            );
+        }
+        if s.active == 1 {
+            self.bomb(150., 288.);
+        } else {
+            let size = if s.next == 0 {
+                16.
+            } else if s.next == 1 {
+                24.
+            } else {
+                20.
+            };
+            if s.pieces_left != 0 || s.hud.is_none() {
+                self.load(
+                    s.next,
+                    s.finish,
+                    s.rotation,
+                    &s.loaded_cells,
+                    [150., 288.],
+                    size,
+                );
+            }
+        }
+    }
+
+    fn bomb(&mut self, x: f32, y: f32) {
+        self.circle(x, y, 21., 0., NAVY);
+        self.circle(x, y, 18., 0., HOT);
+        self.circle(x, y, 14., 0., 0x733422);
+        for d in [-1., 1.] {
+            self.rod([x - 7., y - d * 7.], [x + 7., y + d * 7.], 4., WHITE);
+        }
+    }
+
+    fn casing(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.rect(x, y, w, h, NAVY);
+        self.rect(x, y, w - 6., h - 6., EDGE);
+        self.rect(x, y - h * 0.5 + 5., w - 10., 4., IRON);
+        self.rect(x, y + 2., w - 14., h - 16., PANEL);
+        for dx in [-1., 1.] {
+            for dy in [-1., 1.] {
+                let (u, v) = (x + dx * (w * 0.5 - 9.), y + dy * (h * 0.5 - 9.));
+                self.rect(u, v, 8., 8., NAVY);
+                self.rect(u, v - 1., 4., 4., DIM);
+                self.rect(u, v, 4., 2., IRON);
+            }
+        }
+    }
+    fn overlay(&mut self, s: &Scene, v: &View) {
+        self.shape([640., 360., 1280., 720.], NAVY, 0.).color[3] = 190;
+        let title = if v.paused && v.session.is_some() {
+            "PAUSED"
+        } else if s.won {
+            "TARGET MET"
+        } else if s.over {
+            if s.seconds == 0 {
+                "TIME UP"
+            } else if s.funds < s.cost {
+                "OUT OF FUNDS"
+            } else {
+                "BAY FULL"
+            }
+        } else {
+            "PAUSED"
+        };
+        let accent = if s.over && !s.won { HOT } else { COOL };
+        self.casing(640., 360., 620., 348.);
+        self.text(640. - 20. * title.len() as f32, 218., 40., accent, title);
+        let rows = if v.session.is_some() {
+            [
+                "MOUSE AIM        CLICK / SPACE FIRE".into(),
+                "Q / E ROTATE     R RETRY BAY".into(),
+                "TAB PRACTICE     ESC EXIT".into(),
+                "M MUSIC          F FX".into(),
+                "LEFT / RIGHT     CHOOSE OR REFIT".into(),
+            ]
+        } else if s.over {
+            [
+                format!("FUNDS   ${} / ${}", s.funds, s.target),
+                format!("LINES   {}     SCRAP   {}", s.lines, s.scrap),
+                format!("CHAIN   {}     FIRED   {}", s.chain, s.launches),
+                format!("LOST    {}", s.lost),
+                "ESC     EXIT".into(),
+            ]
+        } else {
+            [
+                "MOUSE AIM        CLICK / SPACE FIRE".into(),
+                "UP/DOWN AIM      LEFT/RIGHT POWER".into(),
+                "Q / E ROTATE     B BREAK    X BLAST".into(),
+                "TAB BUILD        R RESET    ESC EXIT".into(),
+                format!(
+                    "M MUSIC {}      F FX {}",
+                    if !v.beat.available {
+                        "N/A"
+                    } else if v.muted {
+                        "OFF"
+                    } else {
+                        "ON "
+                    },
+                    if v.fx { "ON" } else { "OFF" }
+                ),
+            ]
+        };
+        for (i, row) in rows.iter().enumerate() {
+            self.condensed(380., 286. + i as f32 * 31., 14., 16., WHITE, row);
+        }
+        self.rect(640., 452., 524., 2., STEEL);
+        let action = if s.over && v.session.is_none() {
+            "R RESTART"
+        } else {
+            "P RESUME"
+        };
+        self.text(640. - 11. * action.len() as f32, 477., 22., accent, action);
+    }
+
+    fn gauge(&mut self, x: f32, y: f32, n: usize, step: f32, fraction: f32, ink: u32) {
+        for i in 0..n {
+            let lit = (fraction * n as f32 - i as f32).clamp(0., 1.);
+            let left = x + i as f32 * step;
+            self.rect(left + step * 0.5, y, step - 2., 10., STEEL);
+            if lit > 0. {
+                let width = (step - 2.) * lit;
+                self.rect(left + 1. + width * 0.5, y, width, 10., ink);
+                self.rect(left + 1. + width * 0.5, y - 4., width, 2., WHITE);
+            }
+        }
+    }
+
+    fn plant(&mut self, s: &Scene) {
+        self.casing(301., 546., 578., 340.);
+        // Matching worn safety rails on the console and the press.
+        for x in [21., 581.] {
+            for i in 0..13 {
+                let y = 409. + 24. * i as f32;
+                self.rod([x - 5., y + 4.], [x + 4., y - 4.], 6., 0x995127);
+                self.rod([x - 5., y + 2.], [x + 4., y - 6.], 4., GOLD);
+            }
+        }
+        self.casing(390., 373., 394., 44.);
+        self.condensed(212., 367., 12., 14., WHITE, "POWER");
+        self.gauge(285., 373., 18, 12., s.power, GOLD);
+        self.condensed(
+            514.,
+            366.,
+            12.,
+            16.,
+            GOLD,
+            &format!("{:>3}%", (s.power * 100.).round()),
+        );
+
+        if s.hud.is_some() {
+            return;
+        }
+        self.rect(300., 447., 536., 98., NAVY);
+        for (x, label) in [
+            (46., "FUNDS"),
+            (211., "TARGET"),
+            (371., "TIME"),
+            (493., "SHOTS"),
+        ] {
+            self.condensed(x, 410., 12., 14., LABEL, label);
+        }
+        let cash = if s.funds < s.cost { HOT } else { COOL };
+        let time = if s.seconds <= 10 { HOT } else { WHITE };
+        self.condensed(46., 433., 24., 30., cash, &format!("${}", s.funds));
+        self.condensed(211., 433., 24., 30., WHITE, &format!("${}", s.target));
+        self.condensed(
+            371.,
+            433.,
+            24.,
+            30.,
+            time,
+            &format!("{}:{:02}", s.seconds / 60, s.seconds % 60),
+        );
+        let shots = if s.settling {
+            0
+        } else if s.cost == 0 {
+            -1
+        } else {
+            s.funds.max(0) / s.cost.max(1)
+        };
+        self.fit(
+            493.,
+            433.,
+            65.,
+            30.,
+            cash,
+            &if shots < 0 {
+                "--".to_owned()
+            } else {
+                shots.to_string()
+            },
+        );
+        self.gauge(
+            46.,
+            479.,
+            25,
+            12.,
+            s.funds as f32 / s.target.max(1) as f32,
+            cash,
+        );
+        if s.settling {
+            self.condensed(371., 472., 14., 16., GOLD, "SETTLING");
+        } else {
+            self.condensed(371., 472., 12., 14., LABEL, "COST");
+            self.condensed(493., 472., 14., 16., GOLD, &format!("${}", s.cost));
+        }
+
+        let payout = s.row_pay;
+        self.condensed(46., 513., 12., 14., LABEL, "BASE");
+        self.condensed(102., 511., 14., 18., GOLD, &format!("${payout}"));
+        self.condensed(180., 513., 12., 14., LABEL, "CHAIN");
+        self.condensed(250., 511., 14., 18., GOLD, &s.chain.to_string());
+        let load = s.blocks.len();
+        let limit = s
+            .hud
+            .as_ref()
+            .map_or_else(|| crate::sim::load_limit(s.mods[0]), |h| h.limit);
+        let ink = if s.overloaded {
+            HOT
+        } else if load >= limit.saturating_sub(8) {
+            GOLD
+        } else {
+            COOL
+        };
+        self.condensed(
+            308.,
+            513.,
+            12.,
+            14.,
+            ink,
+            if s.severe {
+                "JAM 2X"
+            } else if s.overloaded {
+                "JAM 1.5X"
+            } else {
+                "BAY LOAD"
+            },
+        );
+        self.gauge(415., 520., 8, 11., load as f32 / limit as f32, ink);
+        self.condensed(513., 513., 12., 14., ink, &format!("{load:02}"));
+    }
+
+    fn burst(&mut self, event: Event, age: f32, angle: f32) {
+        let (x, y, color, n) = match event {
+            Event::Shot => (
+                150. + angle.cos() * 115.,
+                288. + angle.sin() * 115.,
+                HOT,
+                10,
+            ),
+            Event::Impact(x, y) => (x, y, DIM, 4),
+            Event::Overload(face) => (face, crate::sim::PRESS_TOP, HOT, 20),
+            Event::Snap(x, y) | Event::BondBreak(x, y) => {
+                // Keep the flash on the joint, even when other corners stay linked.
+                let fade = (1. - age / 0.24).max(0.);
+                if fade > 0. {
+                    self.light([x, y, 104., 104.], GOLD, fade * 0.6);
+                    self.circle(x, y, 8. + (1. - fade) * 24., 3. * fade, WHITE);
+                }
+                // Individual seams shed fewer fragments than a whole pile.
+                let count = if matches!(event, Event::Snap(..)) {
+                    3
+                } else {
+                    7
+                };
+                for i in 0..count {
+                    let a = i as f32 * 2.4;
+                    let px = x + a.cos() * age * 152.;
+                    let py = y - (200. + a.sin() * 130.) * age + 470. * age * age;
+                    let r = a + age * 17.;
+                    let span = (1. - age / 0.6) * 7.;
+                    let u = [px - r.cos() * span, py - r.sin() * span];
+                    let v = [px + r.cos() * span, py + r.sin() * span];
+                    self.rod(u, v, 4., NAVY);
+                    self.rod(u, v, 2., if i % 2 == 0 { GOLD } else { DIM });
+                }
+                return;
+            }
+            Event::Sound(_) => return,
+            Event::Volatile(x, y) => {
+                let color = 0xd4ff3a;
+                let fade = (1. - age / 0.6).max(0.);
+                self.circle(x, y, 12. + 78. * (1. - fade), 5. * fade, color);
+                self.light([x, y, 192., 192.], color, fade * 0.5);
+                (x, y, color, 16)
+            }
+            Event::Blast(x, y) => {
+                self.circle(x, y, 24. + 170. * age, 6. * (1. - age / 0.6), HOT);
+                self.light([x, y, 310., 310.], HOT, (1. - age / 0.6) * 0.44);
+                (x, y, HOT, 24)
+            }
+            Event::Clear {
+                y,
+                slots,
+                pay,
+                grade,
+            } => {
+                self.row_clear(y, slots, pay, grade, age);
+                return;
+            }
+        };
+        let duration = if n > 10 { 0.6 } else { 0.28 };
+        let t = age / duration;
+        if t >= 1. {
+            return;
+        }
+        self.circle(x, y, 17. + t * 57., 4. * (1. - t), color);
+        self.light([x, y, 150., 150.], color, (1. - t) * 0.44);
+        for i in 0..n {
+            let a = i as f32 * TAU * 0.382;
+            let px = x + age * a.cos() * 130.;
+            let py = y + age * a.sin() * 190. + age * age * 300.;
+            let size = 2. * (3. * (1. - t)).ceil();
+            let ink = if i % 3 == 0 { WHITE } else { color };
+            self.rect(px, py, size, size, ink);
+            if i % 4 == 0 {
+                self.rect(px, py, size * 2., 2., ink);
+                self.rect(px, py, 2., size * 2., ink);
+            }
+        }
+    }
+}
+
+#[test]
+fn sky_eases_across_phase_wrap_and_stops_on_pause() {
+    let prev = Beat {
+        phase: TAU - 0.1,
+        energy: 0.,
+        weights: [0.; 3],
+        available: true,
+    };
+    let next = Beat {
+        phase: 0.1,
+        energy: 1.,
+        weights: [1., 0., 0.],
+        available: true,
+    };
+    let sky = follow_music(prev, next, 1. / 144.);
+    assert!(sky.phase > prev.phase && sky.phase < TAU);
+    assert!(sky.energy > 0. && sky.energy < 0.1);
+    assert_eq!(sky.weights[0], sky.energy);
+    assert_eq!(follow_music(sky, next, 0.).weights, sky.weights);
+    assert_eq!(follow_music(sky, next, 0.).phase, sky.phase);
+    assert!(!follow_music(sky, Beat::default(), 0.1).available);
+}
+
+#[test]
+fn hydraulic_joints_stay_seated_through_the_entire_stroke() {
+    // Bay Extension has the least clearance. Include a subpixel position
+    // between ticks, where an independently rounded end cap would drift.
+    for press_x in [720., 800., 891.25, 960.] {
+        let mut batch = Batch::default();
+        batch.compactor(
+            &Scene {
+                press_x,
+                ..Scene::default()
+            },
+            false,
+            Beat::default(),
+        );
+        for axis in [454., 626.] {
+            let mut parts: Vec<_> = batch
+                .0
+                .iter()
+                .filter(|s| s.style[0] == 5. && (s.rect[1] - axis).abs() < 10.)
+                .map(|s| s.rect)
+                .collect();
+            parts.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let [barrel, rod, cap] = parts[..] else {
+                panic!("expected three piston sections")
+            };
+            // The barrel's socket sits three source pixels below its centre.
+            assert_eq!(barrel[1] + barrel[3] * 3. / 48., axis);
+            assert_eq!((rod[1], cap[1]), (axis, axis));
+            let socket = barrel[0] + barrel[2] / 2.;
+            let joint = cap[0] - cap[2] / 2.;
+            assert_eq!(socket, 664.);
+            assert_eq!(joint, press_x - crate::sim::PRESS_WIDTH - 24.);
+            assert!(socket < joint);
+            assert!(rod[0] - rod[2] / 2. < socket);
+            assert!(rod[0] + rod[2] / 2. > joint);
+        }
+    }
+}
+
+#[test]
+fn lamp_tracks_the_beat_without_hiding_the_stroke_warning() {
+    let lights = |phase, fx, available, warning| {
+        let mut batch = Batch::default();
+        batch.compactor(
+            &Scene {
+                press_x: 800.,
+                warning,
+                ..Scene::default()
+            },
+            fx,
+            Beat {
+                phase,
+                available,
+                ..Beat::default()
+            },
+        );
+        [607., 623., 639.].map(|x| {
+            let s = batch
+                .0
+                .iter()
+                .find(|s| s.rect == [x, 412., 12., 6.])
+                .unwrap();
+            u32::from_be_bytes([0, s.color[0], s.color[1], s.color[2]])
+        })
+    };
+    for beat in 0..16 {
+        let phase = beat as f32 * TAU / 16.;
+        assert_eq!(lights(phase, true, true, false), [GOLD; 3]);
+        assert_eq!(lights(phase + TAU / 32., true, true, false), [EDGE; 3]);
+    }
+    assert_eq!(lights(0., true, true, true), [WHITE, GOLD, WHITE]);
+    assert_eq!(lights(0., false, true, true), [WHITE, EDGE, WHITE]);
+    assert_eq!(lights(0., true, false, false), [EDGE; 3]);
+}
+
+#[test]
+fn manual_aim_draws_a_rotated_ghost_without_a_pointer() {
+    let mut sim = crate::sim::Sim::for_bay(&crate::campaign::Bay::default());
+    sim.trim(-0.28, 0.9);
+    for _ in 0..4 {
+        let mut scene = sim.scene();
+        scene.hud = Some(Default::default());
+        let &[x, y] = scene.guide.last().unwrap();
+        let mut batch = Batch::default();
+        let landing = batch.guide(&scene, 0., true);
+        batch.landing_preview(&scene, landing);
+        let ghost = batch
+            .0
+            .iter()
+            .find(|s| s.color[3] == 84)
+            .expect("controller silhouette");
+        assert!((ghost.rect[0] - x).hypot(ghost.rect[1] - y) < 0.01);
+        sim.rotate();
+    }
+}
+
+#[test]
+fn launch_hides_the_arc_and_next_target_together() {
+    let mut sim = crate::sim::Sim::for_bay(&crate::campaign::Bay::default());
+    sim.fire().unwrap();
+    let mut scene = sim.scene();
+    scene.hud = Some(Default::default());
+    assert_eq!(scene.reload, 0.);
+    assert!(!scene.guide.is_empty());
+    let mut batch = Batch::default();
+    let landing = batch.guide(&scene, 0., true);
+    batch.landing_preview(&scene, landing);
+    assert!(batch.0.is_empty(), "old aim still visible on launch");
+}
+
+#[test]
+fn reload_scatter_matches_the_original_and_moves_the_entire_landing_preview() {
+    let sim = crate::sim::Sim::for_bay(&crate::campaign::Bay::default());
+    let mut s = sim.scene();
+    s.hud = Some(Default::default());
+    s.guide = vec![[220., 180.], [510., 80.], [810., 160.], [1090., 600.]];
+    s.reload = 0.5;
+    s.ready = false;
+    let mut b = Batch::default();
+    let landing = b.guide(&s, 1., true).unwrap();
+    // render.ts arcJitter(9, 18, axis), scaled by the half-reload spread.
+    let [x, y] = landing.point;
+    assert!((x - 1079.0985).hypot(y - 603.7753) < 0.001);
+    assert!((landing.clarity - 0.09317372).abs() < 1e-6);
+    // First dot at 1/3 of the arc, including the original blink envelope.
+    assert_eq!(b.0.iter().find(|s| s.style[0] == 2.).unwrap().color[3], 39);
+    let first = b.0.len();
+    b.landing_preview(&s, Some(landing));
+    let ghost = &b.0[first];
+    let reticle = b.0.last().unwrap();
+    assert_eq!(ghost.color[3], 8);
+    assert_eq!(reticle.color[3], 24);
+    for shape in [ghost, reticle] {
+        assert!((shape.rect[0] - x).hypot(shape.rect[1] - y) < 0.001);
+    }
+    assert_eq!(b.guide(&s, 1.04, true).unwrap().point, [x, y]);
+    assert_ne!(b.guide(&s, 1.06, true).unwrap().point, [x, y]);
+    assert_eq!(s.guide.last(), Some(&[1090., 600.]));
+}
+
+#[test]
+fn landing_opacity_rises_until_lock_and_motion_is_optional() {
+    let mut s = crate::sim::Sim::for_bay(&crate::campaign::Bay::default()).scene();
+    s.hud = Some(Default::default());
+    let target = *s.guide.last().unwrap();
+    for fx in [true, false] {
+        s.reload = 0.85;
+        s.ready = false;
+        let halfway = Batch::default().guide(&s, 0., fx).unwrap();
+        assert!((halfway.clarity - 0.5).abs() < 1e-6);
+        let mut prior = 0;
+        let mut previous = 0.;
+        for i in 1..=10 {
+            s.reload = i as f32 / 10.;
+            s.ready = i == 10;
+            let mut b = Batch::default();
+            let landing = b.guide(&s, i as f32 * 0.17, fx).unwrap();
+            if !fx || s.ready {
+                assert_eq!(landing.point, target);
+            }
+            let first = b.0.len();
+            assert!(landing.clarity > previous);
+            previous = landing.clarity;
+            b.landing_preview(&s, Some(landing));
+            let opacity = b.0[first].color[3];
+            // The first few samples can round to the same 8-bit texture alpha.
+            assert!(opacity >= prior);
+            prior = opacity;
+        }
+        assert_eq!(prior, 84);
+    }
+}

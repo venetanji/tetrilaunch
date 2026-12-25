@@ -1,0 +1,143 @@
+# Tetrilaunch · Dusk Terminal
+
+The native game runs entirely in Rust. Choose **Play** to open the tier elevator. On a new pilot, **Start Flight School** launches the first lesson and **Skip and Play** opens Tier 1. Return to school from **How to Play** or the **LS** floor. Switch pilots under **Settings**.
+
+On the elevator screen, press left from **Start New Run** to focus the selected floor. Move up or down and confirm to ride the lift. Each floor shows the run seal and three contract stamps. Select a contract card to play it or open **Workshop** to spend salvage.
+
+Use `--fullscreen` or press **F11** for borderless fullscreen. The window starts at 1280 × 720. The GPU draws directly at the physical window resolution, including 1920 × 1080 and 3840 × 2160. The 16∶9 playfield stays centered on other aspect ratios. Controls and physics share the same 1280 × 720 coordinate system at every size.
+
+## Playing a career
+
+* In **Deep Run**, earn the quota in ten successive bays. Choose hazards between sales, refit mounted systems with scrap after bays 3, 6 and 9 when an upgrade is available, and face Final Inspection in bay 10. Up to $150 above quota carries forward. A win without a retry earns a seal.
+* The **daily Contract board** offers limited shots, timing jobs and finite inventories. Complete all three on a page to reveal the next. A retry keeps the ticket and can deal its inventory in a different order. The board changes at midnight UTC.
+* Claim a tier after clearing its run and stamping three contracts. The **Workshop** spends salvage across ten systems and rack slots. A stowed system still uses build budget. The **Field guide** links to drills as they open.
+* **Skydeck** opens after completing the ladder and sealing all ten tiers. Its daily run has cumulative inspections and a single attempt. **Tier S** allows custom setups and keeps separate scores.
+* Three native pilot slots share controls and audio settings. Career progress, achievements and local records live in `$XDG_DATA_HOME/tetrilaunch-native/career.json` or `~/.local/share/tetrilaunch-native/career.json`. On Windows the default is `%LOCALAPPDATA%\tetrilaunch-native\career.json`. This build leaves desktop and cloud saves alone. It saves career outcomes and settings between sessions. Closing a live bay discards the attempt.
+
+## Controls
+
+| Action | Default input |
+| --- | --- |
+| Select, page, confirm, back | Up and Down, Left and Right, Enter, Escape or click |
+| Aim and fire | Point at a gap and release the left button, or Space |
+| Adjust loft | Wheel, or drag vertically with the right button held when Wheel rotates is on |
+| Aim and power dials | W and S, D and A, or arrows |
+| Rotate left and right | Q and E, middle and right mouse buttons |
+| Bond Breaker, Demolition, Thaw Lance | B, X, C when equipped |
+| Hold Autoloader | F when available |
+| Pause, retry, leave or change settings | P or Escape |
+| Fullscreen | F11 |
+| Controller | A to confirm or fire, B to go back, shoulders to rotate, D-pad to navigate or fine-tune, Start to pause |
+| Controller aim | Move the landing outline with the left stick. Release to hold the target. The D-pad trims angle and power. Stick pull switches the left stick to slingshot aim |
+| Controller systems | Square / X for Bond Breaker, Triangle / Y to arm Demolition, L2 / LT for Thaw Lance. Each needs an available charge. Cross / A fires the armed shot |
+
+The Controls menu supports rebinding. Focus loss pauses the bay. The dotted guide follows the center of the rotated outline in free flight. Point at the middle of the gap. The outline stops at the floor or right wall and updates as you rotate. A collision with the press or a pile can deflect the shot. Aim over the striped piston. Fill all the marked slots as it advances. A last shot can still pay out after the clock expires. Press once to skip the final line sweep. Turn effects off for an immediate result and a static Flight School badge.
+
+Only **volatile** cargo bears the red flame diamond. It can detonate on a sufficiently hard collision. Demolition is a separate armed charge. Ordinary cargo keeps its bonds until they stretch past the level limit, enter the press band or meet a Bond Breaker. Rebar resists press and stretch. Severed joints shed sparks and fragments. The launcher, preview, intact loads and torn edges use the same material markings.
+
+## Locations and music
+
+The ten bays use their own tracks and locations.
+
+| Bay | Track | Look for |
+| --- | --- | --- |
+| 1 · Launch Bay | Fire inside | The sunset turning into an eclipse |
+| 2 · Cargo Dock | Ecstasy of the Senses | A scrap barge drifting past a gold hotel in the rain |
+| 3 · Freight Yard | Oasis in Paradise | Cable cars crossing the towers |
+| 4 · Assembly Line | Level Four on the Floor | A moving gantry above the neon works |
+| 5 · Foundry | Level 5 | A ladle over molten metal |
+| 6 · Cryo Bay | Raggae Circuit | Discarded appliances below the ice palace |
+| 7 · Reactor Deck | Chipdisco | A drone above the glowing waste |
+| 8 · Orbital Ramp | Neon Circuit | A shuttle crossing the launch site |
+| 9 · Gravity Well | Neon Static | Wreckage circling the black hole |
+| 10 · Compactor Core | Neon Pixel Pulse | A crusher in the golden furnace |
+
+The three contract slots use Chill Beginning, 2 Chill and Threes. The menu uses Pixel Dreams. They reuse the scenery of bays 2–4 and 1 respectively.
+
+The square is a CRT television. The other shapes are a keyboard (I), hammer (T), chaise (J), crawler (L), duct (S) and engine (Z).
+
+## Practice and verification
+
+Use `--practice` for a disposable setup starting at Tier 5. Use **Belt** to select a material or try the dealt mix. `--no-save` runs the normal career entirely in memory. `--seed 140` fixes the opening seed. The original four-bay prototype is available only through the explicit `--reference-refit` comparison switch.
+
+The [parity plan](PLAN.md) lists the reference revisions, test coverage and limits. The Rust tests embed reference cases. They run without Node. From this directory use the following commands for the longer replays.
+
+```sh
+cargo test --locked --release physical_flight_school -- --ignored --nocapture
+cargo test --locked --release physical_deep_run -- --ignored --nocapture
+```
+
+The first starts from an empty profile and earns the Workshop purchase and licence. The second starts with direct entry and solves the ten-bay shift using the visible pile, timed shots, refits and drafts. Neither replay grants money, substitutes a victory report or edits the physical pile. The older `first_shift_playthrough` and `balance_sweep` tests exercise the comparison build.
+
+## Run a package
+
+Extract the entire archive. The binary contains the shaders, font, sprite sheet, music and sound effects. Only the executable is needed at runtime besides system libraries and graphics and sound drivers. No checkout or connection is needed. These are unsigned test builds.
+
+- Linux x64 (X11 or XWayland, glibc 2.35+, Vulkan driver, ALSA). Run `chmod +x tetrilaunch-bay && ./tetrilaunch-bay` from the extracted directory.
+- Windows x64 (DX12 or Vulkan, WASAPI). In PowerShell run `.\tetrilaunch-bay.exe`. The Windows build and physical handheld controls require separate testing.
+
+## Build from this checkout
+
+Use a current Rust toolchain. The Linux build was tested with Rust 1.100.1. Build inside `prototypes/native-bay`. The 43 source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and the ALSA and udev development files (Debian packages `build-essential pkg-config libasound2-dev libudev-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
+
+```sh
+cargo fmt --check
+cargo check --locked --release
+cargo test --locked --release
+cargo clippy --locked --release --all-targets -- -D warnings
+cargo build --locked --release
+```
+
+Run `./target/release/tetrilaunch-bay` or `.\target\release\tetrilaunch-bay.exe`. For cross-builds on Linux with MinGW-w64 x64 GCC and binutils available, run
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+cargo build --locked --release --target x86_64-pc-windows-gnu
+```
+
+The cross-built binary lands under `target/x86_64-pc-windows-gnu/release/`. No packaging script or CI is required.
+
+## Why these choices
+
+- The renderer interpolates cargo, bomb and press poses between fixed ticks. This keeps motion smooth on a 144 Hz screen without changing collision timing or aiming. The simulation uses Rapier 2D for rounded contacts, angular impulses, friction and sleeping under a hard 160-cube budget. It runs at 120 Hz, with up to 100 ms of elapsed time admitted per redraw. The launcher, 40 px cells, 1280 × 720 world and velocity range follow the shipping cannon and engine.
+- winit feeds pointer positions through the same letterbox as the wgpu renderer. An instanced quad pipeline draws the sky, tiles, glyphs, rails and bursts. The shader uses local coordinates for rotating faces. Game events reach the renderer and mixer only after simulation decisions.
+- A 40-unit cell uses 120 source pixels at 4K. The 2520×3840 cargo sheet comes from the seven original GAG renders. Its eight material rows have intact and torn versions with the same pivots. The dark contour and lighter rim follow the silhouette. The source art carries the material markings, including the flame on volatile pieces only.
+- The second foreground sheet holds sixteen salvage items, the launcher and press parts, and a 1792×744 cutout of the original yard. Four redrawn luxury items fill the remaining salvage slots at upload. Rust builds 60- and 30-pixel versions using alpha-weighted color. The shader selects detail by the size of each sprite on screen, including in the aim guide and menu demo. The two GPU textures total about 72 MiB and share a single draw call.
+- The procedural sky and nine distant backdrops keep their 640×360 pixel grid. The original 48-pixel refit poses and the backdrops share a separate texture from the foreground.
+- CPAL drives a native output stream. Symphonia decodes 20 effect recordings, six stingers and three congestion loops at startup. A worker loads the selected music and calculates its energy curve. On each track change it also retires the old recording outside the audio callback. Music fades over 450 ms. Each congestion step raises the machinery noise and muffles the song while leaving gameplay cues clear.
+- A sale triggers the clear, refit or shift-complete stinger. The refit cue continues through hazard selection. Loss, overtime and the last-chance rescue each have their own cue. If a rescue succeeds, the song returns in time.
+- The rails stay still. The waves, lamp and changes in lighting use playback frames adjusted for device latency, with 85 ms of smoothing between audio callbacks. A 1.6-second triangular window measures each recording’s RMS level. Its 5th and 95th percentiles set the quiet and intense ends of the palette. Pause freezes playback. Mute leaves the clock running. The Visual effects setting controls the animated sky, traffic and weather.
+- Fire inside is 193.600 seconds at 44.1 kHz. A 12 kHz mono check with 40 ms Hann windows and 2 ms hops found high-band spectral flux peaks spaced 428 ms apart. Folded at 140 BPM, the strongest high-band onset was around +150 ms in all three segments (0–60, 60–120, 120–end). The +147 ms cue leads that peak by about 3 ms. Device latency still needs listening tests.
+
+## Sky transitions
+
+Each recording has a tempo, downbeat offset and section changes in `src/timing.rs`. Tracks with drift use additional timing anchors. These nine cues belong to **Fire inside**. They follow playback even when you restart the bay. Each transformation starts two beats before its entrance and finishes one beat after it. The slower sine waves keep following the recording’s energy between cues. The border stays still.
+
+| Music time | Change |
+| --- | --- |
+| 0:14 | The sunset lifts into a crescent and the aurora appears as the bass enters. |
+| 0:28 | A dark disc with tilted, glowing rings takes over the sky. |
+| 0:55 | Twin suns turn the horizon red and gold. |
+| 1:22 | The eclipse returns. |
+| 1:50 | The break brings back the moon. |
+| 2:04 | The rings return with the beat. |
+| 2:24 | The eight-beat break briefly restores the aurora. |
+| 2:28 | The twin suns return. |
+| 2:52 | The sky settles back into the opening sunset for the loop. |
+
+## Measure play
+
+Launch `./target/release/tetrilaunch-bay --fullscreen --fps` on a high-refresh display. The terminal reports average FPS and median, p95 and p99 intervals every 720 active frames. These are wall-clock intervals between calls returning from presentation, including the event loop, audio-driven scene and display pacing. They do not measure physical scanout. Pausing or resizing discards the current sample window. At 144 Hz the nominal interval is 6.94 ms.
+
+## Compare effects
+
+Launch the release binary with `--bench` from a terminal. Keep the window visible. It runs FX off then on with seed 140, fresh simulation and effect state, one 120 Hz tick per redraw, no economy end condition and a synthetic 140 BPM phase spanning the first eclipse transition in place of audio. Each pass warms up for 60 frames in Launch Bay and measures 60 frames in each of the nine other locations (540 total), covering one full press cycle including warm-up. The printed checksum covers cube transforms, shape IDs, press position and lines across both warm-up and measurement. The run fails on mismatched states or a resize.
+
+Timing spans acquisition, simulation, drawing, submit, present and a blocking device poll. These serialized wall times exclude event loop delays, startup, audio and scanout. They include any presentation backpressure. No explicit sleep or FPS limit. The benchmark prefers Immediate, then Mailbox, then FIFO. Play uses FIFO. The initial filled rows may clear in warm-up. These numbers sample ongoing pile activity. Fixed order can introduce thermal and scheduler bias. Repeat several times at the same size, power profile and refresh rate.
+
+## Physical acceptance · G14 and Ally
+
+- Record OS, GPU and driver, power mode, monitor refresh, actual surface size and printed backend. Confirm the discrete or integrated GPU selected as intended. Check text, contrast, trajectory visibility, clipping and resize at handheld scaling.
+- Start offline outside the checkout. Verify the empty start, tier selection, rotation, low and high shots, stacking, repeated clears, focus pause, restart and exit. Fire between beats and toggle F without changing the shot. Compare normal play with three benchmark pairs on AC and a fixed power profile.
+- Listen on speakers or wired headphones. Check anticipation and impact against drums at the beginning, after a pause, after mute, near 193.6 seconds and across two loops. Check for jumps in the waves, drift, crackle and loud clear effects. Record any consistent offset with high-frame-rate video and identify the audio route.
+- Start with no sound device. Verify silent gameplay, steady lighting and restart. Reopen with audio available.
