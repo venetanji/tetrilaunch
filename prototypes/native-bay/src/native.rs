@@ -718,11 +718,7 @@ impl Native {
     }
     fn input_point(&self, d: &Display, p: winit::dpi::PhysicalPosition<f64>) -> [f32; 2] {
         let rail = MOBILE && self.c.menu.is_none() && self.error.is_none() && self.sim.is_some();
-        field_point(
-            field(d.config.width, d.config.height, rail),
-            p.x as f32,
-            p.y as f32,
-        )
+        field_point(content_field(d.content(), rail), p.x as f32, p.y as f32)
     }
     // Don't feed touch events through mouse hover. A turn, including
     // its release after the aiming finger lifts, must never retarget.
@@ -986,8 +982,8 @@ impl Native {
             if frames >= 30 && first.saturating_sub(scene.seconds) >= 4 {
                 CONFIRMED.call_once(|| {
                     eprintln!(
-                        "Tetrilaunch advanced without input: {frames} frames, timer {first} to {}",
-                        scene.seconds
+                        "Tetrilaunch advanced without input: {frames} frames, timer {first} to {}, safe area {:?}",
+                        scene.seconds, d.content()
                     )
                 });
             }

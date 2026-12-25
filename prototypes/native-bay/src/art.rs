@@ -506,7 +506,7 @@ impl Art {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        let [x, y, w, h] = crate::field(gpu.width, gpu.height, rail);
+        let [x, y, w, h] = crate::content_field(gpu.content, rail);
         pass.set_viewport(x, y, w, h, 0., 1.);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.atlas, &[]);
@@ -515,7 +515,8 @@ impl Art {
         if rail {
             // Same pixel scale as the board. Only the last RAIL units
             // of this translated viewport contain geometry.
-            let right = (x + crate::RAIL * w / 1280.).min(gpu.width as f32 - w);
+            let right =
+                (x + crate::RAIL * w / 1280.).min((gpu.content[0] + gpu.content[2]) as f32 - w);
             pass.set_viewport(right, y, w, h, 0., 1.);
             pass.draw(0..4, board_end..b.0.len() as u32);
         }

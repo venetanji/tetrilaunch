@@ -52,8 +52,7 @@ pub struct GpuFrame<'a> {
     pub queue: &'a wgpu::Queue,
     pub encoder: &'a mut wgpu::CommandEncoder,
     pub target: &'a wgpu::TextureView,
-    pub width: u32,
-    pub height: u32,
+    content: [u32; 4],
 }
 const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 const RAIL: f32 = 168.;
@@ -72,6 +71,30 @@ fn field(width: u32, height: u32, rail: bool) -> [f32; 4] {
     let vh = (720. * s).min(h);
     let left = ((w - vw) * 0.5).min(w - vw - extra * s).max(0.);
     [left, (h - vh) * 0.5, vw, vh]
+}
+
+// Fit within the usable rectangle first, then translate to drawable pixels.
+// Rendering and inverse touch mapping must use the same offsets.
+fn content_field([left, top, w, h]: [u32; 4], rail: bool) -> [f32; 4] {
+    let [x, y, width, height] = field(w, h, rail);
+    [x + left as f32, y + top as f32, width, height]
+}
+
+#[test]
+fn iphone_cutout_and_home_indicator_stay_clear_in_both_orientations() {
+    for (left, right) in [(177, 177), (0, 177), (177, 0)] {
+        for rail in [false, true] {
+            let usable = [left, 0, 2556 - left - right, 1179 - 63];
+            let bounds @ [x, y, w, h] = content_field(usable, rail);
+            let scale = w / 1280.;
+            let end = if rail { 1280. + RAIL } else { 1280. };
+            assert!(x >= left as f32 && y >= 0. && y + h <= 1116.001);
+            assert!(x + end * scale <= (2556 - right) as f32 + 0.001);
+            let center = end - RAIL / 2.;
+            let [u, v] = field_point(bounds, x + center * scale, y + h / 2.);
+            assert!((u - center).abs() < 0.01 && (v - 360.).abs() < 0.01);
+        }
+    }
 }
 
 fn field_point([left, top, w, h]: [f32; 4], x: f32, y: f32) -> [f32; 2] {
@@ -110,6 +133,30 @@ struct Display {
     art: art::Art,
 }
 impl Display {
+    fn content(&self) -> [u32; 4] {
+        let (w, h) = (self.config.width, self.config.height);
+        #[cfg(target_os = "ios")]
+        {
+            // winit 0.30 reports UIKit's safe area in physical screen pixels
+            // through inner_* while Resized and touches cover the whole view.
+            // Insets can change even without a change to the drawable size.
+            let window = &self.window;
+            if let (Ok(inner), Ok(outer)) = (window.inner_position(), window.outer_position()) {
+                let size = window.inner_size();
+                let x = (inner.x - outer.x).max(0) as u32;
+                let y = (inner.y - outer.y).max(0) as u32;
+                if size.width > 0
+                    && size.height > 0
+                    && size.width <= w.saturating_sub(x)
+                    && size.height <= h.saturating_sub(y)
+                {
+                    return [x, y, size.width, size.height];
+                }
+            }
+        }
+        [0, 0, w, h]
+    }
+
     async fn new(el: &ActiveEventLoop, benchmark: bool) -> Self {
         let fullscreen = (!benchmark
             && (std::env::args().any(|a| a == "--fullscreen")
@@ -145,6 +192,9 @@ impl Display {
             .request_device(&Default::default(), None)
             .await
             .unwrap();
+        #[cfg(target_os = "ios")]
+        let size = window.outer_size();
+        #[cfg(not(target_os = "ios"))]
         let size = window.inner_size();
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
@@ -187,14 +237,14 @@ impl Display {
     fn draw(&mut self, frame: wgpu::SurfaceTexture, scene: &Scene, view: &View, events: &[Event]) {
         let target = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        let content = self.content();
         self.art.draw(
             GpuFrame {
                 device: &self.device,
                 queue: &self.queue,
                 encoder: &mut encoder,
                 target: &target,
-                width: self.config.width,
-                height: self.config.height,
+                content,
             },
             scene,
             view,
