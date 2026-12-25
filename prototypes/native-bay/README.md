@@ -8,7 +8,7 @@ The native game runs entirely in Rust. The default entry point opens a local pil
 * The **daily Contract board** offers limited shots, timing jobs and finite inventories. Complete all three on a page to reveal the next. A retry keeps the ticket and can deal its inventory in a different order. The board changes at midnight UTC.
 * Claim a tier after clearing its run and stamping three contracts. The **Workshop** spends salvage across ten systems and rack slots. A stowed system still uses build budget. The **Field guide** links to drills as they open.
 * **Skydeck** opens after completing the ladder and sealing all ten tiers. Its daily run has cumulative inspections and a single attempt. **Tier S** allows custom setups and keeps separate scores.
-* Three native pilot slots share controls and audio settings. Career progress, achievements and local records live in `$XDG_DATA_HOME/tetrilaunch-native/career.json` or `~/.local/share/tetrilaunch-native/career.json`. This build leaves desktop and cloud saves alone. It saves career outcomes and settings between sessions. Closing a live bay discards the attempt.
+* Three native pilot slots share controls and audio settings. Career progress, achievements and local records live in `$XDG_DATA_HOME/tetrilaunch-native/career.json` or `~/.local/share/tetrilaunch-native/career.json`. On Windows the default is `%LOCALAPPDATA%\tetrilaunch-native\career.json`. This build leaves desktop and cloud saves alone. It saves career outcomes and settings between sessions. Closing a live bay discards the attempt.
 
 ## Controls
 

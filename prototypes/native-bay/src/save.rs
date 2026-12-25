@@ -41,16 +41,31 @@ pub struct Storage {
     _lock: Option<File>,
     store: Store,
 }
+// Use paths local to a Windows user even when launched from a shell that
+// happens to provide HOME. Keep Unix and existing XDG overrides intact.
+fn data_home(windows: bool, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let absolute = |name: &str| env(name).filter(|p| p.is_absolute());
+    let xdg = || absolute("XDG_DATA_HOME");
+    let home = || absolute("HOME").map(|p| p.join(".local/share"));
+    if windows {
+        xdg()
+            .or_else(|| absolute("LOCALAPPDATA"))
+            .or_else(|| absolute("APPDATA"))
+            .or_else(|| absolute("USERPROFILE").map(|p| p.join("AppData").join("Local")))
+            .or_else(home)
+    } else {
+        xdg().or_else(home)
+    }
+}
 impl Storage {
     pub fn open(memory: bool) -> io::Result<Self> {
         if memory {
             return Self::load(None);
         }
-        let root = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-            .ok_or_else(|| io::Error::other("Cannot locate user data directory"))?;
+        let root = data_home(cfg!(windows), |key| {
+            std::env::var_os(key).map(PathBuf::from)
+        })
+        .ok_or_else(|| io::Error::other("Cannot locate user data directory"))?;
         Self::load(Some(root.join("tetrilaunch-native")))
     }
     fn load(dir: Option<PathBuf>) -> io::Result<Self> {
@@ -162,4 +177,25 @@ fn profile_lock_roundtrip_isolation_and_corrupt_file_protection() {
     assert!(load().is_err());
     assert_eq!(fs::read_to_string(&file).unwrap(), "invalid");
     fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn windows_uses_local_app_data_without_unix_environment() {
+    let root = std::env::temp_dir();
+    for key in ["LOCALAPPDATA", "APPDATA", "USERPROFILE"] {
+        let path = data_home(true, |k| (k == key).then(|| root.clone()));
+        assert_eq!(
+            path.unwrap(),
+            if key == "USERPROFILE" {
+                root.join("AppData").join("Local")
+            } else {
+                root.clone()
+            }
+        );
+    }
+    assert_eq!(
+        data_home(true, |k| Some(root.join(k))),
+        Some(root.join("XDG_DATA_HOME"))
+    );
+    assert_eq!(data_home(false, |_| Some(PathBuf::from("relative"))), None);
 }
