@@ -91,7 +91,7 @@ impl Batch {
         for x in [52., 61., 70.] {
             self.rect(x, 155., 6., 2., IRON);
         }
-        self.sprite([53., 334., 90., 90.], [352, 360, 64, 64], 0.);
+        self.machine([53., 334., 90., 90.], [256, 0, 64, 64], 0.);
     }
 
     pub(super) fn rack(&mut self, s: &Scene, campaign: bool, hovered: Option<usize>) {

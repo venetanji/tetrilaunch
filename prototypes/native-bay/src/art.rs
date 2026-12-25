@@ -424,7 +424,7 @@ impl Batch {
         self.shape([640., 360., 1280., 720.], 0, 1.);
         // Cut away the transparent top of the skyline. Leave the sky shader
         // visible through the lattice and between the stacks.
-        self.sprite([640., 390., 1280., 520.], [0, 100, 640, 260], 0.);
+        self.yard_skyline();
         self.rect(640., 685., 1280., 70., NAVY);
         for i in 0..20 {
             let x = i as f32 * 64. + 32.;
@@ -499,25 +499,25 @@ impl Batch {
         let socket = 664.; // Leaves 6 px of exposed shaft with Bay Extension.
         let joint = plate - 24.;
         let span = joint - socket + 6.;
-        self.sprite(
+        self.machine(
             [(socket + joint) * 0.5, axis, span, 10. * SCALE],
-            [335, 382, 1, 10],
+            [239, 22, 1, 10],
             0.,
         );
         let barrel = 74. * SCALE;
-        self.sprite(
+        self.machine(
             [
                 socket - barrel * 0.5,
                 axis - 3. * SCALE,
                 barrel,
                 48. * SCALE,
             ],
-            [256, 360, 74, 48],
+            [160, 0, 74, 48],
             0.,
         );
-        self.sprite(
+        self.machine(
             [joint + 6. * SCALE, axis, 12. * SCALE, 14. * SCALE],
-            [340, 380, 12, 14],
+            [244, 20, 12, 14],
             0.,
         );
 
@@ -743,9 +743,9 @@ impl Batch {
         let at = |a: f32, r: f32| [150. + a.cos() * r, 288. + a.sin() * r];
         let dir = |r| at(s.angle, r);
         let [bx, by] = dir(68.);
-        self.sprite([bx, by, 96., 48.], [160, 360, 96, 48], s.angle);
+        self.machine([bx, by, 96., 48.], [64, 0, 96, 48], s.angle);
         self.circle(150., 288., 55., 0., NAVY);
-        self.sprite([150., 288., 116., 116.], [96, 360, 64, 64], 0.);
+        self.machine([150., 288., 116., 116.], [0, 0, 64, 64], 0.);
         self.circle(150., 288., 40., 0., NAVY);
         for i in 0..36 {
             let a = -TAU * 0.25 + i as f32 * TAU / 36.;

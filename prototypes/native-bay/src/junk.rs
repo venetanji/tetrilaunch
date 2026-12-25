@@ -1,100 +1,136 @@
-#[path = "markings.rs"]
-mod markings;
 use super::{Batch, WHITE};
 use crate::model::{Block, Item};
 use crate::sim::{cells, centroid, CELL};
 use std::f32::consts::FRAC_PI_2;
 use wgpu::util::DeviceExt;
 
-const CARGO_Y: u32 = 600 + 360 * 9;
-const CARGO_HEIGHT: u32 = 768;
-const TEXELS: u32 = 24;
+// A 40-unit cell covers 120 physical pixels on a 3840 x 2160 surface.
+const TEXELS: u32 = 120;
+const WIDTH: u32 = 21 * TEXELS;
+const CARGO_HEIGHT: u32 = 32 * TEXELS;
+const GEAR_Y: u32 = CARGO_HEIGHT + TEXELS;
+const SKYLINE_Y: u32 = GEAR_Y + 384;
+const HEIGHT: u32 = SKYLINE_Y + 744;
+const LEVELS: u32 = 3;
+
 // Left edge in cells, indexed by the native I O T S Z J L order. Both
 // halves use the same layout, intact above and exposed edges below.
 const LEFT: [u32; 7] = [2, 0, 6, 15, 18, 9, 12];
 
-fn decode() -> Vec<u8> {
-    let bytes = include_bytes!("../assets/scrapyard.png");
+fn read_sheet(bytes: &[u8], width: u32, height: u32, pixels: &mut [u8]) {
+    assert_eq!(pixels.len(), (width * height * 4) as usize);
     let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
         .read_info()
         .unwrap();
-    let mut rgba = vec![0; 640 * 456 * 4];
-    let frame = reader.next_frame(&mut rgba).unwrap();
+    let frame = reader.next_frame(pixels).unwrap();
     assert_eq!(
-        (frame.width, frame.height, frame.color_type),
-        (640, 456, png::ColorType::Rgba)
+        (frame.width, frame.height, frame.color_type, frame.bit_depth),
+        (width, height, png::ColorType::Rgba, png::BitDepth::Eight)
     );
-    // Nine four-pose UI strips share the gameplay texture and draw call.
-    let bytes = include_bytes!("../assets/refit.png");
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-        .read_info()
-        .unwrap();
+}
+
+fn scenery() -> Vec<u8> {
+    let mut rgba = vec![0; 640 * (144 + 360 * 9) * 4];
     let mut parts = vec![0; 576 * 144 * 4];
-    let frame = reader.next_frame(&mut parts).unwrap();
-    assert_eq!(
-        (frame.width, frame.height, frame.color_type),
-        (576, 144, png::ColorType::Rgba)
-    );
-    for row in parts.as_chunks::<{ 576 * 4 }>().0 {
-        rgba.extend_from_slice(row);
-        rgba.extend_from_slice(&[0; 64 * 4]);
-    }
-    // The remaining columns beside the first factory strip hold the luxury load.
-    let bytes = include_bytes!("../assets/luxury.png");
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-        .read_info()
-        .unwrap();
-    let mut luxury = [0; 48 * 48 * 4];
-    let frame = reader.next_frame(&mut luxury).unwrap();
-    assert_eq!(
-        (frame.width, frame.height, frame.color_type),
-        (48, 48, png::ColorType::Rgba)
-    );
-    for (i, row) in luxury.as_chunks::<{ 48 * 4 }>().0.iter().enumerate() {
-        let start = ((456 + i) * 640 + 576) * 4;
-        rgba[start..start + row.len()].copy_from_slice(row);
-    }
-    // Nine 640 x 360 scenes below the factory strips. Direct decoding into
-    // the atlas avoids a second full-size copy during startup.
-    let offset = rgba.len();
-    rgba.resize(offset + 640 * 360 * 9 * 4, 0);
-    let bytes = include_bytes!("../assets/locations.png");
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-        .read_info()
-        .unwrap();
-    let frame = reader.next_frame(&mut rgba[offset..]).unwrap();
-    assert_eq!(
-        (frame.width, frame.height, frame.color_type),
-        (640, 3240, png::ColorType::Rgba)
-    );
-    let mut reader = png::Decoder::new(std::io::Cursor::new(include_bytes!("../assets/cargo.png")))
-        .read_info()
-        .unwrap();
-    let mut cargo = vec![0; 504 * CARGO_HEIGHT as usize * 4];
-    let frame = reader.next_frame(&mut cargo).unwrap();
-    assert_eq!(
-        (frame.width, frame.height, frame.color_type),
-        (504, CARGO_HEIGHT, png::ColorType::Rgba)
-    );
-    markings::apply(&mut cargo);
-    rgba.resize((640 * (CARGO_Y + CARGO_HEIGHT) * 4) as usize, 0);
-    for (row, dst) in cargo.as_chunks::<{ 504 * 4 }>().0.iter().zip(
-        rgba[640 * CARGO_Y as usize * 4..]
-            .as_chunks_mut::<{ 640 * 4 }>()
-            .0,
-    ) {
+    read_sheet(include_bytes!("../assets/refit.png"), 576, 144, &mut parts);
+    for (row, dst) in parts
+        .as_chunks::<{ 576 * 4 }>()
+        .0
+        .iter()
+        .zip(rgba.as_chunks_mut::<{ 640 * 4 }>().0)
+    {
         dst[..row.len()].copy_from_slice(row);
+    }
+    read_sheet(
+        include_bytes!("../assets/locations.png"),
+        640,
+        3240,
+        &mut rgba[640 * 144 * 4..],
+    );
+    rgba
+}
+
+fn foreground() -> Vec<u8> {
+    let size = (WIDTH * HEIGHT * 4) as usize;
+    let mut rgba = Vec::with_capacity(size + size * 5 / 16);
+    rgba.resize(size, 0);
+    let (cargo, yard) = rgba.split_at_mut((WIDTH * CARGO_HEIGHT * 4) as usize);
+    read_sheet(
+        include_bytes!("../assets/cargo.png"),
+        WIDTH,
+        CARGO_HEIGHT,
+        cargo,
+    );
+    read_sheet(
+        include_bytes!("../assets/scrapyard.png"),
+        WIDTH,
+        HEIGHT - CARGO_HEIGHT,
+        yard,
+    );
+    let mut luxury = vec![0; 480 * 120 * 4];
+    read_sheet(
+        include_bytes!("../assets/luxury.png"),
+        480,
+        120,
+        &mut luxury,
+    );
+    for (row, dst) in luxury
+        .as_chunks::<{ 480 * 4 }>()
+        .0
+        .iter()
+        .zip(yard.as_chunks_mut::<{ WIDTH as usize * 4 }>().0)
+    {
+        dst[16 * 120 * 4..20 * 120 * 4].copy_from_slice(row);
     }
     rgba
 }
 
-fn item_origin(item: u8) -> [u32; 2] {
-    let id = u32::from(item);
-    if id < 16 {
-        [24 * (id % 4), 360 + 24 * (id / 4)]
-    } else {
-        [576 + 24 * (id % 2), 456 + 24 * ((id - 16) / 2)]
+// Build 60- and 30-texel faces once on upload. All tile boundaries divide
+// by four. Weight the ink by coverage so transparent pixels add no dark halo.
+fn with_mips(mut pixels: Vec<u8>) -> Vec<u8> {
+    let mut offset = 0;
+
+    for level in 1..LEVELS {
+        let stride = (WIDTH as usize >> (level - 1)) * 4;
+        let end = pixels.len();
+        pixels.resize(end + (end - offset) / 4, 0);
+        let (src, dst) = pixels.split_at_mut(end);
+        for (rows, line) in src[offset..]
+            .chunks_exact(2 * stride)
+            .zip(dst.chunks_exact_mut(stride / 2))
+        {
+            let (a, b) = rows.split_at(stride);
+            for ((u, v), out) in a
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<8>().0.iter())
+                .zip(line.as_chunks_mut::<4>().0)
+            {
+                let mut sum = [0u32; 3];
+                let mut alpha = 0;
+                for px in [&u[..4], &u[4..], &v[..4], &v[4..]] {
+                    let weight = u32::from(px[3]);
+                    alpha += weight;
+                    for i in 0..3 {
+                        sum[i] += u32::from(px[i]) * weight;
+                    }
+                }
+                if let Some(weight) = std::num::NonZeroU32::new(alpha) {
+                    for i in 0..3 {
+                        out[i] = ((sum[i] + alpha / 2) / weight) as u8;
+                    }
+                    out[3] = ((alpha + 2) / 4) as u8;
+                }
+            }
+        }
+        offset = end;
     }
+    pixels
+}
+
+fn item_origin(item: u8) -> [u32; 2] {
+    [u32::from(item) * TEXELS, CARGO_HEIGHT]
 }
 
 pub(super) fn atlas(
@@ -102,38 +138,62 @@ pub(super) fn atlas(
     queue: &wgpu::Queue,
     pipeline: &wgpu::RenderPipeline,
 ) -> wgpu::BindGroup {
-    // As with the procedural art, the shader converts sRGB to linear once.
-    let texture = device.create_texture_with_data(
-        queue,
-        &wgpu::TextureDescriptor {
-            label: Some("Scrapyard"),
-            size: wgpu::Extent3d {
-                width: 640,
-                height: CARGO_Y + CARGO_HEIGHT,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
-        &decode(),
-    );
+    // Both sheets share one render pass and the sprite batch. The shader
+    // handles the sRGB conversion, as it does for procedural shapes.
+    let upload = |label, width, height, mip_level_count, data: &[u8]| {
+        device
+            .create_texture_with_data(
+                queue,
+                &wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                data,
+            )
+            .create_view(&Default::default())
+    };
+    let background = upload("Locations and refit", 640, 144 + 360 * 9, 1, &scenery());
+    let yard = upload("Scrapyard", WIDTH, HEIGHT, LEVELS, &with_mips(foreground()));
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("Scrapyard"),
         layout: &pipeline.get_bind_group_layout(0),
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
-        }],
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&background),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&yard),
+            },
+        ],
     })
 }
 
 impl Batch {
-    pub(super) fn sprite(&mut self, rect: [f32; 4], [x, y, w, h]: [u32; 4], angle: f32) {
+    pub(super) fn yard_skyline(&mut self) {
+        self.sprite([640., 390., 1280., 520.], [0, SKYLINE_Y, 1792, 744], 0.);
+    }
+    // Gear uses the original 64/96-unit sockets on a six-times denser sheet.
+    pub(super) fn machine(&mut self, rect: [f32; 4], [x, y, w, h]: [u32; 4], angle: f32) {
+        self.sprite(rect, [x * 6, GEAR_Y + y * 6, w * 6, h * 6], angle);
+    }
+    pub(super) fn refit_sprite(&mut self, rect: [f32; 4], source: [u32; 4], angle: f32) {
+        self.sprite(rect, source, angle);
+        self.0.last_mut().unwrap().style[0] = 9.;
+    }
+    fn sprite(&mut self, rect: [f32; 4], [x, y, w, h]: [u32; 4], angle: f32) {
         let (s, c) = angle.sin_cos();
         let face = self.shape(rect, WHITE, 5.);
         face.style = [5., c, s, 0.];
@@ -141,7 +201,7 @@ impl Batch {
     }
     pub(super) fn tile(&mut self, x: f32, y: f32, size: f32, item: u8, angle: f32) {
         let [u, v] = item_origin(item);
-        self.sprite([x, y, size, size], [u, v, 24, 24], angle);
+        self.sprite([x, y, size, size], [u, v, TEXELS, TEXELS], angle);
     }
 
     pub(super) fn preview(
@@ -189,7 +249,7 @@ impl Batch {
             ],
             [
                 LEFT[shape as usize] * TEXELS,
-                CARGO_Y + 2 * finish as u32 * TEXELS,
+                2 * finish as u32 * TEXELS,
                 w * TEXELS,
                 h * TEXELS,
             ],
@@ -209,7 +269,7 @@ impl Batch {
         // Reuse a material-bearing corner for the tiny, bulk and standing-wall cells.
         let [u, v] = [
             TEXELS,
-            CARGO_Y + (u32::from(finish) * 2 + 1) * TEXELS + CARGO_HEIGHT / 2,
+            (u32::from(finish) * 2 + 1) * TEXELS + CARGO_HEIGHT / 2,
         ];
         self.sprite([x, y, size, size], [u, v, TEXELS, TEXELS], angle);
         if struck && finish == 3 {
@@ -272,7 +332,7 @@ impl Batch {
                 }
                 let [x, y] = cells(b.color)[cell as usize];
                 let u = (LEFT[b.color as usize] + x as u32) * TEXELS;
-                let v = CARGO_Y + (finish as u32 * 2 + y as u32) * TEXELS;
+                let v = (finish as u32 * 2 + y as u32) * TEXELS;
                 self.sprite([b.x, b.y, CELL, CELL], [u, v, TEXELS, TEXELS], angle);
                 self.0.last_mut().unwrap().style[3] = exposed(b.color, cell, linked) as f32;
             }
@@ -301,54 +361,79 @@ fn exposed(shape: u8, cell: u8, linked: u8) -> u8 {
     mask
 }
 
+#[cfg(test)]
+fn sheet() -> &'static [u8] {
+    static SHEET: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    SHEET.get_or_init(foreground)
+}
+
 #[test]
 fn all_salvage_tiles_remain_available_for_the_yard() {
-    let pixels = decode();
+    let pixels = sheet();
     for id in 0..20 {
-        let [x, y] = item_origin(id).map(|v| v as usize);
-        let opaque = (y..y + 24)
-            .map(|row| {
-                pixels[4 * (row * 640 + x)..4 * (row * 640 + x + 24)]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .filter(|p| p[3] == 255)
-                    .count()
-            })
-            .sum::<usize>();
-        assert!(opaque > 240, "empty salvage tile {id}");
+        let [x, y] = item_origin(id);
+        let opaque = (y..y + TEXELS)
+            .flat_map(|j| (x..x + TEXELS).map(move |i| (j * WIDTH + i) as usize))
+            .filter(|i| pixels[i * 4 + 3] == 255)
+            .count();
+        assert!(opaque > 5000, "empty salvage tile {id}: {opaque}");
     }
 }
 
-// The source sheets had white backdrops. Downsampling can leave pale opaque
-// texels along transparent edges, especially on cables against the night sky.
+#[test]
+fn reduced_sheets_keep_coverage_and_the_tv_rim() {
+    let pixels = with_mips(sheet().to_vec());
+    let mut offset = 0;
+    for mip in 0..LEVELS {
+        let stride = (WIDTH >> mip) as usize;
+        let n = (TEXELS >> mip) as usize;
+        // Scan into the lit edge along the left of the TV screen.
+        let scan = &pixels[offset + 4 * n * stride..][..4 * n / 2];
+        let mut opaque = scan.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128);
+        let dark = opaque.next().unwrap();
+        let peak = opaque
+            .take(10 >> mip)
+            .map(|p| u16::from(p[1]) + u16::from(p[2]))
+            .max()
+            .unwrap();
+        assert!(
+            peak > u16::from(dark[1]) + u16::from(dark[2]) + 120,
+            "rim lost at mip {mip}"
+        );
+        offset += 4 * stride * (HEIGHT >> mip) as usize;
+    }
+    assert_eq!(offset, pixels.len());
+}
+
+// Keep the dark contour on both sides of the crane wires and the machinery.
 #[test]
 fn cutouts_keep_dark_ink_along_transparency() {
-    let pixels = decode();
-    let rgba = pixels[..640 * 456 * 4].as_chunks::<4>().0;
-    for (i, &[r, g, b, a]) in rgba.iter().enumerate() {
+    let rgba = sheet().as_chunks::<4>().0;
+    let w = WIDTH as usize;
+    for i in GEAR_Y as usize * w..rgba.len() {
+        let [r, g, b, a] = rgba[i];
         assert!(matches!(a, 0 | 255));
         if a == 0 || r.min(g).min(b) < 100 {
             continue;
         }
-        let x = i % 640;
-        let y = i / 640;
-        for v in y.saturating_sub(1)..=(y + 1).min(455) {
-            for u in x.saturating_sub(1)..=(x + 1).min(639) {
-                assert_ne!(rgba[v * 640 + u][3], 0, "pale fringe at {x},{y}");
-            }
+        for j in [i - 1, i + 1, i - w, i + w] {
+            assert!(
+                rgba.get(j).is_some_and(|p| p[3] != 0),
+                "pale fringe at {},{}",
+                i % w,
+                i / w
+            );
         }
     }
 }
 
 #[test]
 fn every_factory_pose_is_present_in_the_gameplay_texture() {
-    let pixels = decode();
-    assert_eq!(pixels.len(), 640 * (CARGO_Y + CARGO_HEIGHT) as usize * 4);
+    let pixels = scenery();
     for row in 0..3 {
         for col in 0..12 {
             let mut ink = 0;
-            for y in 456 + row * 48..456 + (row + 1) * 48 {
+            for y in row * 48..(row + 1) * 48 {
                 for x in col * 48..(col + 1) * 48 {
                     ink += usize::from(pixels[(640 * y + x) * 4 + 3] == 255);
                 }
@@ -360,7 +445,7 @@ fn every_factory_pose_is_present_in_the_gameplay_texture() {
 
 #[test]
 fn preview_is_one_continuous_object_at_every_turn() {
-    let pixels = decode();
+    let pixels = sheet();
     for shape in 0..7 {
         for finish in 0..crate::model::FINISHES.len() as u8 {
             for turn in 0..4 {
@@ -403,10 +488,10 @@ fn preview_is_one_continuous_object_at_every_turn() {
                     assert_eq!(fragment.0[0].glyph[0], u | (v << 16));
                     for row in [v, v + CARGO_HEIGHT / 2] {
                         let ink = (row..row + TEXELS)
-                            .flat_map(|y| (u..u + TEXELS).map(move |x| (640 * y + x) as usize))
+                            .flat_map(|y| (u..u + TEXELS).map(move |x| (WIDTH * y + x) as usize))
                             .filter(|p| pixels[p * 4 + 3] > 0)
                             .count();
-                        assert!(ink > 100, "shape {shape}, finish {finish}, cell {i}");
+                        assert!(ink > 2500, "shape {shape}, finish {finish}, cell {i}");
                     }
                 }
                 assert_eq!(live.0.len(), 1);
@@ -434,20 +519,31 @@ fn one_torn_tv_seam_damages_only_the_two_facing_edges() {
 
 #[test]
 fn only_volatile_displays_the_flame_on_every_shape_and_fragment() {
-    let rgba = decode();
-    let at = |x: usize, y: usize| {
-        let i = 4 * ((CARGO_Y as usize + y) * 640 + x);
-        &rgba[i..i + 4]
+    let pixels = sheet();
+    let at = |x: u32, y: u32| {
+        let i = ((y * WIDTH + x) * 4) as usize;
+        &pixels[i..i + 4]
     };
-    for half in [0, 384] {
-        for (x, y) in markings::CENTERS {
+    // Centers in the new source sheet, including the asymmetric corners.
+    let centers = [
+        (177, 177),
+        (672, 62),
+        (1017, 62),
+        (1362, 177),
+        (1507, 182),
+        (2097, 62),
+        (2222, 57),
+    ];
+    let volatile = u32::from(crate::model::VOLATILE);
+    let reference = |dx| at(177 + dx, 177 + 2 * TEXELS * volatile);
+    assert_eq!(reference(35), [255, 48, 36, 255]);
+    assert_eq!(reference(26), [255, 249, 230, 255]);
+    for half in [0, CARGO_HEIGHT / 2] {
+        for (x, y) in centers {
             for finish in 0..8 {
-                // Pin the warning's red border, white fill and dark flame.
-                let marker = (0..=7)
-                    .map(|dx| at(x + dx, y + half + finish * 48))
-                    .collect::<Vec<_>>();
-                let reference = (0..=7).map(|dx| at(35 + dx, 35 + 96)).collect::<Vec<_>>();
-                assert_eq!(marker == reference, finish == 2, "at {x} {y}, row {finish}");
+                let warning =
+                    (0..=40).all(|dx| at(x + dx, y + half + finish * 2 * TEXELS) == reference(dx));
+                assert_eq!(warning, finish == volatile, "at {x},{y}, row {finish}");
             }
         }
     }

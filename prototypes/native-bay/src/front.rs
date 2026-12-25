@@ -60,7 +60,7 @@ impl Demo {
         b.casing(450., 360., 720., 410.);
         let start = b.0.len();
         b.0.push(b.0[0]);
-        b.sprite([640., 390., 1280., 520.], [0, 100, 640, 260], 0.);
+        b.yard_skyline();
         b.rails(&s);
         b.compactor(&s, true, v.beat);
         b.guide(&s, self.time, true);

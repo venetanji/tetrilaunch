@@ -110,14 +110,9 @@ impl Batch {
             .iter()
             .position(|&ms| age * 1000. < ms as f32)
             .map_or(0, |i| frames[i]);
-        self.sprite(
+        self.refit_sprite(
             [x, y, size, size],
-            [
-                192 * (strip % 3) + 48 * frame,
-                456 + 48 * (strip / 3),
-                48,
-                48,
-            ],
+            [192 * (strip % 3) + 48 * frame, 48 * (strip / 3), 48, 48],
             0.,
         );
     }
@@ -551,7 +546,7 @@ fn mounted_parts_match_the_shift_and_practice_without_covering_controls() {
             let [x, y, w, h] = face.rect;
             assert!(x - w / 2. >= 32. && x + w / 2. <= 568.);
             assert!(y - h / 2. > 612. && y + h / 2. <= 706.);
-            if face.style[0] == 5. {
+            if face.style[0] == 9. {
                 sprites.push(face.glyph);
             }
         }

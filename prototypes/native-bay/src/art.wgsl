@@ -142,6 +142,7 @@ fn stamp(bits: vec2u, uv: vec2u) -> bool {
 }
 
 @group(0) @binding(0) var atlas: texture_2d<f32>;
+@group(0) @binding(1) var yard: texture_2d<f32>;
 
 // The background strip holds the nine locations after Launch Bay. Keep
 // sampling on the native pixel grid, including in water and illuminated fog.
@@ -160,7 +161,7 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
         let shift = sin(y*437. + t*2. + sin(beat)*2.) + sin(y*90. + t*3.);
         pixel.x = u32(clamp(f32(pixel.x)+round(shift*(1.+energy)*motion),0.,639.));
     }
-    let tile = vec2u(0u,600u+360u*(bay-2u));
+    let tile = vec2u(0u,144u+360u*(bay-2u));
     let paint = textureLoad(atlas, tile+pixel, 0).rgb;
     let light = max(paint.r,max(paint.g,paint.b));
     let a = sin(x*5.5 + beat) + 0.45*sin(x*9.5 - beat*2.);
@@ -251,6 +252,7 @@ fn fs(v: Varyings) -> @location(0) vec4f {
     let p = v.local;
     let half = v.half_size;
     let style = i32(v.style.x);
+    let world_per_pixel = length(dpdx(v.local));
     var c = v.ink.rgb;
     var a = v.ink.a;
     switch style {
@@ -281,22 +283,32 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let uv = vec2u(clamp((p/half+1.0)*4.0,vec2f(0),vec2f(7.99)));
             a *= select(0.0,1.0,stamp(v.glyph,uv));
         }
-        case 5: {
-            // Integer fetches keep hard pixel edges, even while tumbling.
+        case 5, 9: {
             let origin = vec2u(v.glyph.x & 65535u, v.glyph.x >> 16u);
             let size = vec2u(v.glyph.y & 65535u, v.glyph.y >> 16u);
             let pixel = vec2u((p/half + 1.0)*0.5 * vec2f(size));
             let texel = min(pixel,size - 1u);
             var source = origin + texel;
-            // A torn edge occupies the outer four texels of a 24px cell.
-            // Sample the damaged half only on sides that lost their joint.
+            if style == 9 {
+                let tile = textureLoad(atlas, source, 0);
+                c = tile.rgb;
+                a *= tile.a;
+                break;
+            }
+            // A fracture is confined to the outer sixth of a cell. Check
+            // the joint in full-resolution coordinates before choosing a mip.
             let mask = u32(v.style.w);
             if mask != 0u {
-                let sides = select(0u,1u,texel.x<4u) | select(0u,2u,texel.x>=20u)
-                          | select(0u,4u,texel.y<4u) | select(0u,8u,texel.y>=20u);
-                if (sides & mask) != 0u { source.y += 384u; }
+                let band = size.x / 6u;
+                let sides = select(0u,1u,texel.x<band) | select(0u,2u,texel.x>=size.x-band)
+                          | select(0u,4u,texel.y<band) | select(0u,8u,texel.y>=size.y-band);
+                if (sides & mask) != 0u { source.y += 16u * size.y; }
             }
-            let tile = textureLoad(atlas, source, 0);
+            // The local derivative tracks the actual viewport, rotation,
+            // miniatures and the menu demo without a second scale setting.
+            let density = world_per_pixel * f32(size.y) / (2.0 * half.y);
+            let lod = select(0u,1u,density >= 1.7) + select(0u,1u,density >= 3.4);
+            let tile = textureLoad(yard, source >> vec2u(lod), i32(lod));
             c = tile.rgb;
             a *= tile.a;
         }
