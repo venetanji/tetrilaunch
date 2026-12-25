@@ -101,9 +101,9 @@ impl Batch {
         let [x, y] = center;
         let t = beat.position;
         let sweep = (t * PI * 0.5 + side * PI * 0.5).sin();
-        let snap_beat = 1. - t.rem_euclid(1.);
+        let grip = 0.5 + 0.5 * (TAU * t).cos();
         let crash = (1. - (t - 98.).abs()).max(0.) + (1. - (t - 160.).abs()).max(0.);
-        let slam = beat.dynamics.bass * 0.65 + snap_beat.powi(4) * 0.35;
+        let slam = 0.2 + grip * 0.25 + crash * 0.5;
         let elbow = [x + side * 82., y - 2. + 16. * sweep];
         let wrist = [
             x + side * (97. + sweep * 23. - 29. * crash),
@@ -111,7 +111,7 @@ impl Batch {
         ];
         self.carapace_link([x + side * 34., y - 4.], elbow, 17., SHADE);
         self.carapace_link(elbow, wrist, 21., SHELL);
-        let open = 0.16 + 0.54 * (1. - slam) + beat.dynamics.mid * 0.24;
+        let open = 0.26 + 0.46 * (1. - slam);
         let ray = |r: f32, angle: f32| {
             let (s, c) = (angle - 0.22 + 0.34 * sweep).sin_cos();
             [snap(wrist[0] + r * s * side), snap(wrist[1] - r * c)]
@@ -138,7 +138,7 @@ impl Batch {
         let d = beat.dynamics;
         let [cx, cy] = path(t);
         let x = snap(cx + 5. * (PI * t).cos());
-        let y = snap(cy + 6. * (TAU * t).cos() + 6. * d.bass);
+        let y = snap(cy + 3. * (TAU * t).cos() + 3.);
         self.light([x, y, 309., 212.], DARK, 0.82);
         for side in [-1., 1.] {
             for i in (0..3).rev() {
@@ -196,7 +196,7 @@ impl Batch {
         }
         for sign in [-1., 1.] {
             let u = x + sign * 27.;
-            let v = y - 30. - d.mid * 8.;
+            let v = y - 34.;
             self.rod([x + sign * 15., y - 7.], [u, v], 14., DARK);
             self.rect(u, v, 30., 19., DARK);
             self.rect(u, v - 1., 22., 13., ICE);
@@ -215,9 +215,9 @@ impl Batch {
             }
         }
         self.rect(x, y + 11., 36., 28., DARK);
-        self.rect(x, y + 12., 22., 12. + d.bass * 12., 0x1e687c);
-        self.rect(x, y + 12., 16., 6. + d.bass * 7., ICE);
-        self.light([x, y + 11., 69., 54.], ICE, 0.35 + d.bass * 0.62);
+        self.rect(x, y + 12., 22., 18., 0x1e687c);
+        self.rect(x, y + 12., 16., 10., super::tint(0x37a9bc, ICE, d.bass));
+        self.light([x, y + 11., 69., 54.], ICE, 0.29 + d.bass * 0.38);
         for dx in [-13., -5., 5., 13.] {
             self.rect(x + dx, y - 1., 4., 8., BONE);
             self.rect(x + dx, y + 23., 4., 6., BONE);

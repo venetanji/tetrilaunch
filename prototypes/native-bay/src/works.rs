@@ -1,6 +1,6 @@
 // The three industrial districts of locations.png. All choreography is a
 // function of the device cursor, so a pause or skipped frame costs no events.
-use super::{Batch, Beat};
+use super::{tint, Batch, Beat};
 use std::f32::consts::TAU;
 
 const IRON: u32 = 0x231732;
@@ -112,7 +112,7 @@ impl Batch {
                 148.,
             );
             let x = stop + side * (20. * (stroke * TAU / 4.).cos() + 34. * (1. - dock));
-            let y = 244. - paint * 4. - 12. - (1. - dock) * (40. + 12. * d.mid) - 4. * d.bass;
+            let y = 244. - paint * 4. - 12. - (1. - dock) * 46.;
             let tip = pt(x, y);
             let dx = tip[0] - mount[0];
             let dy = tip[1] - mount[1];
@@ -143,14 +143,18 @@ impl Batch {
                 self.rect(x, y + 13., 6., 6., ICE);
                 for k in 0..10 {
                     let f = (stroke * 1.8 + k as f32 * 0.149).fract();
-                    let vx = (k as f32 * 2.4).sin() * (38. + 24. * d.mid);
+                    let vx = (k as f32 * 2.4).sin() * 46.;
                     let vy = 42. + (k * 13 % 31) as f32;
                     let at = |a: f32| pt(x + vx * a, y + 14. - vy * a + 65. * a * a);
                     self.rod(
                         at(f),
                         at((f - 0.13).max(0.)),
                         2.,
-                        if k % 3 == 0 { ink } else { SUN },
+                        if k % 3 == 0 {
+                            ink
+                        } else {
+                            tint(SUN, ICE, d.mid * 0.5)
+                        },
                     );
                 }
             }
@@ -176,8 +180,7 @@ impl Batch {
                 || (200.0..360.).contains(&hit)
                 || (395.0..440.).contains(&hit);
             let breaking = (360.0..395.).contains(&hit) || (110.0..200.).contains(&hit);
-            // The live bass swells the mouth while launch speed comes
-            // from the cue at takeoff. No midflight jumps in gravity.
+            // Bass warms the vent. The bar determines the shape of the plume.
             let heat = if furious {
                 1.
             } else if breaking {
@@ -187,9 +190,9 @@ impl Batch {
             } else {
                 0.38
             };
-            let blast = (1. - age / 2.8).max(0.);
+            let blast = rise(age / 0.65) * rise((3.1 - age) / 2.45);
             let h = if c { 54. } else { 112. };
-            let flame = h * blast * (0.55 + 0.45 * d.bass) * heat;
+            let flame = h * blast * 0.62 * heat;
             self.light(
                 [x, y, 184., 126.],
                 FIRE,
@@ -206,10 +209,19 @@ impl Batch {
                 let z = (k as f32 - 4.) / 4.;
                 let len = px((12. + flame)
                     * (1. - z.abs() * 0.66)
-                    * (0.85 + 0.14 * (t * 7. + k as f32).sin()));
+                    * (0.85 + 0.055 * (t * 5. + k as f32).sin()));
                 let foot = pt(x + z * 19., y + 5.);
                 let tip = pt(x + z * (19. + blast * 22.), y - len);
-                self.rod(foot, tip, 8., if k % 2 == 0 { LAVA } else { FIRE });
+                self.rod(
+                    foot,
+                    tip,
+                    8.,
+                    if k % 2 == 0 {
+                        LAVA
+                    } else {
+                        tint(FIRE, SUN, d.bass * 0.65)
+                    },
+                );
                 self.rod(foot, pt((foot[0] + tip[0]) * 0.5, y - len * 0.58), 4., SUN);
             }
             let n = if c {
@@ -279,8 +291,8 @@ impl Batch {
         for k in 0..16 {
             let p = (t * 0.53 + k as f32 / 16.).fract();
             let x = px(708. + (k as f32 * 2.4).cos() * p * 98.);
-            let y = px(376. - p * (1. - p) * (74. + d.treble * 115.));
-            self.rect(x, y, 4., 6., SUN);
+            let y = px(376. - p * (1. - p) * 108.);
+            self.rect(x, y, 4., 6., tint(FIRE, SUN, d.treble));
         }
     }
     // The two birds trade phrases over the painted palace. Bass plays
@@ -313,9 +325,8 @@ impl Batch {
                 let i = k as f32;
                 let note = (0.5 + 0.5 * (accent - i * 0.77).cos()).powi(3);
                 let foot = px(272. + i * 7.);
-                let h = px(30.
-                    + (34. + 42. * d.bass + 46. * chorus + 30. * lift) * note
-                    + 16. * d.bass);
+                // Keep the pipe lengths legible. The running notes live in the enamel.
+                let h = px(42. + (16. + 10. * chorus) * (1. + (i * 0.77).cos()) + 14. * lift);
                 let x = 640. + s * (116. + 24. * i);
                 let y = foot - h;
                 let color = if k % 3 == 1 {
@@ -325,6 +336,7 @@ impl Batch {
                 } else {
                     hue
                 };
+                let color = tint(0x4782b3, color, 0.45 + note * (0.23 + 0.32 * d.bass));
                 self.rect(x, foot - h / 2., 22., h, navy);
                 self.rect(x, foot - h / 2., 18., h, 0x3874ad);
                 self.rect(x - s * 5., foot - h / 2., 6., h, color);
@@ -333,7 +345,7 @@ impl Batch {
                 self.rect(x, y - 8., 6., 10., ICE);
                 self.rect(x, y + 8., 20., 4., ICE);
                 self.rect(x, foot, 24., 6., navy);
-                self.light([x, y, 64., 80.], color, note * 0.76);
+                self.light([x, y, 64., 80.], color, note * (0.35 + 0.3 * d.bass));
             }
             let arc = (t * TAU / 32. + s * 0.6).cos();
             let x = 640. + s * (275. + arc * (87. + 38. * chorus) + 36. * lead);
@@ -358,7 +370,7 @@ impl Batch {
             }
             // Two offset wrists fan the primary feathers out in perspective.
             for side in [1., -1.] {
-                let flap = (accent + 0.29 * side).cos() * (0.73 + 0.27 * d.mid);
+                let flap = (accent + 0.29 * side).cos() * 0.76;
                 let wrist = side * 26.;
                 let height = -33. + flap * 29.;
                 for k in 0..7 {
@@ -370,7 +382,16 @@ impl Batch {
                     );
                     self.rod(start, tip, 16. * scale, navy);
                     self.rod(start, tip, 11. * scale, if side > 0. { CYAN } else { hue });
-                    self.rod(start, tip, 4. * scale, if k % 3 == 0 { SUN } else { ICE });
+                    self.rod(
+                        start,
+                        tip,
+                        4. * scale,
+                        if k % 3 == 0 {
+                            tint(SUN, ICE, d.mid * 0.55)
+                        } else {
+                            ICE
+                        },
+                    );
                     self.light([tip[0], tip[1], 26., 26.], ICE, d.treble * voice);
                 }
                 self.rod(p(0., 0.), p(wrist, height), 16. * scale, ICE);

@@ -67,7 +67,7 @@ fn dusk(p: vec2f, phase: f32, level: f32, weights: vec3f, cue: vec4f) -> vec3f {
         }
     }
     if level >= 0.0 && p.y < 430.0 {
-        let height = 24.0 + 47.0 * energy + 34.*cue.w + 9.*cue.x;
+        let height = 24.0 + 47.0 * energy + 34.*cue.w;
         let far = 204.0 + height * sin(x + phase) + 34.0 * sway;
         let near = 233.0 + height * sin(x * 1.34 - phase) - 24.0 * sway;
         let middle = 246.0 + height * sin(x * 0.86 + 2.0 * phase) + 18.0 * sway;
@@ -90,7 +90,7 @@ fn dusk(p: vec2f, phase: f32, level: f32, weights: vec3f, cue: vec4f) -> vec3f {
         420.0 - energy*23.0 - cue.w*60. + cue.z*18. - moon*254.0 - eclipse*194.0 - twins*128.0);
     let sun = p - center;
     let r = length(sun);
-    let radius = 129.0 - moon*68.0 - eclipse*32.0 + twins*20.0 + 34.*cue.w - 18.*cue.z + 4.*cue.x;
+    let radius = 129.0 - moon*68.0 - eclipse*32.0 + twins*20.0 + 34.*cue.w - 18.*cue.z;
     let rim = abs(r-radius);
     let t = smoothstep(-1.0f,0.28f,sun.y/radius);
     let stripes = smoothstep(t*t*0.86-0.09,t*t*0.86,fract(sun.y / 13.0));
@@ -102,7 +102,7 @@ fn dusk(p: vec2f, phase: f32, level: f32, weights: vec3f, cue: vec4f) -> vec3f {
     let surface = mix(mix(face, crescent, moon), shadow, eclipse);
     c = mix(c, surface, disk * mix(stripes*0.82,1.0,night));
     c += mix(vec3f(0.2,0.075,0.025),ice*0.15,night) * max(0.0, 1.0 - rim / 80.0)
-        * (0.55 + energy * 0.55);
+        * (0.55 + energy * 0.45 + cue.x * 0.10);
 
     // The corona draws inward before the cut, then sheds two rings.
     // At the climax the gaps between the spokes fill with moving rays.
@@ -206,7 +206,7 @@ fn express(tile: vec2u, pixel: vec2u, position: f32, bands: vec3f) -> vec3f {
               + max(position-176.,0.)/16.;
     let u = fract(0.42+trips);
     let q = u-0.56;
-    let travel = q*(0.011+0.019*q*q);
+    let travel = q*(0.004+0.032*q*q);
     let z = 1.+travel*d.x;
     if z > 0. {
         var src = vanishing+d/z;
@@ -330,14 +330,14 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             let center = vec2f(265.+138.*sin(t*0.061)+112.*sections.x,142.+65.*sections.y-29.*sections.z);
             let r = length(p-center);
             let band = sin(p.y*0.32+0.6*sin(t*0.41)+a);
-            let size = 62.+peak*35.+kick*3.-build*14.;
+            let size = 62.+peak*35.-build*14.;
             let mirage = length(p-vec2f(994.-130.*sections.z,148.+40.*sin(beat)));
             fx += sky*vec3f(1.,0.28,0.31)*peak*(1.-smoothstep(48.,51.,mirage))*smoothstep(-0.8,0.05,band);
             fx += sky*vec3f(1.,0.66,0.21)*ribbon(r-size-590.*spread,129.)*change;
             let disc = (1.-smoothstep(size-3.,size,r))*smoothstep(-0.94,-0.13,band+0.8-y*3.);
             let dust = abs(y-0.51+0.12*sections.y-0.032*sin(x*12.-t*0.64)-b*0.038);
             let drift = 0.5+0.5*sin(x*14.-t*1.2+5.*sin(y*19.-t));
-            fx += vec3f(1.,0.65,0.24)*sky*(disc*0.43+(0.25+0.12*down)/(1.+r*r*0.000044));
+            fx += vec3f(1.,0.65,0.24)*sky*(disc*(0.41+0.04*kick)+(0.25+0.12*down)/(1.+r*r*0.000044));
             fx += vec3f(1.,0.56,0.15)*(1.-smoothstep(0.,0.23,dust))*(0.08+drift*0.24);
             // Bass travels along the rails in short sections. High notes
             // pick out individual ties, with denser runs from the bridge on.
@@ -419,7 +419,7 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
                 // From a low rippling arc to a vaulted canopy, then two
                 // crossing ribbons. Open all three on the final chorus.
                 let arch = abs(x-0.5);
-                let rim = fold+sections.x*(0.39*arch-0.12)-0.033*lift+0.032*peak*sin(26.*drift+beat)-0.018*kick*answer;
+                let rim = fold+sections.x*(0.39*arch-0.12)-0.033*lift+0.032*peak*sin(26.*drift+beat)-0.004*kick*answer;
                 let split = 0.068+0.073*sections.z+sections.y*0.147*sin(8.*drift+beat)+0.066*peak-0.054*build;
                 let strand = 0.67+0.23*sin(175.*drift+8.*a)+0.10*sin(311.*drift+beat*3.);
                 let curtain = ribbon((h-rim)*720.,112.+sections.x*92.);
@@ -462,7 +462,7 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             fx += vec3f(0.12,0.65,1.)*return_arc*sections.z*0.82;
             fx += vec3f(0.38,1.,0.81)*arc*(0.32+0.43*down+0.22*energy);
             let bridge = sin(clamp((x-0.362)/0.276,0.,1.)*3.14159);
-            let fork = y-0.24+bridge*(0.12+0.036*sin(88.*x+beat*5.)+0.026*kick);
+            let fork = y-0.24+bridge*(0.12+0.036*sin(88.*x+beat*5.)+0.005*kick);
             fx += vec3f(0.45,1.,0.39)*ribbon(fork*720.,86.)*bridge*(peak+change);
             fx += vec3f(0.25,0.90,1.)*gas*(build+0.42*kick);
             let green = max(0.,paint.g-paint.r);
@@ -520,10 +520,10 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             let response = ribbon((ring-0.09-0.51*echo)*720.,66.)*(1.-echo);
             fx += gate*drive*(hue*wave+amber*response*(0.25+0.8*sections.y));
             let axis = abs(q.x-0.16*q.y);
-            let width = 0.011 + ring*(0.056 + 0.093*sections.z + 0.18*peak + 0.045*kick);
+            let width = 0.011 + ring*(0.067 + 0.093*sections.z + 0.18*peak);
             let jet = gate*(1.-smoothstep(0.,width,axis));
-            fx += blue*jet*drive*(0.37+0.51*sections.x+0.28*bass);
-            fx += amber*gate*ribbon((ring-0.153-0.017*bass)*720.,32.)*drive;
+            fx += blue*jet*drive*(0.37+0.51*sections.x+0.17*bass+0.11*kick);
+            fx += amber*gate*ribbon((ring-0.16)*720.,32.)*drive;
         }
         default: {
             // Compactor Core. Teeth heat from the inside out, with
@@ -538,14 +538,14 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             let spoke = max(0.,2.*jaws*jaws-1.);
             // Neon Static opens the iris as the song changes section.
             // The charge contracts to the core and feeds the next pulse.
-            let aperture = 0.178+0.112*sections.x+0.057*sections.z + 0.137*peak - 0.096*build + 0.015*kick;
+            let aperture = 0.19+0.112*sections.x+0.057*sections.z + 0.105*peak - 0.042*build;
             let blast = ribbon((radius-0.11-spread*0.75)*720.,108.);
             fx += vec3f(1.,0.64,0.29)*(blast*change+teeth*peak*0.54);
             let charge = 0.5+0.5*cos(bar*12.56637);
-            let iris = ribbon((radius-aperture-0.032*charge)*720.,58.);
+            let iris = ribbon((radius-aperture)*720.,58.);
             let heat = mix(vec3f(1.,0.49,0.12),vec3f(0.25,0.68,1.),sections.x);
             let flare = ribbon((radius-0.54+0.47*bar)*720.,64.)*bar*(1.-bar)*4.;
-            fx += heat*(iris*(0.22+0.39*jaws*jaws)+flare*(0.15+0.42*sections.z));
+            fx += heat*(iris*(0.17+0.33*jaws*jaws+0.07*charge+0.06*kick)+flare*(0.15+0.42*sections.z));
             let corona = pow(spoke,4.)*smoothstep(0.1,0.18,radius)*(1.-smoothstep(0.32,0.59,radius));
             fx += vec3f(1.,0.24,0.03)*corona*(0.15+0.42*light+0.14*energy+0.28*sections.z);
             let chase = 0.5+0.5*cos(26.4*radius+bar*6.283185);

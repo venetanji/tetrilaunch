@@ -1,6 +1,6 @@
 // The four upper bays use the recording's beat position, including tempo
 // drift. A seek, pause or frame drop does not leave a particle system behind.
-use super::{Batch, Beat, TAU};
+use super::{tint, Batch, Beat, TAU};
 
 const ICE: u32 = 0x91eaff;
 const MINT: u32 = 0x73ffc2;
@@ -64,7 +64,7 @@ impl Batch {
     }
 
     // Magnetic bottle between the electrode caps painted at (550,82) and
-    // (748,82). Bass drives compression. Mids pull the two lobes apart.
+    // (748,82). The phrase splits the plasma. Bass and mids color its rim.
     fn reactor(&mut self, beat: Beat) {
         let t = beat.position;
         let d = beat.dynamics;
@@ -73,9 +73,9 @@ impl Batch {
         let charge = phrase(t, 32., 328.);
         let x = 648.;
         let y = px(169. + 15. * (TAU * t / 16.).sin() - 18. * d.build);
-        let radius = 17. + 10. * charge + 10. * d.bass + 3. * d.hit;
-        let span = 56. + 21. * charge + 35. * split + 19. * d.mid;
-        let color = if arc > 0.5 { ICE } else { MINT };
+        let radius = 21. + 10. * charge;
+        let span = 64. + 21. * charge + 35. * split;
+        let color = tint(MINT, ICE, 0.55 * arc + 0.45 * d.mid);
 
         // Current rises inside the four painted coolant windows, in pairs.
         for (i, column) in [470., 542., 754., 828.].into_iter().enumerate() {
@@ -86,21 +86,19 @@ impl Batch {
             self.shape([column, cy, 8., 34.], PEARL, 0.).color[3] = (power * 188.) as u8;
         }
         for side in [-1., 1.] {
-            let node = x + side * split * (39. + 20. * d.mid);
+            let node = x + side * split * 48.;
             let mut last = [x + side * 98., 82.];
-            self.glint(last[0], last[1], 10. + d.treble * 19., color);
+            self.glint(last[0], last[1], 14., tint(color, PEARL, d.treble * 0.5));
             for j in 1..=17 {
                 let f = j as f32 / 17.;
                 let bend = 4. * f * (1. - f);
                 let noise = (13.7 * j as f32 + (t * 7.).floor() * 5.2 * side).sin();
                 let next = [
-                    px((x + side * 98.) * (1. - f)
-                        + node * f
-                        + side * bend * (13. + noise * (8. + 13. * d.treble))),
+                    px((x + side * 98.) * (1. - f) + node * f + side * bend * (13. + noise * 10.)),
                     px(82. * (1. - f) + y * f + bend * noise * 10.),
                 ];
                 self.rod(last, next, 5. + 3. * arc, 0x198b87);
-                self.rod(last, next, 2. + 1.5 * d.treble, 0xcaffed);
+                self.rod(last, next, 2., tint(color, 0xcaffed, d.treble));
                 if j % 4 == 1 {
                     self.light([next[0], next[1], 48., 48.], color, 0.32 + 0.45 * d.treble);
                 }
@@ -114,13 +112,13 @@ impl Batch {
                     if side > 0. && split == 0. {
                         continue;
                     }
-                    let cx = px(x + side * split * (39. + 20. * d.mid));
+                    let cx = px(x + side * split * 48.);
                     let r = radius * (1. - 0.28 * split);
-                    self.light([cx, y, 6. * r, 6. * r], color, 0.85);
+                    self.light([cx, y, 6. * r, 6. * r], color, 0.56 + 0.2 * d.bass);
                     for (scale, ink) in [
                         (1., 0x068489),
                         (0.83, color),
-                        (0.62, 0xc7ff7b),
+                        (0.62, tint(0xc7ff7b, PEARL, d.bass * 0.68)),
                         (0.4, PEARL),
                     ] {
                         let w = px(2. * r * scale);
@@ -130,7 +128,7 @@ impl Batch {
                             [0x3c, 0x7e, 0xff, 0xff, 0xff, 0xff, 0x7e, 0x3c],
                         );
                     }
-                    self.glint(cx, y, r * (1. + d.hit), PEARL);
+                    self.glint(cx, y, r, tint(0xffdb97, PEARL, d.hit));
                 }
             }
             for side in [-1., 1.] {
@@ -141,7 +139,7 @@ impl Batch {
                         continue;
                     }
                     let u = px(x + span * c);
-                    let v = px(y + 28. * s + side * c * (36. + 25. * d.mid));
+                    let v = px(y + 28. * s + side * c * 46.);
                     let trail = 1. - j as f32 / 48.;
                     let width = 2. + px(5. * trail);
                     self.shape(
@@ -151,7 +149,7 @@ impl Batch {
                     )
                     .color[3] = (210. * trail) as u8;
                     if j == 0 {
-                        self.glint(u, v, 16. + 15. * d.treble, color);
+                        self.glint(u, v, 15., tint(color, PEARL, d.treble * 0.42));
                     }
                 }
             }
@@ -197,14 +195,14 @@ impl Batch {
             let hot = i % 2 == 0;
             let tint = if hot { SUN } else { ICE };
             let first = self.0.len();
-            // The upper harmonics extend the ragged edge of the wake.
+            // The upper harmonics light the ragged edge of the wake.
             for j in (0..13).rev() {
                 let k = j as f32;
-                let dx = k * (5. + 3. * d.treble);
+                let dx = k * 6.;
                 let width = (size * (0.86 - k * 0.06)).max(2.);
                 let spark = px((t * 19. + k * 31.7 + f).sin() * k * 0.5);
                 self.shape([x + px(dx), y - px(dx) + spark, width, width], tint, 0.)
-                    .color[3] = (224. - 16. * k) as u8;
+                    .color[3] = ((224. - 16. * k) * (0.65 + 0.35 * d.treble)) as u8;
             }
             self.light([x, y, 4. * size, 4. * size], tint, 0.75);
             self.cinder(x, y, size, t * (0.68 + 0.05 * f), hot);
@@ -246,7 +244,7 @@ impl Batch {
                 );
                 self.0.last_mut().unwrap().color[3] = (160. * (1. - a)) as u8;
             }
-            let thrust = rise(age * 0.5) * (0.55 + 0.45 * d.bass);
+            let thrust = rise(age * 0.5) * 0.73;
             for side in [-1., 0., 1.] {
                 let u = x + side * 14.;
                 let len = (if side == 0. { 98. } else { 68. }) * thrust;
@@ -271,7 +269,11 @@ impl Batch {
                         },
                     );
                 }
-                self.light([u, y + 52., 58., 96.], EMBER, thrust);
+                self.light(
+                    [u, y + 52., 58., 96.],
+                    tint(EMBER, SUN, d.bass * 0.5),
+                    thrust,
+                );
                 // Twin striped booster tanks and their engine skirts.
                 self.rect(u, y + 13., 14., 50., 0x201c3d);
                 self.rect(u, y + 11., 10., 44., 0xaf6381);
@@ -295,7 +297,7 @@ impl Batch {
             ] {
                 self.rect(x + dx, y + dy, w, h, c);
             }
-            self.glint(x + 9., y - 12., 4. + 7. * d.mid, ICE);
+            self.glint(x + 9., y - 12., 7., tint(ICE, PEARL, d.mid));
             let fade = rise(age * 2.);
             for q in &mut self.0[first..] {
                 q.color[3] = (q.color[3] as f32 * fade) as u8;
@@ -374,7 +376,7 @@ impl Batch {
                 self.rod(at(0., -17.), at(0., 15.), 16. * size, 0xb16d4d);
                 self.rod(at(-4., -16.), at(-4., 12.), 5. * size, SUN);
                 self.rod(at(-10., 0.), at(10., 0.), 7. * size, 0x362843);
-                self.glint(x, y, 10. + 8. * d.mid, ICE);
+                self.glint(x, y, 12., tint(ICE, PEARL, d.mid));
             } else {
                 self.light([x, y, 68. * size, 68. * size], SUN, age);
                 self.cinder(
@@ -394,12 +396,20 @@ impl Batch {
         for side in [-1., 1.] {
             for j in 0..38 {
                 let u = (j as f32 + (t * 8.).fract()) / 38.;
-                let wave = side * (8. + u * (31. + 25. * d.mid)) * (t * 1.27 - u * 10.).sin();
+                let wave = side * (8. + u * 40.) * (t * 1.27 - u * 10.).sin();
                 let x = px(628. - 33. * u + wave);
                 let y = px(250. - u * (154. + 94. * jet));
-                let w = 2. + px((1. - u) * (8. + 10. * d.bass));
-                self.shape([x, y, w, 8.], if side < 0. { ICE } else { 0xc7a1ff }, 0.)
-                    .color[3] = (205. * (1. - u) * (0.37 + 0.63 * jet)) as u8;
+                let w = 2. + px((1. - u) * 12.);
+                self.shape(
+                    [x, y, w, 8.],
+                    if side < 0. {
+                        ICE
+                    } else {
+                        tint(0xc7a1ff, ICE, d.mid * 0.7)
+                    },
+                    0.,
+                )
+                .color[3] = (205. * (1. - u) * (0.37 + 0.63 * jet)) as u8;
                 if j % 6 == 0 {
                     self.light(
                         [x, y, w * 4., w * 5.],
@@ -424,7 +434,7 @@ impl Batch {
         let lift = phrase(t, 30., 64.) + phrase(t, 96., 128.) + phrase(t, 278., 312.);
         let eruption = phrase(t, 128., 176.) + phrase(t, 184., 256.) + phrase(t, 320., 376.);
         let finale = phrase(t, 320., 400.);
-        let hot = if cold > 0.5 { ICE } else { SUN };
+        let hot = tint(if cold > 0.5 { ICE } else { SUN }, PEARL, d.mid * 0.38);
         let tail = if cold > 0.5 { 0x477ee8 } else { EMBER };
         let energy = 0.31 + 0.29 * lift + 0.49 * eruption + 0.18 * finale + 0.14 * d.peak;
         let height = px(85. + 89. * energy + 64. * eruption + 17. * (t * TAU / 8.).sin());
@@ -443,16 +453,16 @@ impl Batch {
             // An arcing prominence bends from the core toward the crown.
             for j in 0..25 {
                 let f = j as f32 / 24.;
-                let dx = (f * TAU * 0.5).sin() * (28. + 16. * d.mid) * (f * 8. - t * 1.1).cos();
+                let dx = (f * TAU * 0.5).sin() * 34. * (f * 8. - t * 1.1).cos();
                 let x = px(cx + side * dx);
                 let y = px(423. - f * height);
-                let width = px((17. + 9. * d.bass) * (1. - 0.49 * f));
+                let width = px(20. * (1. - 0.49 * f));
                 self.rect(x, y, width, 14., tail);
                 self.rect(x, y, width * 0.5, 12., hot);
             }
         }
-        let r = px(14. + d.bass * 13. + energy * 18.);
-        self.light([cx, cy, 6. * r, 6. * r], tail, 0.86);
+        let r = px(19. + energy * 18.);
+        self.light([cx, cy, 6. * r, 6. * r], tail, 0.52 + 0.24 * d.bass);
         for (scale, tint) in [(1.22, 0x651c38), (1.06, tail), (0.87, hot), (0.52, PEARL)] {
             let size = px(scale * 2. * r);
             self.glyph(
@@ -461,22 +471,20 @@ impl Batch {
                 [0x3c, 0x7e, 0xff, 0xff, 0xff, 0xff, 0x7e, 0x3c],
             );
         }
-        self.glint(cx, cy, r * (1. + d.hit), PEARL);
+        self.glint(cx, cy, r, tint(0xffdb97, PEARL, d.hit));
         // The final downbeat throws the outer crust out in a single salvo.
         for i in 0..16 {
             let f = i as f32;
             let (s, c) = (f * TAU / 16. + t * 0.25).sin_cos();
             let detach = rise((t - 375.) / 8.);
-            let rr = r
-                + 7.
-                + (4. + 12. * d.mid) * (1. + (t * 1.5 + f * 2.).cos())
-                + detach * (156. + 84. * f.cos());
+            let rr =
+                r + 7. + 8. * (1. + (t * 1.5 + f * 2.).cos()) + detach * (156. + 84. * f.cos());
             let x = px(cx + rr * c);
             let y = px(cy + rr * s);
             if y > 394. || (y > 344. && !(576. ..768.).contains(&x)) {
                 continue;
             }
-            let size = px((12. + d.treble * 7.) * (1. - 0.76 * detach));
+            let size = px(14. * (1. - 0.76 * detach));
             self.cinder(x, y, size, t * 0.8 + f, true);
         }
         // Stagger the showers so molten jets overlap while the music builds.
@@ -502,7 +510,7 @@ impl Batch {
             if y > 328. || spread == 0. {
                 continue;
             }
-            let size = px(7. + (1. + (f * 1.3).cos()) * 6. + 6. * d.treble);
+            let size = px(9. + (1. + (f * 1.3).cos()) * 6.);
             let first = self.0.len();
             for j in (0..9).rev() {
                 let u = j as f32 / 9.;
@@ -510,7 +518,7 @@ impl Batch {
                 let w = px((1. - u) * size).max(2.);
                 self.rect(x, y, w, w, if j > 3 { tail } else { hot });
             }
-            self.light([x, y, size * 4., size * 4.], tail, 0.8);
+            self.light([x, y, size * 4., size * 4.], tail, 0.43 + 0.33 * d.treble);
             self.cinder(x, y, size, side * (t + f), true);
             let fade = rise((328. - y) / 45.) * spread;
             for q in &mut self.0[first..] {

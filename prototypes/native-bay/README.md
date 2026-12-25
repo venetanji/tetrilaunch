@@ -49,7 +49,7 @@ The ten bays use their own tracks and locations. The loading thread measures the
 | 3 · Freight Yard | Oasis in Paradise | The express accelerates from eight bars per pass to four. Bass lights the rails, mids illuminate the windows and treble scatters sparks |
 | 4 · Assembly Line | Level Four on the Floor | Two welding arms assemble cars, doubling their strokes in the fast passages |
 | 5 · Foundry | Level 5 | Three vents trade eruptions in 5/4 and lava bombs split in flight |
-| 6 · Cryo Bay | Raggae Circuit | Two birds trade the reggae offbeat while the bass plays the ice pipes |
+| 6 · Cryo Bay | Raggae Circuit | Two birds trade the reggae offbeat while the bass lights up the ice pipes |
 | 7 · Reactor Deck | Chipdisco | The plasma ball splits between the two electrodes and sheds electrical arcs |
 | 8 · Orbital Ramp | Neon Circuit | Launches from alternate pads through showers of rock and ice |
 | 9 · Gravity Well | Neon Pixel Pulse | The gravity well tears panels off a satellite before swallowing it |

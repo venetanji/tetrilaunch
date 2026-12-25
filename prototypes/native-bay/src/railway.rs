@@ -13,7 +13,7 @@ fn trips(position: f32) -> f32 {
 // inverse in the shader uses the same vanishing point and depth travel.
 fn project(u: f32, x: f32, y: f32) -> Option<[f32; 3]> {
     let q = u - 0.56;
-    let travel = q * (0.011 + 0.019 * q * q);
+    let travel = q * (0.004 + 0.032 * q * q);
     let depth = 1. - travel * (x - 15.);
     if depth <= 0. {
         return None;
@@ -76,8 +76,8 @@ impl Batch {
             (209., 261., 0xff4d24),
         ] {
             if let Some([x, y, scale]) = project(u, sx, sy) {
-                let gain = enter;
-                let r = scale * (47. + bands.bass * 27. + 12. * finale);
+                let gain = enter * (0.72 + 0.28 * bands.bass);
+                let r = scale * (47. + 7. * finale);
                 self.light([x, y, r * 1.6, r], color, gain * 0.72);
                 self.light([x, y, r * 2., 6.], color, gain * 0.56);
                 self.shape([x, y, 7. * scale, 4. * scale], color, 0.).color[3] =

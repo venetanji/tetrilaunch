@@ -80,7 +80,27 @@ fn arc_jitter(index: u32, step: u32, axis: u32) -> f32 {
 #[derive(Default)]
 struct Batch(Vec<Shape>);
 
+// Fast attacks tint local details. Silhouettes follow the slower choreography.
+fn tint(from: u32, to: u32, amount: f32) -> u32 {
+    let a = from.to_be_bytes();
+    let b = to.to_be_bytes();
+    u32::from_be_bytes(std::array::from_fn(|i| {
+        let start = a[i] as f32;
+        (start + (b[i] as f32 - start) * amount).round() as u8
+    }))
+}
+
 impl Batch {
+    fn background_actors(&mut self, bay: usize, beat: Beat) {
+        match bay {
+            2 => self.harbor(beat),
+            3 => self.railway(beat),
+            4..=6 => self.works(bay, beat),
+            7..=10 => self.orbit(bay, beat),
+            _ => {}
+        }
+    }
+
     fn shape(&mut self, rect: [f32; 4], hex: u32, kind: f32) -> &mut Shape {
         let [_, r, g, b] = hex.to_be_bytes();
         self.0.push(Shape {
@@ -359,13 +379,7 @@ impl Art {
             b.weather(bay, view.time, self.sky.energy);
             b.song_lights(bay, self.sky);
             if playing {
-                match bay {
-                    2 => b.harbor(self.sky),
-                    3 => b.railway(self.sky),
-                    4..=6 => b.works(bay, self.sky),
-                    7..=10 => b.orbit(bay, self.sky),
-                    _ => {}
-                }
+                b.background_actors(bay, self.sky);
             }
             // The hotel and express take the place of their old traffic
             // loops. Retain those loops when playback isn't available.
@@ -1450,4 +1464,48 @@ fn safety_rails_share_the_song_but_keep_their_paint_and_warning_still() {
     let warning = render(true, true, true, 0.3);
     assert_eq!(warning[0].glyph, [0; 2]);
     assert_eq!(warning[0].color[0], 255);
+}
+
+#[test]
+fn fast_music_accents_recolor_scenery_without_resizing_it() {
+    for bay in 2..=10 {
+        let mut responds = false;
+        for position in [3.25, 66.75, 114.15, 152., 168.5, 202.25, 304.5, 328.] {
+            let draw = |level| {
+                let mut batch = Batch::default();
+                let mut b = Beat {
+                    available: true,
+                    position,
+                    ..Beat::default()
+                };
+                b.dynamics.bass = level;
+                b.dynamics.mid = level;
+                b.dynamics.treble = level;
+                b.dynamics.hit = level;
+                batch.background_actors(bay, b);
+                batch
+            };
+            let quiet = draw(0.);
+            let loud = draw(1.);
+            // Faint glow quads are culled when fully dimmed.
+            let geometry = |batch: &Batch| {
+                batch
+                    .0
+                    .iter()
+                    .filter(|q| q.style[0] != 3.)
+                    .map(|q| (q.rect, q.style))
+                    .collect::<Vec<_>>()
+            };
+            assert!(
+                geometry(&quiet) == geometry(&loud),
+                "bay {bay}, beat {position}"
+            );
+            responds |= quiet
+                .0
+                .iter()
+                .map(|q| q.color)
+                .ne(loud.0.iter().map(|q| q.color));
+        }
+        assert!(responds, "bay {bay} lost its musical accents");
+    }
 }
