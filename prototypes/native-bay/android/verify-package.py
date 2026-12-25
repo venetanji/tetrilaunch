@@ -19,7 +19,18 @@ def inspect(path):
     with ZipFile(path) as archive:
         names = archive.namelist()
         check([n for n in names if n.endswith(".so")] == [library], "unexpected game library or ABI")
-        check(not any(n.endswith((".html", ".js", ".dex")) for n in names), "unexpected web or Java code")
+        # D8 can package generated resources in classes.dex even when javac
+        # has no source files. Reject the retired bridge and its assets.
+        for name in names:
+            check(not name.endswith((".html", ".js", ".mjs", ".wasm"))
+                  and not name.startswith(prefix + "assets/public/"), f"unexpected web payload: {name}")
+            if name.endswith(".dex"):
+                dex = archive.read(name)
+                check(dex.startswith(b"dex\n"), f"invalid DEX: {name}")
+                check(not any(marker in dex for marker in
+                              (b"Lcom/getcapacitor/", b"Lorg/apache/cordova/", b"Landroid/webkit/WebView;")),
+                      f"unexpected web runtime: {name}")
+                print(f"{path}: inspected {name} ({len(dex)} bytes)")
         check(archive.read(prefix + "assets/OFL.txt") == Path("../../../app/public/fonts/OFL.txt").read_bytes(),
               "missing or changed font notice")
         manifest = archive.read(prefix + ("manifest/" if bundle else "") + "AndroidManifest.xml")
