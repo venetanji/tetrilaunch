@@ -342,6 +342,7 @@ impl Sim {
         self.bomb = live.bombs.last().map(|p| p.0);
         let radius = 2.4 * CELL * live.level.bomb_blast_mult;
         let salvage = live.level.salvage_per_cube;
+        let scrap_per_line = live.level.scrap_per_line;
         for &h in &pending {
             let center = *self.bodies[h].translation();
             let mut removed = vec![h];
@@ -363,7 +364,7 @@ impl Sim {
             self.funds += n * salvage;
             let stats = &mut self.live.as_mut().unwrap().stats;
             stats.salvaged += n * salvage;
-            stats.scrap += (n / 4) as u32;
+            stats.scrap += n as u32 * scrap_per_line / 4;
             self.remove_and_wake(removed);
             events.push(Event::Blast(center.x, center.y));
         }

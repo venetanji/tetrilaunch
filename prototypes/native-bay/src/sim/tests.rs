@@ -581,3 +581,28 @@ fn desktop_dots_stay_still_across_half_steps_for_a_held_target() {
         }
     }
 }
+
+#[test]
+fn demolition_pays_a_quarter_of_the_line_rate_per_cube_rounded_per_blast() {
+    for (rate, cubes, scrap) in [(2, 2, 1), (2, 4, 2), (1, 3, 0), (1, 4, 1), (3, 3, 2)] {
+        let mut s = bay(|l| {
+            l.bomb_charges = 1;
+            l.salvage_per_cube = 7;
+            l.scrap_per_line = rate;
+        });
+        s.toggle_bomb().unwrap();
+        s.fire().unwrap();
+        let center = *s.bodies[s.bomb.unwrap()].translation();
+        for i in 0..cubes {
+            s.spawn(
+                center + vector![(i as f32 - 1.5) * CELL, 0.],
+                Vector::zeros(),
+                0,
+            );
+        }
+        s.elapsed += 600;
+        s.detonate_bombs(&mut vec![]);
+        assert_eq!(s.report().salvaged, cubes * 7);
+        assert_eq!(s.report().scrap, scrap, "{cubes} cubes at line rate {rate}");
+    }
+}
