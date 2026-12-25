@@ -287,7 +287,37 @@ impl Batch {
         self.rect(913., 403., 474., 458., NAVY);
         self.rect(913., 251., 466., 145., RECESS);
         let choice = menu.items.get(focus);
-        if let Some(n) = menu.flight {
+        if let Some(pay) = menu.payout {
+            use super::instruments::Resource;
+            for (x, icon, title, value, ink) in [
+                (
+                    761.,
+                    Resource::Funds,
+                    "CARRY",
+                    format!("${}", pay.carry),
+                    COOL,
+                ),
+                (
+                    913.,
+                    Resource::Scrap,
+                    "EARNED",
+                    format!("+{}", pay.earned),
+                    GOLD,
+                ),
+                (
+                    1065.,
+                    Resource::Scrap,
+                    "REFIT BANK",
+                    pay.balance.to_string(),
+                    GOLD,
+                ),
+            ] {
+                self.light([x, 218., 104., 66.], ink, 0.17);
+                self.resource_icon(icon, [x, 213.], 32., ink);
+                self.caption(x, 250., 136., 15., LABEL, title);
+                self.caption(x, 284., 136., 28., ink, &value);
+            }
+        } else if let Some(n) = menu.flight {
             self.wings(n, award_age);
         } else if let Some(i) = choice.and_then(|c| system_choice(&c.action)).or_else(|| {
             crate::progression::SYSTEMS

@@ -1,6 +1,6 @@
 // The desktop Workshop keeps the rig and its selected upgrade visible together.
 // Hit testing, keyboard navigation and rendering all use the same plate bounds.
-use super::*;
+use super::{instruments::Resource, *};
 use crate::{campaign::Menu, progression::Workshop};
 
 fn benefit(id: usize, t: u8) -> String {
@@ -49,8 +49,9 @@ impl Batch {
         self.fit(417., 71., 367., 17., LABEL, &m.subtitle);
         self.rect(919., 78., 223., 54., EDGE);
         self.rect(919., 78., 219., 50., NAVY);
-        self.fit(824., 69., 90., 17., LABEL, "SALVAGE");
-        self.caption(964., 77., 102., 24., COOL, &shop.funds.to_string());
+        self.resource_icon(Resource::Salvage, [831., 78.], 24., COOL);
+        self.fit(851., 69., 79., 17., LABEL, "SALVAGE");
+        self.caption(976., 77., 86., 24., COOL, &shop.funds.to_string());
         self.casing(306., 395., 526., 528.);
         self.casing(908., 395., 656., 528.);
         self.fit(72., 160., 105., 18., WHITE, "SYSTEMS");
@@ -159,10 +160,18 @@ impl Batch {
                 } else {
                     format!("{} SALVAGE", plate.price.unwrap_or_default())
                 };
+                if !owned {
+                    let (icon, color) = if rung == 3 {
+                        (Resource::Scrap, GOLD)
+                    } else {
+                        (Resource::Salvage, COOL)
+                    };
+                    self.resource_icon(icon, [1041., y], 16., color);
+                }
                 self.caption(
-                    1112.,
+                    1120.,
                     y,
-                    152.,
+                    134.,
                     14.,
                     if rung == 3 { GOLD } else { ink },
                     &tag,
@@ -216,13 +225,20 @@ impl Batch {
             LABEL,
             "Stage upgrades for this run. Undock to install them.",
         );
+        // Refit orders are quotes until undocking. Show the whole calculation
+        // so staging and undoing a part never look like permanent spending.
+        self.casing(994., 77., 444., 88.);
+        self.resource_icon(Resource::Scrap, [806., 58.], 20., GOLD);
         for (x, title, amount, ink) in [
-            (888., "STAGED", cost, GOLD),
-            (1105., "SCRAP LEFT", left, COOL),
+            (852., "SCRAP", left + cost, GOLD),
+            (993., "STAGED", -cost, if cost > 0 { HOT } else { LABEL }),
+            (1134., "LEFT", left, COOL),
         ] {
-            self.casing(x, 77., 201., 88.);
-            self.caption(x, 58., 170., 16., LABEL, title);
-            self.caption(x, 91., 172., 28., ink, &amount.to_string());
+            self.caption(x, 58., 112., 16., LABEL, title);
+            self.caption(x, 91., 122., 28., ink, &amount.to_string());
+        }
+        for x in [922., 1064.] {
+            self.rect(x, 77., 2., 54., EDGE);
         }
         for card in cards {
             let [bx, y, _, _] = m.items[card.buy].bounds.unwrap();

@@ -46,6 +46,12 @@ impl Trial {
             weights: audio::fire_inside_sky(60. + beats as f64),
             energy: 0.5 + 0.5 * (time * 1.5).sin(),
             available: true,
+            dynamics: crate::model::Dynamics {
+                hit: 0.7,
+                change: 0.5,
+                build: 0.,
+                peak: 1.,
+            },
         };
         d.draw(
             texture,

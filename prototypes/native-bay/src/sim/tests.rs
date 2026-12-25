@@ -670,31 +670,108 @@ fn shipment_impact_survives_a_missing_corner_but_retires_a_destroyed_load() {
 }
 
 #[test]
-fn banked_song_allows_more_launches_without_risking_progression() {
+fn song_can_lose_after_spending_below_quota() {
     let mut s = bay(|l| {
-        l.song_ticks = 180;
+        l.song_ticks = 3;
         l.starting_funds = 300;
         l.target_score = 290;
     });
     s.step();
-    assert!(s.banked() && !s.finished() && s.ready());
-    assert!(s.scene().banked && !s.scene().settling);
-    let bank = s.report();
+    assert!(s.bonus_play() && !s.finished() && s.ready());
+    assert!(s.scene().objective_met && !s.scene().settling);
     s.fire().unwrap();
-    s.funds = 0;
-    s.lines += 2;
-    s.live.as_mut().unwrap().stats.scrap += 4;
-    for _ in 1..179 {
-        s.step();
-        assert!(!s.finished());
-    }
     s.step();
+    assert!(!s.scene().objective_met && !s.finished());
+    assert_eq!(s.report().funds, 280);
+    let events = s.step();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::Sound(Cue::TimeUp))));
+    assert!(s.finished() && !s.report().won && !s.scene().won);
+    assert_eq!(s.report().funds, 280);
+    assert!(s.step().is_empty());
+}
+
+#[test]
+fn song_can_recover_on_the_last_beat_without_resetting_rewards_or_charges() {
+    let mut s = bay(|l| {
+        l.song_ticks = 6;
+        l.starting_funds = 300;
+        l.target_score = 290;
+        l.bond_breaker_charges = 1;
+    });
+    s.lines = 2;
+    s.live.as_mut().unwrap().stats.scrap = 4;
+    s.step();
+    s.fire().unwrap();
+    s.bond().unwrap();
+    for funds in [280, 300, 275, 280, 390] {
+        s.funds = funds;
+        if funds >= s.target() {
+            s.lines += 1;
+            s.live.as_mut().unwrap().stats.scrap += 2;
+        }
+        s.step();
+        assert_eq!(s.scene().objective_met, funds >= s.target());
+        assert_eq!(s.report().funds, funds);
+        assert_eq!(s.scene().scrap, s.lines * 2);
+        assert_eq!(s.report().scrap, s.lines * 2);
+    }
     let report = s.report();
     assert!(s.finished() && report.won);
-    assert_eq!(report.funds, bank.funds);
-    assert_eq!(report.scrap, bank.scrap);
-    assert_eq!(report.bonus_lines, 2);
-    assert_eq!(report.lines, bank.lines + 2);
+    assert_eq!(report.charges[0], 0);
+    assert_eq!(report.scrap, 8);
+    assert_eq!((report.lines, report.bonus_lines), (4, 2));
+    assert_eq!(s.scene().hint, "BONUS   +200 PTS   +4 SCRAP");
+}
+
+#[test]
+fn song_extra_row_earns_the_live_scrap_rate_once() {
+    for rate in [1, 2] {
+        let mut s = bay(|l| {
+            l.name = "Close the Row".into();
+            l.song_ticks = 850;
+            l.starting_funds = l.target_score;
+            l.scrap_per_line = rate;
+            l.piece_sequence = Some(vec![0]);
+            l.standing_wall = vec![1, 1, 0, 0, 0, 0, 1, 1];
+            l.standing_wall_material = GOLD;
+        });
+        s.step();
+        assert!(s.bonus_play());
+        s.fire().unwrap();
+        assert!(!s.scene().objective_met);
+        for _ in 1..850 {
+            s.step();
+        }
+        let report = s.report();
+        assert!(report.won);
+        assert_eq!((report.lines, report.bonus_lines), (1, 1));
+        assert_eq!(report.scrap, rate);
+        assert_eq!(s.scene().scrap, rate);
+    }
+}
+
+#[test]
+fn song_judges_the_full_chain_and_congestion_at_the_end() {
+    for (lost, congested) in [(0, false), (1, false), (0, true)] {
+        let mut s = bay(|l| {
+            l.song_ticks = 2;
+            l.starting_funds = l.target_score;
+        });
+        s.live.as_mut().unwrap().crushes = 1;
+        s.chain = 1;
+        s.step();
+        assert!(!s.scene().full_chain);
+        s.lost = lost;
+        s.live.as_mut().unwrap().stats.congested = congested;
+        s.step();
+        let report = s.report();
+        assert!(report.won);
+        assert_eq!(report.congested, congested);
+        assert_eq!(report.full_chain, !congested && lost == 0);
+        assert_eq!(s.scene().full_chain, report.full_chain);
+    }
 }
 
 #[test]
@@ -711,4 +788,48 @@ fn song_decides_on_final_tick_with_no_extra_settlement() {
         assert_eq!(s.report().won, win);
         assert!(!s.scene().overtime);
     }
+}
+
+#[test]
+fn live_multiplier_and_ladder_match_the_level_and_congestion_price() {
+    let mut s = bay(|level| {
+        level.pile_tiers[0].cubes = 0;
+        level.pile_tiers[1].cubes = 1;
+    });
+    s.chain = 3;
+    for (i, mult) in [1.75, 0.75, 0.5].into_iter().enumerate() {
+        if i > 0 {
+            s.spawn(vector![1200., 700. - 40. * i as f32], Vector::zeros(), 1);
+        }
+        let scene = s.scene();
+        assert_eq!(scene.multiplier, mult);
+        assert_eq!(scene.row_pay, (100. * mult).round() as i32);
+        assert_eq!(scene.chain_rungs, 6);
+    }
+    let timed = bay(|level| level.lesson_goal = Some(LessonGoal::TimedStreak { to: 3 }));
+    assert_eq!(timed.scene().chain_rungs, 3);
+}
+
+#[test]
+fn song_countdown_warns_only_while_short_after_first_crossing() {
+    let mut s = bay(|l| {
+        l.song_ticks = 181;
+        l.starting_funds = l.target_score;
+    });
+    let warning = |events: Vec<Event>| {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Sound(Cue::TimeLow)))
+    };
+    assert!(!warning(s.step()));
+    s.fire().unwrap();
+    for _ in 0..59 {
+        s.step();
+    }
+    assert!(warning(s.step()));
+    s.funds = s.target();
+    for _ in 0..59 {
+        s.step();
+    }
+    assert!(!warning(s.step()));
 }

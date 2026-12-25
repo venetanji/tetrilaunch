@@ -126,8 +126,16 @@ pub struct Report {
     pub shots: u32,
     pub lost: u32,
 }
+#[derive(Clone, Copy, Debug)]
+pub struct Payout {
+    pub carry: i32,
+    pub earned: u32,
+    pub balance: i32,
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct Menu {
+    pub payout: Option<Payout>,
     pub layout: Layout,
     pub pad: Option<PadStyle>,
     pub flight: Option<u8>,
@@ -157,6 +165,14 @@ impl Menu {
             title: title.into(),
             ..Default::default()
         }
+    }
+    pub fn payout(mut self, carry: i32, earned: u32, balance: i32) -> Self {
+        self.payout = Some(Payout {
+            carry,
+            earned,
+            balance,
+        });
+        self
     }
     pub fn subtitle(mut self, text: impl Into<String>) -> Self {
         self.subtitle = text.into();
@@ -817,7 +833,8 @@ impl Career {
                 },
                 |run| run.mode().to_uppercase(),
             ),
-            bay: r.map(|run| run.bay),
+            // The run advances before the final sweep leaves the old bay.
+            bay: r.map(|_| b.level.id),
             wind_max: b.level.wind_max,
             stabilized: b.level.wind_assist > 0.,
             title: if r.is_some() {
@@ -825,7 +842,9 @@ impl Career {
             } else {
                 b.title.clone()
             },
-            objective: if r.is_some() {
+            objective: if b.level.song_ticks > 0 {
+                format!("FINISH WITH ${}", b.level.target_score)
+            } else if r.is_some() {
                 format!("EARN ${}", b.level.target_score)
             } else {
                 b.objective.clone()
@@ -839,7 +858,17 @@ impl Career {
                 None => "LINES",
             },
             hazards: r.map_or([0; 11], |r| r.hazards),
-            reserve: r.map_or(0, |r| r.scrap),
+            // The HUD adds live row earnings. Don't count them twice while
+            // the final sweep is still on screen after settlement.
+            reserve: r.map_or(0, |r| {
+                let credited = self
+                    .menu
+                    .as_ref()
+                    .and_then(|m| m.payout)
+                    .and(self.report)
+                    .map_or(0, |report| report.scrap as i32);
+                r.scrap - credited
+            }),
             limit: (32 + b.level.pile_allowance).max(1) as usize,
             complete: r.is_some() && b.level.id == 10,
             refit: r.is_some() && b.level.id.is_multiple_of(3),

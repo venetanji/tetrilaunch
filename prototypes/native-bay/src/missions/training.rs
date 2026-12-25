@@ -274,20 +274,20 @@ fn guide(c: &mut Career, paused: bool) {
 fn guide_text(c: &Career, topic: &Topic) -> (&'static str, &'static str) {
     match (c.song_run, topic.id) {
         (true, "funds") => (
-            "In Bay 1, each launch costs ${cost}. Reach ${quota} to bank the win.",
-            "Each launch spends funds and each row earns them back. The quota scales with the length of the song. Your rig and carry give you a head start without raising the target.",
+            "In Bay 1, each launch costs ${cost}. Finish with at least ${quota}.",
+            "Each launch spends funds and each row earns them back. The quota scales with song length. If you spend below the target, recover before the last beat. Up to $150 of your final surplus carries into the next bay.",
         ),
         (true, "clock") => (
             "One song per bay. The Bay 1 clock starts at {clock}s. Contracts stay untimed.",
-            "Reach the quota by the last beat. There is no overtime, so leave time for the press to pay out. Once you reach the target, keep playing for 100 points per extra row. Your win, carry and scrap are safe.",
+            "Your balance on the last beat decides the win. Keep shooting for 100 points and 2 refit scrap per extra row, or protect your lead. The Skydeck pays 1 scrap per row. Leave time for the press to pay out. There is no overtime.",
         ),
         (true, "axis-time") => (
             "Shift Cut raises the quota in every remaining bay. The song length stays the same.",
             "Each cut raises the rate you need to earn. Check the next target in the draft before you choose. Loader Magazine gives you more launches per song.",
         ),
         (true, "deeprun") => (
-            "Ten bays, ten songs. Reach each quota by the last beat.",
-            "Each song sets the clock for its bay. Reach the target to secure your win and play the rest of the song for bonus points. Choose hazards between bays and spend scrap on mounted systems after bays 3, 6 and 9.",
+            "Ten bays, ten songs. Finish each song at or above quota.",
+            "Each song sets the clock for its bay. Keep your balance above the target or risk another shot for points and scrap. Choose hazards between bays and spend scrap on mounted systems after bays 3, 6 and 9.",
         ),
         _ => (topic.summary, topic.body),
     }

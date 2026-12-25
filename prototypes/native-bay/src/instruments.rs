@@ -76,7 +76,33 @@ fn launches(s: &Scene) -> i32 {
     -1
 }
 
+// Native 8x8 versions of the banknote, sight, offcuts and Workshop nut.
+// Scrap belongs to this run. Salvage survives it and uses its own silhouette.
+#[derive(Clone, Copy)]
+pub(super) enum Resource {
+    Funds,
+    Shots,
+    Scrap,
+    Salvage,
+}
+
 impl Batch {
+    pub(super) fn resource_icon(
+        &mut self,
+        resource: Resource,
+        [x, y]: [f32; 2],
+        size: f32,
+        ink: u32,
+    ) {
+        let bits = match resource {
+            Resource::Funds => [0, 0xff, 0xc3, 0x99, 0x99, 0xc3, 0xff, 0],
+            Resource::Shots => [0x18, 0x7e, 0x42, 0xc3, 0xc3, 0x42, 0x7e, 0x18],
+            Resource::Scrap => [0, 0x3e, 0x7c, 0, 0xfc, 0x7e, 0x3f, 0],
+            Resource::Salvage => [0x3c, 0x7e, 0xff, 0xe7, 0xe7, 0xff, 0x7e, 0x3c],
+        };
+        self.glyph([x, y, size, size], ink, bits);
+    }
+
     pub(super) fn system_art(&mut self, i: usize, at: [f32; 2], size: f32, age: f32, ink: u32) {
         let [x, y] = at;
         if i < 5 {
@@ -251,11 +277,20 @@ impl Batch {
             (s.funds, s.target)
         };
         let (visible, pulse) = c.score.update(score, v.time, v.fx);
+        let met = score >= goal && goal > 0;
+        // Never let the counter tween suggest the opposite verdict.
+        let visible = if s.song_run && (visible >= goal) != met {
+            score
+        } else {
+            visible
+        };
         let shots = launches(s);
-        let (_, spent) = c.shots.update(shots, v.time, v.fx);
-        let (scrap, bank) = c.scrap.update(h.reserve + s.scrap as i32, v.time, v.fx);
+        let shot_count = if shots < 0 { s.launches as i32 } else { shots };
+        let (_, spent) = c.shots.update(shot_count, v.time, v.fx);
+        let scrap = h.reserve + s.scrap as i32;
+        let (_, bank) = c.scrap.update(scrap, v.time, v.fx);
         let (_, chain) = c.chain.update(s.chain as i32, v.time, v.fx);
-        let accent = if s.banked || (score >= goal && goal > 0) {
+        let accent = if met {
             GOLD
         } else if shots == 0 && !s.settling {
             HOT
@@ -268,20 +303,37 @@ impl Batch {
         self.rect(300., 399., 534., 2., accent);
         self.rect(313., 442., 2., 64., STEEL);
         self.rect(432., 442., 2., 64., STEEL);
+        if !quota {
+            self.resource_icon(Resource::Funds, [54., 415.], 20., accent);
+        }
         self.fit(
-            46.,
+            if quota { 46. } else { 69. },
             408.,
-            164.,
+            137.,
             14.,
-            LABEL,
-            if s.banked {
-                "QUOTA BANKED"
+            if s.song_run { accent } else { LABEL },
+            if s.song_run {
+                if met {
+                    "QUOTA MET"
+                } else {
+                    "FUNDS / QUOTA"
+                }
             } else if quota {
                 h.goal_label
             } else {
                 "FUNDS / TARGET"
             },
         );
+        if s.song_run && pulse <= 0. {
+            let margin = score - goal;
+            let text = match margin.cmp(&0) {
+                std::cmp::Ordering::Less => format!("${} SHORT", margin.unsigned_abs()),
+                std::cmp::Ordering::Equal => "EXACT".to_string(),
+                std::cmp::Ordering::Greater => format!("+${margin}"),
+            };
+            let risk = met && margin < s.cost || !met && s.seconds <= 10;
+            self.fit(210., 408., 91., 14., if risk { HOT } else { accent }, &text);
+        }
         if pulse > 0. {
             self.light([114., 445., 205., 70.], flash, pulse * 0.36);
             let start = self.0.len();
@@ -315,18 +367,20 @@ impl Batch {
             473.,
             23,
             11.,
-            if s.banked {
-                1.
-            } else {
-                visible as f32 / goal.max(1) as f32
-            },
+            (if s.song_run { score } else { visible }) as f32 / goal.max(1) as f32,
             accent,
         );
         let low = (0..=2).contains(&shots) && !s.settling;
+        self.resource_icon(
+            Resource::Shots,
+            [335., 415.],
+            16.,
+            if low { HOT } else { COOL },
+        );
         self.fit(
-            327.,
+            350.,
             408.,
-            96.,
+            73.,
             14.,
             LABEL,
             if s.pieces_left >= 0 && s.launches_left < 0 {
@@ -349,17 +403,28 @@ impl Batch {
             } else {
                 WHITE
             },
-            &if shots < 0 {
-                s.launches.to_string()
-            } else {
-                shots.to_string()
-            },
+            &shot_count.to_string(),
         );
+        // Affordability can increase after a sale and fall after a spill.
+        // Settling blocks launches but does not spend the remaining balance.
+        if spent > 0. && !s.settling {
+            let start = self.0.len();
+            let change = c.shots.change;
+            self.fit(
+                328.,
+                465.,
+                94.,
+                15.,
+                if change > 0 { COOL } else { HOT },
+                &format!("{change:+}"),
+            );
+            self.fade_from(start, (spent * 2.).min(1.));
+        }
         let (label, value, ink) = if s.timed {
             (
                 if s.song_run { "SONG" } else { "TIME" },
                 format!("{}:{:02}", s.seconds / 60, s.seconds % 60),
-                if s.banked {
+                if s.song_run && met {
                     GOLD
                 } else if s.seconds <= 10 {
                     HOT
@@ -377,7 +442,7 @@ impl Batch {
             ("LINES", s.lines.to_string(), WHITE)
         };
         self.fit(447., 408., 103., 14., LABEL, label);
-        if s.timed && !s.banked && s.seconds <= 10 && v.fx {
+        if s.timed && !(s.song_run && met) && s.seconds <= 10 && v.fx {
             self.light(
                 [493., 448., 125., 72.],
                 HOT,
@@ -386,34 +451,27 @@ impl Batch {
         }
         self.fit(447., 434., 110., 30., ink, &value);
         self.rect(300., 509., 534., 38., RECESS);
-        for (x, w, label, value, color, k) in [
-            (45., 83., "ROW", format!("${}", s.row_pay), GOLD, 0.),
-            (
-                137.,
-                78.,
-                "CHAIN",
-                format!("x{}", s.chain),
-                if s.chain > 0 { COOL } else { LABEL },
-                chain,
-            ),
-            (
-                224.,
-                85.,
-                "COST",
-                format!("${}", s.cost),
-                if low { HOT } else { WHITE },
-                0.,
-            ),
-            (317., 87., "SCRAP", scrap.to_string(), GOLD, bank),
+        for (x, w, label, value, color) in [
+            (45., 83., "ROW", s.row_pay, GOLD),
+            (224., 85., "COST", s.cost, if low { HOT } else { WHITE }),
         ] {
             self.fit(x, 493., w, 13., LABEL, label);
+            self.fit(x, 509., w, 17., color, &format!("${value}"));
+        }
+        // The balance already includes this bay's earnings. Show those
+        // earnings beside it throughout the bay, including with effects off.
+        self.resource_icon(Resource::Scrap, [325., 500.], 16., GOLD);
+        self.fit(338., 493., 66., 13., LABEL, "SCRAP");
+        self.fit(317., 509., 43., 17., GOLD, &scrap.to_string());
+        if s.scrap > 0 {
+            self.light([383., 517., 60., 30.], COOL, bank * 0.38);
             self.fit(
-                x,
-                509. - 2. * k,
-                w,
-                17.,
-                if k > 0.7 { WHITE } else { color },
-                &value,
+                364.,
+                509.,
+                41.,
+                16.,
+                if bank > 0.7 { WHITE } else { COOL },
+                &format!("+{}", s.scrap),
             );
         }
         let load = s.blocks.len();
@@ -440,29 +498,7 @@ impl Batch {
         );
         self.gauge(415., 517., 8, 11., load as f32 / h.limit.max(1) as f32, ink);
         self.fit(510., 509., 47., 16., ink, &format!("{load:02}"));
-        let ready = s.ready;
-        self.fit(
-            45.,
-            536.,
-            70.,
-            13.,
-            if ready { COOL } else { GOLD },
-            if !ready && (s.settling || s.reload >= 1.) {
-                "HOLD"
-            } else if ready {
-                "READY"
-            } else {
-                "RELOAD"
-            },
-        );
-        self.gauge(
-            121.,
-            542.,
-            12,
-            9.,
-            s.reload,
-            if ready { COOL } else { GOLD },
-        );
+        self.combo(s, h.goal_label == "STREAK", chain, c.chain.change < 0);
         let status = if !quota && s.objective_goal > 0 {
             format!(
                 "{} {}/{}   {}",
@@ -499,6 +535,88 @@ impl Batch {
         }
         if s.menu.is_none() {
             self.bay_banner(s, h);
+        }
+    }
+
+    // The cannon ring already reports reload. This strip prices the next
+    // row and tracks successive crushes, including the timed goal on racks.
+    fn combo(&mut self, s: &Scene, timed: bool, pulse: f32, dropped: bool) {
+        // Default scenes lack a price. A real congestion cap can be below 1.
+        let mult = if s.multiplier > 0. { s.multiplier } else { 1. };
+        let total = match s.chain_rungs {
+            1..=14 => u32::from(s.chain_rungs),
+            _ => 14,
+        };
+        let capped = s.overloaded && !s.full_chain;
+        let reset = dropped && pulse > 0.;
+        let lit = if s.full_chain {
+            total
+        } else if capped {
+            0
+        } else {
+            s.chain.min(total)
+        };
+        let ink = if s.full_chain {
+            GOLD
+        } else if capped || reset {
+            HOT
+        } else if mult > 1. {
+            GOLD
+        } else {
+            COOL
+        };
+        let label = if s.full_chain {
+            "FULL".into()
+        } else if capped {
+            "CAPPED".into()
+        } else if reset {
+            "RESET".into()
+        } else if timed {
+            format!("TIMED {}", s.chain)
+        } else {
+            format!("CHAIN {}", s.chain)
+        };
+
+        // Keep the live multiplier and the price above the ladder in sync.
+        // Only the light responds to animation, including after a reset.
+        self.light([175., 516., 110., 44.], ink, pulse * 0.4);
+        self.fit(137., 493., 79., 13., LABEL, "COMBO");
+        self.fit(
+            135.,
+            505.,
+            82.,
+            22.,
+            if pulse > 0.8 && !reset { WHITE } else { ink },
+            &format!("x{mult:.2}"),
+        );
+        self.fit(45., 535., 70., 15., ink, &label);
+
+        // One outlined rung marks the next crush. Congestion closes the
+        // ladder until the load falls, even if the underlying count is high.
+        let step = 116. / total as f32;
+        for i in 0..total {
+            let x = 120. + (i as f32 + 0.5) * step;
+            let width = step - 2.;
+            if i < lit {
+                let fill = if s.full_chain || i + 1 == lit {
+                    GOLD
+                } else {
+                    COOL
+                };
+                self.rect(x, 542., width, 14., fill);
+                self.rect(x, 536., width, 2., WHITE);
+                if i + 1 == lit && !reset {
+                    self.light([x, 542., step + 22., 35.], fill, pulse * 0.66)
+                }
+            } else if i == lit && !capped {
+                self.rect(x, 542., width, 14., ink);
+                self.rect(x, 542., width - 4., 10., NAVY);
+            } else {
+                self.rect(x, 542., width, 14., STEEL);
+            }
+        }
+        if capped {
+            self.rect(178., 542., 116., 3., HOT)
         }
     }
 
@@ -592,6 +710,195 @@ impl Batch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn glyphs(b: &Batch) -> String {
+        b.0.iter()
+            .filter(|p| p.style[0] == 10.)
+            .map(|p| (p.glyph[0] as u8 + 32) as char)
+            .collect()
+    }
+
+    fn view(time: f32, fx: bool) -> View {
+        View {
+            practice_track: 0,
+            session: None,
+            pointer: None,
+            hovered: None,
+            draft: None,
+            beat: Default::default(),
+            time,
+            paused: false,
+            muted: false,
+            fx,
+        }
+    }
+
+    #[test]
+    fn resource_changes_keep_live_totals_and_distinguish_the_two_shops() {
+        use crate::campaign::{Career, Layout};
+        let mut counters = Counters::default();
+        let h = Hud {
+            reserve: 30,
+            ..Hud::default()
+        };
+        let mut draw = |funds, scrap, time, fx| {
+            let mut b = Batch::default();
+            let s = Scene {
+                funds,
+                scrap,
+                target: 1000,
+                cost: 20,
+                launches_left: -1,
+                pieces_left: -1,
+                ..Scene::default()
+            };
+            b.instruments(&s, &h, &view(time, fx), &mut counters);
+            b
+        };
+        let icon = |b: &Batch, x: f32, y: f32| {
+            b.0.iter()
+                .find(|s| s.style[0] == 4. && s.rect[0] == x && s.rect[1] == y)
+                .unwrap()
+                .glyph
+        };
+        let start = draw(200, 0, 0., true);
+        let money = icon(&start, 54., 415.);
+        let sight = icon(&start, 335., 415.);
+        let metal = icon(&start, 325., 500.);
+        assert_ne!(money, sight);
+        assert_ne!(sight, metal);
+        let shot = glyphs(&draw(180, 0, 0.1, true));
+        assert!(shot.contains("SHOTS9-1"), "{shot}");
+        let clear = glyphs(&draw(280, 2, 0.2, true));
+        assert!(clear.contains("SHOTS14+5"), "{clear}");
+        assert!(clear.contains("SCRAP32+2"), "{clear}");
+        let quiet = glyphs(&draw(280, 2, 2., false));
+        assert!(quiet.contains("SCRAP32+2"));
+        assert!(!quiet.contains("SHOTS14+5"));
+
+        let mut b = Batch::default();
+        b.refit_yard(&Default::default(), 0, &[], 47, 35);
+        assert_eq!(icon(&b, 806., 58.), metal);
+        assert!(glyphs(&b).contains("SCRAP82STAGED-35LEFT47"));
+
+        let mut c = Career::default();
+        c.profile.licence = 10;
+        c.profile.salvage = 60;
+        c.action("run:workshop");
+        let m = c.menu.as_ref().unwrap();
+        let Layout::Workshop(shop) = &m.layout else {
+            panic!("missing Workshop")
+        };
+        b.0.clear();
+        b.workshop(m, shop, c.focus, &view(0., false));
+        assert_ne!(icon(&b, 831., 78.), metal);
+        assert!(glyphs(&b).contains("SALVAGE60"));
+    }
+
+    #[test]
+    fn money_tracks_both_crossings_even_mid_tween() {
+        let mut c = Counters::default();
+        let mut display = |funds, time| {
+            let mut b = Batch::default();
+            let s = Scene {
+                funds,
+                target: 1000,
+                cost: 20,
+                timed: true,
+                song_run: true,
+                seconds: 8,
+                ..Scene::default()
+            };
+            let v = View {
+                practice_track: 0,
+                session: None,
+                pointer: None,
+                hovered: None,
+                draft: None,
+                beat: Default::default(),
+                time,
+                paused: false,
+                muted: false,
+                fx: true,
+            };
+            b.instruments(&s, &Hud::default(), &v, &mut c);
+            let last =
+                b.0.iter()
+                    .filter(|p| p.rect[1] == 469.)
+                    .map(|p| p.rect[2])
+                    .next_back()
+                    .unwrap();
+            (glyphs(&b), last)
+        };
+        assert!(display(1010, 0.).0.contains("QUOTAMET+$10"));
+        let (label, width) = display(990, 0.1);
+        assert!(label.contains("FUNDS/QUOTA-$20$990"), "{label}");
+        assert!(width < 9.);
+        assert!(display(990, 1.).0.contains("$10SHORT"));
+        let (label, width) = display(1000, 1.1);
+        assert!(label.contains("QUOTAMET+$10$1000"), "{label}");
+        assert_eq!(width, 9.);
+    }
+
+    #[test]
+    fn combo_takes_the_second_bar_and_keeps_the_live_status() {
+        let mut s = Scene {
+            hint: "SHOT FALLS SHORT".into(),
+            ..Scene::default()
+        };
+        let view = view(0., false);
+        let panel = |s: &Scene| {
+            let mut b = Batch::default();
+            b.instruments(s, &Hud::default(), &view, &mut Counters::default());
+            b.0.retain(|shape| (490.0..553.0).contains(&shape.rect[1]));
+            b
+        };
+        let unloaded = panel(&s);
+        let label = glyphs(&unloaded);
+        assert!(label.contains("COMBOx1.00"), "{label}");
+        assert!(label.contains("SHOTFALLSSHORT"));
+        s.ready = true;
+        s.reload = 1.;
+        let ready = panel(&s);
+        assert_eq!(
+            bytemuck::cast_slice::<Shape, u8>(&unloaded.0),
+            bytemuck::cast_slice::<Shape, u8>(&ready.0)
+        );
+    }
+
+    #[test]
+    fn ladder_displays_the_sim_price_independently_of_the_timed_streak() {
+        let mut s = Scene {
+            chain: 1,
+            chain_rungs: 3,
+            multiplier: 1.75,
+            ..Scene::default()
+        };
+        let draw = |s: &Scene, reset: bool| {
+            let mut b = Batch::default();
+            b.combo(s, true, if reset { 1. } else { 0. }, reset);
+            let lit =
+                b.0.iter()
+                    .filter(|p| p.rect[1] == 536. && p.rect[3] == 2.)
+                    .count();
+            let next = b.0.iter().any(|p| p.rect[1] == 542. && p.rect[3] == 10.);
+            (glyphs(&b), lit, next)
+        };
+        assert_eq!(draw(&s, false), ("COMBOx1.75TIMED1".into(), 1, true));
+        s.chain = 0;
+        s.multiplier = 1.;
+        assert_eq!(draw(&s, true), ("COMBOx1.00RESET".into(), 0, true));
+        s.chain = 2;
+        s.overloaded = true;
+        s.multiplier = 0.75;
+        assert_eq!(draw(&s, false), ("COMBOx0.75CAPPED".into(), 0, false));
+        s.multiplier = 0.5;
+        assert_eq!(draw(&s, false), ("COMBOx0.50CAPPED".into(), 0, false));
+        s.full_chain = true;
+        s.overloaded = false;
+        s.multiplier = 1.5;
+        assert_eq!(draw(&s, false), ("COMBOx1.50FULL".into(), 3, false));
+    }
 
     #[test]
     fn run_banner_uses_the_current_bay_and_the_actual_rig() {

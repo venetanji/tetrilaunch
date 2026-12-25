@@ -153,6 +153,11 @@ fn follow_music(previous: Beat, target: Beat, dt: f32) -> Beat {
     let delta = target.phase - previous.phase;
     let arc = delta - TAU * (delta / TAU).round();
     Beat {
+        dynamics: if dt > 0. {
+            target.dynamics
+        } else {
+            previous.dynamics
+        },
         bar: if dt > 0. { target.bar } else { previous.bar },
         phase: (previous.phase + arc * blend).rem_euclid(TAU),
         energy: previous.energy + (target.energy - previous.energy) * blend,
@@ -310,8 +315,8 @@ impl Art {
         b.0[1].color[3] = if bay == 1 { 255 } else { 0 };
         let sky = &mut b.0[0];
         sky.style[3] = self.sky.phase;
-        // The fullscreen quad does not rotate. Its two rotation channels
-        // and spare glyph word carry full-precision moon, eclipse, twin weights.
+        // The sky is opaque. Reserve zero alpha for disabled effects and
+        // use the remaining values for the pre-transition buildup.
         let [moon, eclipse, twins] = if view.fx { self.sky.weights } else { [0.; 3] };
         sky.style[1] = moon;
         sky.style[2] = eclipse;
@@ -319,15 +324,17 @@ impl Art {
             bay as u8,
             (twins * 255.).round() as u8,
             (self.sky.bar * 255.).round() as u8,
-            255,
+            if view.fx && self.sky.available {
+                1 + (254. * self.sky.dynamics.build).round() as u8
+            } else {
+                0
+            },
         ];
+        let d = self.sky.dynamics;
+        sky.glyph[0] = u32::from_le_bytes(
+            [self.sky.energy, d.hit, d.change, d.peak].map(|v| (255. * v).round() as u8),
+        );
         sky.glyph[1] = view.time.to_bits();
-        sky.glyph[0] = if view.fx && self.sky.available {
-            self.sky.energy
-        } else {
-            -1.0
-        }
-        .to_bits();
         if view.fx {
             b.weather(bay, view.time, self.sky.energy);
             b.song_lights(bay, self.sky);
@@ -1134,6 +1141,7 @@ fn sky_eases_across_phase_wrap_and_stops_on_pause() {
         energy: 0.,
         weights: [0.; 3],
         available: true,
+        ..Default::default()
     };
     let next = Beat {
         bar: 0.05,
@@ -1141,6 +1149,7 @@ fn sky_eases_across_phase_wrap_and_stops_on_pause() {
         energy: 1.,
         weights: [1., 0., 0.],
         available: true,
+        ..Default::default()
     };
     let sky = follow_music(prev, next, 1. / 144.);
     assert!(sky.phase > prev.phase && sky.phase < TAU);

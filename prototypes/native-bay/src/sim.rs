@@ -1211,9 +1211,11 @@ impl Sim {
         if !was_ready && self.ready() {
             events.push(Event::Sound(Cue::ReloadReady));
         }
-        if !self.over && !self.banked() && (1..=20 * 120).contains(&self.remaining) {
+        if !self.over && (1..=20 * 120).contains(&self.remaining) {
             let interval = if self.remaining <= 10 * 120 { 60 } else { 120 };
-            if self.remaining.is_multiple_of(interval) {
+            if self.remaining.is_multiple_of(interval)
+                && !(self.bonus_play() && self.objective_met())
+            {
                 events.push(Event::Sound(Cue::TimeLow));
             }
         }
@@ -1229,36 +1231,36 @@ impl Sim {
 
     fn campaign_finished(&mut self, events: &mut Vec<Event>) -> bool {
         let timed_song = self.live.as_ref().is_some_and(|l| l.level.song_ticks > 0);
-        if self.objective_met() && self.quota_since.is_none() && !self.banked() {
+        let met = self.objective_met();
+        if timed_song && met {
+            // Remember the first crossing for the score breakdown only.
+            // Every clear pays once, even if spending takes us below quota.
+            self.live
+                .as_mut()
+                .unwrap()
+                .first_quota_lines
+                .get_or_insert(self.lines);
+        }
+        // Classic bays lock as soon as the target is met. A song bay must
+        // survive until the final press and still cover the target then.
+        let last_beat = timed_song && self.remaining == 0;
+        if met && self.quota_since.is_none() && (!timed_song || last_beat) {
             if let Some(l) = &mut self.live {
                 l.stats.full_chain = l.crushes > 0
                     && self.chain == l.crushes
                     && self.lost == 0
                     && !l.stats.congested;
             }
-            if timed_song {
-                let report = self.report();
-                self.live.as_mut().unwrap().bank = Some(report);
-                self.broke_since = None;
-            } else {
-                self.quota_since = Some(self.elapsed);
+            self.quota_since = Some(self.elapsed);
+            if !timed_song {
                 events.push(Event::Sound(Cue::Settle));
             }
         }
-        if timed_song {
-            // Evaluate the last press before closing the bay. The track
-            // replaces both early settlement and the overtime window.
-            if self.remaining == 0 {
-                if self.banked() {
-                    self.quota_since = Some(self.elapsed);
-                } else {
-                    events.push(Event::Sound(Cue::TimeUp));
-                }
-                return true;
+        if last_beat {
+            if !met {
+                events.push(Event::Sound(Cue::TimeUp));
             }
-            if self.banked() {
-                return false;
-            }
+            return true;
         }
         if let Some(start) = self.quota_since {
             return self.elapsed - start > 4 * 120

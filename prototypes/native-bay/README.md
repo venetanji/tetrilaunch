@@ -40,7 +40,7 @@ Only **volatile** cargo bears the red flame diamond. It can detonate on a suffic
 
 ## Locations and music
 
-The ten bays use their own tracks and locations. The press and console have worn enamel panels with recessed lamps. The lamps and the small marks along the bay boundary follow the playback clock. Effects can be turned off without losing pressure warnings or the boundary.
+The ten bays use their own tracks and locations. The loading thread measures bass and treble onsets in 20 ms windows. It compares the groove over two bars on either side of each beat and picks a sustained lift for the climax. The sky pulls in before a transition, expands on the change and holds the strongest variation for four bars. Playback position drives these cues alongside the authored palettes. The effects follow pauses and restarts. The press and console have worn enamel panels with recessed lamps. The lamps and the small marks along the bay boundary follow the playback clock. Effects can be turned off without losing pressure warnings or the boundary.
 
 | Bay | Track | Look for |
 | --- | --- | --- |
@@ -63,7 +63,13 @@ The square is a CRT television. The other shapes are a keyboard (I), hammer (T),
 
 Run `./target/release/tetrilaunch-bay --song-run --seed 140` to start at the Tier 1 elevator with a disposable pilot. Add `--practice` to select any bay or tier. This mode does not touch saved pilots or Steam. Launch without `--song-run` to compare the original clock.
 
-Each bay uses the full track. The target keeps the old required net funds per second after hazards, relative to eight launches and a stock Reactor. Shift Cut raises that rate. Upgrades and carry still give you a head start. Hit quota by the last beat to bank the win, carry, scrap and remaining charges. Each extra row contributes 100 points. The last press must pay out before the track closes. A top-out or bankruptcy can still end an attempt early before you've qualified. Flight School, drills and Contracts keep their own rules.
+Each bay uses the full track. The target keeps the old required net funds per second after hazards, relative to eight launches and a stock Reactor. Shift Cut raises that rate. Upgrades and carry still give you a head start.
+
+**Finish the song at or above quota.** Keep shooting for more points and refit scrap, or protect your lead. If a launch or spill takes you below quota, you can still recover. The last beat includes any press payout on that tick. There is no overtime. A top-out or bankruptcy can still end the attempt early. Up to $150 of your final surplus carries forward.
+
+The combo ladder shows the next row's payout multiplier. Congestion caps that multiplier and raises the flames behind the pile. The scrap display shows your run balance and the amount added in this bay. Gold offcuts pay for refits. The cyan nut represents permanent Workshop salvage.
+
+Every extra row after first reaching quota contributes 100 points and the usual 2 scrap for the next refit, or 1 scrap on the Skydeck. The receipt shows how much those rows contributed to the totals. Crossing the target again gives no extra reward. Flight School, drills and Contracts keep their own rules.
 
 ## Practice and verification
 

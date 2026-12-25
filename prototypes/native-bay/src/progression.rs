@@ -230,7 +230,11 @@ fn launch(c: &mut Career, run: Run) {
         rig: run.tiers,
         seed: run.seed,
         title: format!("Bay {} / 10 - {}", run.bay, level.name),
-        objective: format!("{}   Earn ${}", run.mode(), level.target_score),
+        objective: if run.song_run {
+            format!("{}   Finish with ${}", run.mode(), level.target_score)
+        } else {
+            format!("{}   Earn ${}", run.mode(), level.target_score)
+        },
         level,
         track: usize::from(run.bay - 1),
         mode: "run".into(),
@@ -292,6 +296,15 @@ pub fn finish(c: &mut Career, r: Report) {
     result(c, run, r);
 }
 
+// These rows are already included in the line count and scrap payout.
+fn song_bonus(level: &Level, r: Report) -> String {
+    format!(
+        "After quota +{} points, +{} scrap.",
+        r.bonus_lines * 100,
+        r.bonus_lines * level.scrap_per_line
+    )
+}
+
 fn receipt(c: &mut Career, run: Run, r: Report) {
     let heading = format!(
         "{}   {}   ${}   {} lines",
@@ -307,18 +320,15 @@ fn receipt(c: &mut Career, run: Run, r: Report) {
     } else {
         "Hazard draft"
     };
-    let mut detail = format!(
-        "Carry ${} into bay {}. Scrap balance {}. {} shots, {} lost cells.",
-        run.carry, run.bay, run.scrap, r.shots, r.lost
-    );
+    let level = &c.bay.as_ref().unwrap().level;
+    let mut detail = format!("{} shots, {} lost cells.", r.shots, r.lost);
     if run.song_run {
-        detail.push_str(&format!(
-            " Bonus after quota +{} points.",
-            100 * r.bonus_lines
-        ));
+        detail.push(' ');
+        detail.push_str(&song_bonus(level, r));
     }
     c.show(
         Menu::new("Bay cleared")
+            .payout(run.carry, r.scrap + level.scrap_per_bay, run.scrap)
             .subtitle(heading)
             .info(detail)
             .item(
@@ -339,7 +349,7 @@ fn result(c: &mut Career, run: Run, r: Report) {
         run.lines + r.lines,
         r.funds
     );
-    let info = if !r.won {
+    let mut info = if !r.won {
         format!(
             "Bay {} ended. Sold ${} of ${}. {} retries.",
             run.bay,
@@ -367,6 +377,10 @@ fn result(c: &mut Career, run: Run, r: Report) {
     } else {
         "This run keeps its own score and leaves ladder progress unchanged.".into()
     };
+    if run.song_run {
+        info.push_str(&format!(" Earned {} scrap. ", r.scrap));
+        info.push_str(&song_bonus(&c.bay.as_ref().unwrap().level, r));
+    }
     let title = match (r.won, run.sandbox && c.practice) {
         (true, true) => "Practice complete",
         (true, false) => "Run complete",

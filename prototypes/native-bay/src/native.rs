@@ -148,7 +148,7 @@ fn navigate(c: &mut Career, k: Key) {
 }
 
 fn tick(c: &mut Career, sim: &mut sim::Sim, events: &mut Vec<Event>) {
-    let bonus = sim.banked();
+    let bonus = sim.bonus_play();
     let batch = sim.step();
     let lines = batch
         .iter()
@@ -1379,14 +1379,17 @@ mod tests {
         assert_eq!(c.bay.unwrap().level.starting_funds, 280);
     }
     fn fly(c: &mut Career, policy: usize) {
-        let mut sim = sim::Sim::for_bay(c.bay.as_ref().unwrap());
+        let bay = c.bay.as_ref().unwrap();
+        let quota = bay.level.target_score;
+        let mut sim = sim::Sim::for_bay(bay);
         let mut events = Vec::new();
         let mut next = policy % 8 * 13;
         let mut rng = rules::Random(policy as u32);
         let mut shot = 0;
         let mut first = None;
         for step in 0..120 * 250 {
-            if step >= next && sim.ready() {
+            // Protect a lead, then resume shooting if a late spill erased it.
+            if step >= next && sim.ready() && (!c.song_run || sim.report().funds < quota) {
                 let scene = sim.scene();
                 let mut counts = [0u32; 8];
                 for block in &scene.blocks {
@@ -1419,7 +1422,7 @@ mod tests {
             }
             tick(c, &mut sim, &mut events);
             events.clear();
-            if sim.banked() && first.is_none() {
+            if sim.bonus_play() && first.is_none() {
                 first = Some(step + 1);
             }
             if sim.finished() {
@@ -1438,6 +1441,8 @@ mod tests {
                     );
                     if sim.report().won {
                         assert_eq!(step + 1, l.song_ticks as usize);
+                        assert!(sim.report().funds >= l.target_score);
+                        assert_eq!(sim.report().scrap, sim.report().lines * l.scrap_per_line);
                     }
                 }
                 return;
@@ -1467,7 +1472,7 @@ mod tests {
             // Fixed replay, one attempt per bay. Entries select the first
             // launch time, rotations and target jitter for the pile reader.
             let policies = if song_run {
-                // The new settlement point changes carry into bays 3 and 8.
+                // The last-beat balance changes carry into bays 3 and 8.
                 [20, 9, 16, 16, 12, 3, 1, 1, 4, 8]
             } else {
                 [20, 9, 9, 16, 12, 3, 1, 5, 4, 8]

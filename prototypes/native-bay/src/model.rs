@@ -84,6 +84,9 @@ pub struct Scene {
     pub cost: i32,
     pub scrap: u32,
     pub chain: u32,
+    pub multiplier: f32,
+    pub chain_rungs: u8,
+    pub full_chain: bool,
     pub reload: f32,
     pub lost: u32,
     pub won: bool,
@@ -106,7 +109,6 @@ pub struct Scene {
     pub next: u8,
     pub settling: bool,
     pub song_run: bool,
-    pub banked: bool,
     pub finish_age: Option<f32>,
     pub overtime: bool,
     pub broke: bool,
@@ -135,7 +137,16 @@ pub struct Scene {
     pub focus: usize,
 }
 #[derive(Default, Clone, Copy)]
+pub struct Dynamics {
+    pub hit: f32,
+    pub change: f32,
+    pub build: f32,
+    pub peak: f32,
+}
+
+#[derive(Default, Clone, Copy)]
 pub struct Beat {
+    pub dynamics: Dynamics,
     /// Fraction of the current musical bar, including the Foundry's 5/4.
     pub bar: f32,
     pub phase: f32,

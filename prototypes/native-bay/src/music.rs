@@ -150,7 +150,7 @@ impl Library {
         match Clip::decode(TRACKS[id]) {
             Ok(audio) => {
                 let length = audio.length(rate);
-                self.clocks[id].get_or_init(|| (Clock::analyze(&audio.0), length));
+                self.clocks[id].get_or_init(|| (Clock::analyze(id, &audio.0), length));
                 self.ready.force_push(Song { id, audio, length });
             }
             Err(err) => eprintln!("Cannot play {}: {err}", TRACK_NAMES[id]),
@@ -423,7 +423,7 @@ mod tests {
         assert!(m.bank.iter().all(|v| v
             .as_ref()
             .is_some_and(|c| c.0.iter().any(|p| p[0].abs() > 0.1))));
-        for id in 0..TRACKS.len() {
+        for (id, name) in TRACK_NAMES.iter().enumerate() {
             library.scores.force_push(Score {
                 track: id,
                 ..Score::default()
@@ -447,6 +447,24 @@ mod tests {
             }
             let (clock, n) = library.clocks[id].get().unwrap();
             if id < 10 {
+                let mut changes = vec![];
+                let mut peak = None;
+                let mut last = 0.;
+                for tenth in 0..*n / 4800 {
+                    let d = clock.read(id, Some(tenth * 4800), 48000, *n).dynamics;
+                    assert!([d.hit, d.change, d.build, d.peak]
+                        .iter()
+                        .all(|v| (0.0..=1.0).contains(v)));
+                    if d.change > last {
+                        changes.push(tenth / 10);
+                    }
+                    last = d.change;
+                    if d.peak == 1. && peak.is_none() {
+                        peak = Some(tenth as f32 * 0.1);
+                    }
+                }
+                eprintln!("{} peak {:?}s transitions {:?}", name, peak, changes);
+                assert!(peak.is_some() && changes.len() >= 3);
                 let ticks = (*n * 120).div_ceil(48000);
                 assert_eq!(
                     m.song.as_ref().unwrap().audio.0.len(),

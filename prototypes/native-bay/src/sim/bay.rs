@@ -6,7 +6,7 @@ pub(super) struct Live {
     pub level: Level,
     pub belt: MaterialBelt,
     pub stats: Report,
-    pub bank: Option<Report>,
+    pub first_quota_lines: Option<u32>,
     pub auto: bool,
     pub auto_rng: Random,
     pub next_auto: u32,
@@ -88,7 +88,7 @@ impl Sim {
             },
             live: Some(Live {
                 level: l.clone(),
-                bank: None,
+                first_quota_lines: None,
                 belt,
                 stats: Report {
                     charges: [0, 0, l.thaw_charges],
@@ -141,8 +141,10 @@ impl Sim {
         self.weather.average as f32
     }
 
-    pub fn banked(&self) -> bool {
-        self.live.as_ref().is_some_and(|l| l.bank.is_some())
+    pub fn bonus_play(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|l| l.first_quota_lines.is_some())
     }
     pub fn report(&self) -> Report {
         let mut result = self.live.as_ref().map_or_else(Report::default, |l| l.stats);
@@ -152,15 +154,8 @@ impl Sim {
         result.charges[..2].copy_from_slice(&self.charges);
         result.shots = self.launches;
         result.lost = self.lost;
-        if let Some(bank) = self.live.as_ref().and_then(|l| l.bank) {
-            // Keep the real number of rows for the leaderboard, but never
-            // convert bonus play to more scrap, carry, charges or unlocks.
-            result.bonus_lines = result.lines - bank.lines;
-            result.funds = bank.funds;
-            result.scrap = bank.scrap;
-            result.charges = bank.charges;
-            result.congested = bank.congested;
-            result.full_chain = bank.full_chain;
+        if let Some(first) = self.live.as_ref().and_then(|l| l.first_quota_lines) {
+            result.bonus_lines = result.lines - first;
         }
         result
     }
@@ -223,8 +218,12 @@ impl Sim {
         if self.live.is_none() {
             return load.pay(base, self.chain);
         }
+        (base as f32 * self.multiplier(load)).round() as i32
+    }
+
+    fn multiplier(&self, load: Load) -> f32 {
         let mult = 1. + self.chain as f32 * 0.25;
-        (base as f32 * self.tier(load).map_or(mult, |t| mult.min(t.pay_mult))).round() as i32
+        self.tier(load).map_or(mult, |t| mult.min(t.pay_mult))
     }
     pub(super) fn next_shape(&self, serial: u32, bag: &mut Option<Bag>, seed: &mut u64) -> u8 {
         if let Some(seq) = self
@@ -278,6 +277,23 @@ impl Sim {
         scene.rotation = self.turn(self.next, self.rotation);
         let Some(l) = &self.live else { return };
         let level = &l.level;
+        scene.multiplier = self.multiplier(self.load());
+        scene.full_chain = l.stats.full_chain;
+        // Match level.ts chainRungsFor: the first n chain awards pay
+        // n + n*(n-1)/8 lines. Streak lessons state their own maximum.
+        scene.chain_rungs = match level.lesson_goal {
+            Some(LessonGoal::Combo { to } | LessonGoal::TimedStreak { to }) => {
+                to.clamp(1, 14) as u8
+            }
+            _ if level.score_per_line <= 0 || self.target() == i32::MAX => 14,
+            _ => {
+                let gap = (self.target() - level.starting_funds).max(0) as f32
+                    / level.score_per_line as f32;
+                (((0.875_f32.powi(2) + 0.5 * gap).sqrt() - 0.875) * 4.)
+                    .ceil()
+                    .clamp(4., 14.) as u8
+            }
+        };
         let preview = |shape, turn| {
             self.points(shape, turn)
                 .into_iter()
@@ -312,10 +328,9 @@ impl Sim {
             scene.seconds = 0;
         }
         scene.song_run = level.song_ticks > 0;
-        scene.banked = l.bank.is_some();
-        scene.scrap = l.bank.unwrap_or(l.stats).scrap;
+        scene.scrap = l.stats.scrap;
         (scene.objective_current, scene.objective_goal) = self.task();
-        scene.objective_met = scene.banked || self.objective_met();
+        scene.objective_met = self.objective_met();
         if matches!(level.lesson_goal, Some(LessonGoal::TimedStreak { .. })) {
             scene.chain = l.timed
         }
@@ -329,8 +344,19 @@ impl Sim {
             scene.hint = "SETTLING".into();
         } else if self.armed {
             scene.hint = "DEMOLITION ARMED".into();
-        } else if let Some(bank) = l.bank {
-            scene.hint = format!("BONUS    +{} PTS", (self.lines - bank.lines) * 100);
+        } else if let Some(first) = l.first_quota_lines {
+            let extra = self.lines - first;
+            scene.hint = if !scene.objective_met {
+                "BELOW QUOTA".into()
+            } else if extra == 0 {
+                format!("EXTRA ROW   +100 PTS   +{} SCRAP", level.scrap_per_line)
+            } else {
+                format!(
+                    "BONUS   +{} PTS   +{} SCRAP",
+                    extra * 100,
+                    extra * level.scrap_per_line
+                )
+            };
         } else if l.auto {
             scene.hint = "AUTOLOADER".into();
         } else if scene

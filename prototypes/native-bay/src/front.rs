@@ -504,10 +504,16 @@ impl Batch {
         self.rect(716., 590., 588., 69., NAVY);
         self.equipment(4, 461., 589., 53., if v.fx { v.time % 4. } else { 0. });
         self.fit(510., 569., 224., 18., WHITE, "WORKSHOP");
+        self.resource_icon(
+            super::instruments::Resource::Salvage,
+            [518., 604.],
+            16.,
+            COOL,
+        );
         self.fit(
-            510.,
+            533.,
             596.,
-            240.,
+            217.,
             16.,
             COOL,
             &format!("{} SALVAGE", h.salvage),

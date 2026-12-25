@@ -4,9 +4,12 @@ use crate::model::{Beat, Cue, Event};
 // triangular window follows phrases without turning drum hits into flashes.
 #[derive(Default)]
 struct Clock {
+    arrangement: arrangement::Arrangement,
     energy: Vec<f32>,
 }
 
+#[path = "arrangement.rs"]
+mod arrangement;
 #[path = "congestion.rs"]
 mod congestion;
 #[path = "music.rs"]
@@ -54,7 +57,7 @@ fn song_sky(track: usize, beat: f64) -> [f32; 3] {
 }
 
 impl Clock {
-    fn analyze(samples: &[[f32; 2]]) -> Self {
+    fn analyze(track: usize, samples: &[[f32; 2]]) -> Self {
         const HOP: usize = 44100 / 20;
         const RADIUS: usize = 16; // 800 ms either side
         let power: Vec<f32> = samples
@@ -83,7 +86,10 @@ impl Clock {
         for e in &mut energy {
             *e = ((*e - low) / range).clamp(0., 1.);
         }
-        Self { energy }
+        Self {
+            energy,
+            arrangement: arrangement::Arrangement::analyze(track, samples),
+        }
     }
 
     fn read(&self, track: usize, frame: Option<u64>, rate: u32, length: u64) -> Beat {
@@ -105,6 +111,9 @@ impl Clock {
             + (beats.round() - beats) * t * t * (3. - 2. * t);
         let meter = if track == 4 { 5. } else { 4. };
         Beat {
+            dynamics: self
+                .arrangement
+                .read((progress * duration) as f32, local as f32),
             bar: (position / meter).rem_euclid(1.) as f32,
             phase: (position.rem_euclid(16.) * std::f64::consts::TAU / 16.) as f32,
             energy: a + (b - a) * x.fract() as f32,
@@ -646,7 +655,10 @@ mod tests {
     }
     #[test]
     fn rails_and_sky_use_the_recorded_meter_across_sixteen_beats() {
-        let clock = Clock { energy: vec![0.5] };
+        let clock = Clock {
+            energy: vec![0.5],
+            ..Default::default()
+        };
         for (track, meter) in [(0, 4.), (4, 5.)] {
             let (bpm, offset, _) = timing::grid(track);
             for beat in [0.5, 4.5, 5.5, 16.5, 20.5] {
@@ -659,7 +671,10 @@ mod tests {
 
     #[test]
     fn song_sections_follow_playback_including_the_short_break() {
-        let clock = Clock { energy: vec![0.5] };
+        let clock = Clock {
+            energy: vec![0.5],
+            ..Default::default()
+        };
         for rate in [44100, 48000] {
             let length = rate as u64 * 1936 / 10;
             let sky = |beat: f64| {
@@ -691,18 +706,21 @@ mod tests {
         let mut samples = vec![[0.025; 2]; 44100 * 8];
         samples[44100 * 3..44100 * 6].fill([0.25; 2]);
         samples[44100] = [1.; 2];
-        let clock = Clock::analyze(&samples);
+        let clock = Clock::analyze(0, &samples);
         let at = |ms| clock.read(0, Some(ms), 1000, 8000);
         assert!(at(1000).energy < 0.01);
         assert!(at(4500).energy > 0.99);
         assert!((at(7999).energy - at(8000).energy).abs() < 0.01);
         assert!(clock.energy.windows(2).all(|w| (w[1] - w[0]).abs() < 0.1));
-        assert!(Clock::analyze(&[[0.; 2]; 100]).energy[0].is_finite());
+        assert!(Clock::analyze(0, &[[0.; 2]; 100]).energy[0].is_finite());
     }
 
     #[test]
     fn sky_phase_tracks_output_without_restart_on_pause_or_loop() {
-        let clock = Clock { energy: vec![0.4] };
+        let clock = Clock {
+            energy: vec![0.4],
+            ..Default::default()
+        };
         let at = |ms| clock.read(0, Some(ms), 1000, 193600).phase;
         assert!(at(147).cos() > 0.99999);
         assert!((at(147 + 3000) - 7. * std::f32::consts::TAU / 16.).abs() < 0.0001);

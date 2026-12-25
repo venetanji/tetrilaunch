@@ -315,6 +315,46 @@ fn next(c: &mut Career) {
 }
 
 #[test]
+fn song_extra_rows_pay_for_a_refit_once_and_carry_the_final_surplus() {
+    let mut c = career();
+    c.song_run = true;
+    let mut run = Run::new(140, 1, STOCK, 0);
+    run.bay = 3;
+    play_run(&mut c, run);
+    let l = &c.bay.as_ref().unwrap().level;
+    // Ten rows plus bay pay would leave 30 scrap, short of the 35 for
+    // Reactor II. Three additional rows make the purchase possible.
+    let report = Report {
+        won: true,
+        funds: l.target_score + 73,
+        lines: 13,
+        bonus_lines: 3,
+        scrap: 13 * l.scrap_per_line,
+        ..Report::default()
+    };
+    c.finish(report);
+    c.finish(report);
+    let after = c.run.unwrap();
+    assert_eq!((after.carry, after.lines, after.scrap), (73, 13, 36));
+    let receipt = c.menu.as_ref().unwrap();
+    let payout = receipt.payout.unwrap();
+    assert_eq!((payout.carry, payout.earned, payout.balance), (73, 36, 36));
+    assert_eq!(c.hud().bay, Some(3));
+    assert_eq!(c.hud().reserve + report.scrap as i32, payout.balance);
+    assert!(receipt.info.contains("+300 points, +6 scrap"));
+    assert!(receipt.info.len() <= 85);
+    click(&mut c, "run:continue");
+    click(&mut c, "run:add:4");
+    click(&mut c, "run:pay");
+    let paid = c.run.unwrap();
+    assert_eq!(
+        (paid.tiers[REACTOR], paid.scrap, paid.scrap_earned),
+        (2, 1, 36)
+    );
+    assert_eq!(c.profile.loadout, STOCK);
+}
+
+#[test]
 fn play_the_ladder_by_menu_through_all_ten_tier_claims() {
     let mut c = career();
     for tier in 1..=10 {

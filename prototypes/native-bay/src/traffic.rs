@@ -564,6 +564,7 @@ fn later_bays_change_lighting_with_each_section_without_moving_traffic() {
                     bar: 0.25,
                     phase: 0.9,
                     energy: 0.8,
+                    ..Default::default()
                 },
             );
             assert!(b.0.len() <= 32);

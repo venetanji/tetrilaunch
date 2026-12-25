@@ -1,4 +1,4 @@
-use super::{Batch, Scene, GOLD, HOT};
+use super::{Batch, Scene, GOLD, HOT, WHITE};
 
 // Fourteen columns cover the widest configured bay. Only count slow
 // cargo supported from the floor, including an overhang one cell across.
@@ -37,7 +37,13 @@ impl Furnace {
         for (h, goal) in self.height.iter_mut().zip(target) {
             *h += (goal - *h) * ease;
         }
-        self.heat += (f32::from(scene.overloaded) - self.heat) * ease;
+        // Follow the same three pressure levels as the congestion loop.
+        let pressure = if scene.severe {
+            1.
+        } else {
+            0.5 * f32::from(scene.overloaded)
+        };
+        self.heat += (pressure - self.heat) * ease;
     }
 
     pub(super) fn draw(&self, b: &mut Batch, time: f32) {
@@ -53,22 +59,35 @@ impl Furnace {
             };
             let high = f32::max(left, right);
             if high > 2. {
-                let span = (high + 64.).ceil();
+                // Include the tallest tongue and its halo (shader case 8).
+                let span = (high + 36. + 72. * self.heat).ceil();
                 let strip = b.shape([x + 20., 720. - span * 0.5, 40., span], HOT, 8.);
                 strip.style[3] = time;
                 strip.glyph = [left.to_bits(), right.to_bits()];
                 // The shader reads normalized heat and the world column index.
-                strip.color = [(self.heat * 255.) as u8, i as u8, 0, 255];
-                for j in 0..3 {
-                    let seed = (3 * i + j) as f32;
+                strip.color = [(self.heat * 255.).round() as u8, i as u8, 0, 255];
+                // Keep existing embers in phase when more sparks fade in.
+                for j in 0..6 {
+                    let strength = (2. + 4. * self.heat - j as f32).min(1.);
+                    if strength <= 0. {
+                        break;
+                    }
+                    let seed = (6 * i + j) as f32;
                     let t = (time * (0.67 + 0.12 * (seed * 2.3).sin()) + seed * 0.618).fract();
                     let u = 0.5 + 0.35 * (seed * 4.1).sin();
-                    let y = 720. - (left + (right - left) * u) + 8. - t * (48. + self.heat * 44.);
+                    let height = left + (right - left) * u;
+                    let y = 720. - height + 6. - t * (42. + self.heat * 72.);
                     let px = x + u * 40. + (seed + t * 5.).sin() * 8.;
-                    let a = (high / 140.).min(1.) * (1. - t * t);
-                    let ink = if t < 0.55 { GOLD } else { HOT };
+                    let a = strength * (height / 120.).min(1.) * (1. - t * t);
+                    let ink = if t < self.heat * 0.66 {
+                        WHITE
+                    } else if t < 0.55 + self.heat * 0.35 {
+                        GOLD
+                    } else {
+                        HOT
+                    };
                     b.shape(
-                        [px.round(), y.round(), 3., if j == 1 { 6. } else { 3. }],
+                        [px.round(), y.round(), 3., if j % 2 == 1 { 6. } else { 3. }],
                         ink,
                         0.,
                     )
@@ -108,7 +127,7 @@ fn furnace_follows_supported_stacks_and_cools_after_a_clear() {
     scene.blocks[1].slow = true;
     scene.overloaded = true;
     f.update(&scene, 1.);
-    assert!(f.height[13] > 119. && f.heat > 0.99);
+    assert!(f.height[13] > 119. && (f.heat - 0.5).abs() < 0.01);
     assert_eq!(f.height[1], 0.);
     let before = f.height;
     scene.blocks.clear();
@@ -121,4 +140,44 @@ fn furnace_follows_supported_stacks_and_cools_after_a_clear() {
     let mut batch = Batch::default();
     f.draw(&mut batch, 1.);
     assert!(batch.0.is_empty());
+}
+
+#[test]
+fn furnace_pressure_lifts_the_crest_and_adds_sparks_without_moving_the_pile() {
+    let mut f = Furnace::default();
+    let mut scene = Scene {
+        press_x: 800.,
+        ..Scene::default()
+    };
+    for y in [700., 660., 620.] {
+        scene.blocks.push(crate::model::Block {
+            x: 1260.,
+            y,
+            slow: true,
+            struck: true,
+            angle: 0.,
+            item: crate::model::Item::Scrap(0),
+            color: 0,
+        });
+    }
+    for (stage, heat, sparks) in [(0, 0, 2), (1, 128, 4), (2, 255, 6), (0, 0, 2)] {
+        scene.overloaded = stage > 0;
+        scene.severe = stage == 2;
+        let before = f.heat;
+        f.update(&scene, 1. / 60.);
+        assert!((before - f.heat).abs() < 0.1);
+        f.update(&scene, 4.);
+        let mut batch = Batch::default();
+        f.draw(&mut batch, 0.3);
+        let strip = batch
+            .0
+            .iter()
+            .find(|q| q.style[0] == 8. && q.color[1] == 13)
+            .unwrap();
+        assert_eq!(strip.color[0], heat);
+        assert_eq!(f32::from_bits(strip.glyph[1]), 120.);
+        assert_eq!(strip.rect[3], 120. + 36. + 36. * stage as f32);
+        // Two strips share the slope leading up to the right wall.
+        assert_eq!(batch.0.len(), 2 * (1 + sparks));
+    }
 }
