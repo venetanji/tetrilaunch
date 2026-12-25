@@ -365,7 +365,8 @@ impl Native {
             return;
         }
         if let Err(e) = self.storage.flush(&mut self.c) {
-            self.error = Some(Menu::new("Save failed").info(format!("{e}. Press Enter to retry.")));
+            let action = if MOBILE { "Tap" } else { "Press Enter" };
+            self.error = Some(Menu::new("Save failed").info(format!("{e}. {action} to retry.")));
             self.release();
             return;
         }
@@ -723,7 +724,15 @@ impl Native {
     // its release after the aiming finger lifts, must never retarget.
     fn touch(&mut self, id: u64, phase: TouchPhase, [x, y]: [f32; 2]) {
         if phase == TouchPhase::Started {
-            if self.skip_clear() || self.error.is_some() {
+            if let Some(error) = &self.error {
+                // Consume this press. The next sync retries the still-dirty
+                // career before play can resume. Never dismiss account errors.
+                if error.title == "Save failed" {
+                    self.error = None;
+                }
+                return;
+            }
+            if self.skip_clear() {
                 return;
             }
             if let Some((pad, _)) = self.c.capture.take() {
@@ -1320,6 +1329,22 @@ mod tests {
             }
         }
         assert!(game.c.report.unwrap().won);
+    }
+
+    #[test]
+    fn touch_retries_a_failed_save_without_acting_on_the_underlying_menu() {
+        let mut storage = save::Storage::open(true).unwrap();
+        let c = storage.enter(140, false);
+        let mut game = Native::with_devices(c, storage, Default::default(), None);
+        game.c.save();
+        game.error = Some(Menu::new("Save failed"));
+        game.touch(1, TouchPhase::Started, [1004., 255.]);
+        game.touch(1, TouchPhase::Ended, [1004., 255.]);
+        assert!(game.error.is_none());
+        assert_eq!(game.c.menu.as_ref().unwrap().title, "Tetrilaunch");
+        assert!(game.c.dirty);
+        game.storage.flush(&mut game.c).unwrap();
+        assert!(!game.c.dirty);
     }
 
     #[test]
