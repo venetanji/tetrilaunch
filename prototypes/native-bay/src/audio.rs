@@ -111,6 +111,7 @@ impl Clock {
             + (beats.round() - beats) * t * t * (3. - 2. * t);
         let meter = if track == 4 { 5. } else { 4. };
         Beat {
+            position: local as f32,
             dynamics: self
                 .arrangement
                 .read((progress * duration) as f32, local as f32),
@@ -550,10 +551,22 @@ impl Audio {
         let Some(id) = ((stamp & 255) as usize).checked_sub(1).filter(|_| live) else {
             return Beat::default();
         };
+        // The outgoing track can still be playing during a crossfade.
+        // Never show its late-song cues at the start of the new bay.
+        let take = (stamp >> 8) as u8;
+        if self.score.is_some_and(|s| (s.track, s.take) != (id, take)) {
+            return Beat::default();
+        }
         self.library.clocks[id]
             .get()
             .map_or_else(Beat::default, |(clock, length)| {
-                clock.read(id, Some(stamp >> 16), self.rate, *length)
+                let frame = stamp >> 16;
+                let frame = if take == 0 {
+                    frame
+                } else {
+                    frame.min(*length - 1)
+                };
+                clock.read(id, Some(frame), self.rate, *length)
             })
     }
 }

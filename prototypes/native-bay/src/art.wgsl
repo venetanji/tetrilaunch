@@ -160,9 +160,84 @@ fn stamp(bits: vec2u, uv: vec2u) -> bool {
 @group(0) @binding(1) var yard: texture_2d<f32>;
 @group(0) @binding(2) var lettering: sampler;
 
+// Bay 3. Move the painted express in depth along the two converging rails.
+// Coordinates here are in the original 640x360 painting. The inverse of
+// railway.rs's projection keeps each wheel on its rail as the cars pass.
+fn express(tile: vec2u, pixel: vec2u, position: f32, bands: vec3f) -> vec3f {
+    let p = vec2f(pixel)+0.5;
+    let vanishing = vec2f(15.,249.);
+    // The lower railway runs behind the HUD and the cargo stack. Lift
+    // the train and its rail bed 300 world pixels onto a steel viaduct.
+    let d = p-vec2f(15.,99.);
+    if p.y>232. {
+        // Reveal the original ballast behind the departing train.
+        let dy = p.y-249.;
+        if p.x>77. && p.x<562. && (p.x<262. || p.x>=269.) &&
+            dy > -0.021*d.x-1. && dy < d.x*0.106+2. {
+            let sx = 594.+fract(log(d.x)*13.5)*45.;
+            let sy = 249.+dy*(sx-15.)/d.x;
+            return textureLoad(atlas,tile+vec2u(vec2f(sx,sy)),0).rgb;
+        }
+        return textureLoad(atlas,tile+pixel,0).rgb;
+    }
+    let base = textureLoad(atlas,tile+pixel,0).rgb;
+    if d.x<1. || p.y<81. {return base;}
+    let lane = d.y/d.x;
+    let scale = 0.55+d.x*0.0025;
+    let height = (d.y-0.094*d.x)/scale;
+    let span = log(1.+d.x*0.005)*7.3;
+    let girder = abs(fract(span)-0.5);
+    let iron = vec3f(0.14,0.115,0.19);
+    if height>=0. {
+        if height<2. {return vec3f(0.68,0.35,0.19);}
+        if height<6. || (height>14. && height<16.) {return iron;}
+        if height<14. {
+            let truss = abs(girder*2.-(height-6.)*0.125);
+            if truss<0.16 || girder<0.04 {return iron+vec3f(0.08,0.049,0.04);}
+            return base*0.78;
+        }
+        if girder<0.055 && height<106. {
+            return mix(iron,base,smoothstep(36.,106.,height));
+        }
+        return base;
+    }
+    if lane < -0.028 {return base;}
+    let trips = min(position,128.)/32. + clamp(position-128.,0.,48.)/24.
+              + max(position-176.,0.)/16.;
+    let u = fract(0.42+trips);
+    let q = u-0.56;
+    let travel = q*(0.011+0.019*q*q);
+    let z = 1.+travel*d.x;
+    if z > 0. {
+        var src = vanishing+d/z;
+        // The rear cab is tiny and hidden by the telegraph pole in the
+        // painting. Reuse the detailed nose facing back along the same rail.
+        if src.x>=202. && src.x<270. {
+            let back = 544./(1.+(src.x-202.)*0.0081);
+            src = vanishing+vec2f(back,back*d.y/d.x);
+        }
+        let x = src.x;
+        let roof = 251.-0.019*x;
+        let nose = max(241.+0.43*(x-522.),250.+1.22*(x-538.));
+        let wheels = min(249.+0.096*(x-15.),292.-max(0.,x-550.)*0.8);
+        if x>=270. && x<560. && src.y>=max(roof,nose) && src.y<wheels {
+            var car = textureLoad(atlas,tile+vec2u(src),0).rgb;
+            let window = src.y>=252. && src.y<257.+0.019*(x-202.) && x<466. && car.b>car.r;
+            if window {
+                let row = 0.5+0.5*cos(floor(x/9.)*0.59-position*1.57);
+                car += vec3f(0.95,0.64,0.26)*row*(0.26+bands.y*0.75);
+            }
+            car *= 1.22;
+            if u>0.08 { return car; }
+            return mix(base,car,smoothstep(0.,0.08,u));
+        }
+    }
+    return base;
+}
+
 // The background strip holds the nine locations after Launch Bay. Keep
 // sampling on the native pixel grid, including in water and illuminated fog.
-fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec3f, bar: f32, cue: vec4f) -> vec3f {
+fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec3f, bar: f32, cue: vec4f, position: f32, bands: vec3f) -> vec3f {
     let uv = p / vec2f(1280.,720.);
     let x = uv.x;
     let y = uv.y;
@@ -177,8 +252,35 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
         let shift = sin(y*437. + t*2. + sin(beat)*2.) + sin(y*90. + t*3.);
         pixel.x = u32(clamp(f32(pixel.x)+round(shift*(1.+energy)*motion),0.,639.));
     }
+    // The hotel loses its spire, then two floors of its crown. Stagger
+    // adjacent strips and expose the surrounding night behind them.
+    if bay==2u && level>=0. && abs(p.x-638.)<72. && p.y<310. && position>=98. {
+        let slab = floor(p.x/14.);
+        let delay = fract(slab*0.618)*0.74;
+        let age = position-delay;
+        let fall = 108.*pow(smoothstep(98.,100.,age),2.)+
+            101.*pow(smoothstep(160.,162.,age),2.)+
+            121.*pow(smoothstep(192.,194.,age),2.);
+        let debris = 18.*fract(0.125*slab*slab);
+        let height = fall+debris*min(1.,fall/48.);
+        if p.y < height {
+            // Take clean sky from the neighbouring gap. No repeated
+            // edge pixels or vertical streaks as the crown falls away.
+            pixel.x = 145u+u32((p.x-560.)*0.30);
+            pixel.y = u32(p.y*0.34);
+        } else if fall>0. {
+            // The broken top settles on the floors below, leaving a jagged rim.
+            let sink = min(38.,fall)*(1.-smoothstep(height,height+72.,p.y));
+            pixel.y = u32((p.y-sink)*0.5);
+        }
+    }
     let tile = vec2u(0u,144u+360u*(bay-2u));
-    let paint = textureLoad(atlas, tile+pixel, 0).rgb;
+    var paint: vec3f;
+    if bay == 3u && level >= 0. {
+        paint = express(tile,pixel,position,bands);
+    } else {
+        paint = textureLoad(atlas,tile+pixel,0).rgb;
+    }
     let light = max(paint.r,max(paint.g,paint.b));
     let a = sin(x*5.5 + beat) + 0.45*sin(x*9.5 - beat*2.);
     let b = sin(x*3.6 - beat) + 0.28*cos(x*10. + beat*3.);
@@ -207,6 +309,11 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             fx += vec3f(1.,0.75,0.34)*change*ribbon((abs(x-0.5)-spread*0.65)*720.,105.)*light;
             let lamps = smoothstep(0.07,0.4,paint.r-paint.b);
             let floor_wave = 0.5+0.5*cos(floor(y*39.)*0.57+beat*4.);
+            let chase = fract(abs(x-0.50)*5.+floor(y*40.)*0.13-position*0.25);
+            fx += vec3f(0.14,0.59,1.)*lamps*bands.y*(1.-smoothstep(0.,0.31,chase));
+            let dust = max(0.,1.-abs(position-99.)/3.)+max(0.,1.-abs(position-161.)/3.)+max(0.,1.-abs(position-193.)/3.);
+            let haze = length((uv-vec2f(0.5,0.3+0.12*sin(x*39.+beat*2.)))*vec2f(6.,3.));
+            fx += vec3f(0.48,0.24,0.16)*dust*(1.-smoothstep(0.,1.,haze));
             fx += vec3f(0.35,0.76,1.)*beam*min(1.,height*21.)*0.43;
             fx += vec3f(1.,0.69,0.19)*lamps*(0.1+floor_wave*floor_wave*0.52);
             let moon = length(p-vec2f(994.,77.));
@@ -232,6 +339,24 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             let drift = 0.5+0.5*sin(x*14.-t*1.2+5.*sin(y*19.-t));
             fx += vec3f(1.,0.65,0.24)*sky*(disc*0.43+(0.25+0.12*down)/(1.+r*r*0.000044));
             fx += vec3f(1.,0.56,0.15)*(1.-smoothstep(0.,0.23,dust))*(0.08+drift*0.24);
+            // Bass travels along the rails in short sections. High notes
+            // pick out individual ties, with denser runs from the bridge on.
+            if p.x > 50. && p.y > 190. {
+                let depth = p.x-30.;
+                let height = (p.y-198.-depth*0.094)/(1.10+depth*0.0025);
+                let rails = min(abs(height-1.),abs(height-15.))*1.9;
+                let stretch = log(depth/136.);
+                let tie = floor(stretch*38.);
+                let drive = smoothstep(112.,192.,position);
+                let chase = 0.5+0.5*cos(stretch*10.-position*3.141593);
+                let running = pow(chase,3.)*(0.26+1.2*bands.x+0.3*drive);
+                let hot = mix(vec3f(1.,0.45,0.09),vec3f(0.29,0.85,1.),drive);
+                fx += hot*running*(1.-smoothstep(0.,4.,rails));
+                fx += hot*(0.09+0.34*bands.x)/(1.+rails*rails*0.024);
+                if height>3. && height<14. && fract(stretch*38.)<0.25 {
+                    fx += vec3f(1.,0.8,0.38)*bands.z*(0.4+0.4*cos(tie*1.71-position*4.));
+                }
+            }
         }
         case 4u: {
             // Four-on-the-floor. Trapezoid lights chase down the ceiling
@@ -523,7 +648,9 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             // The front-door demo shares the full-sized sky in a smaller frame.
             let sky = floor((p + half) * (320.0 / half.x)) * 2.0 + 1.0;
             let bay = u32(round(v.ink.r*255.));
-            let weights = vec3f(v.style.yz, v.ink.g);
+            let audio = unpack4x8unorm(v.glyph.y);
+            let weights = vec3f(audio.x, v.ink.gb);
+            let bands = select(vec3f(0.),audio.yzw,v.ink.a>0.);
             let signal = unpack4x8unorm(v.glyph.x);
             let level = select(-1.,signal.x,v.ink.a>0.);
             // Audio onset, outgoing wave, incoming buildup, sustained climax.
@@ -532,7 +659,8 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             if bay<=1u {
                 c = dusk(sky, v.style.w, level, weights,cue);
             } else {
-                c = location(bay, sky, bitcast<f32>(v.glyph.y),v.style.w,level,weights,v.ink.b,cue);
+                let bar = fract(v.style.y / select(4.,5.,bay==5u));
+                c = location(bay, sky, v.style.z,v.style.w,level,weights,bar,cue,v.style.y,bands);
             }
         }
         case 2: {

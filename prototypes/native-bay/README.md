@@ -40,20 +40,20 @@ Only **volatile** cargo bears the red flame diamond. It can detonate on a suffic
 
 ## Locations and music
 
-The ten bays use their own tracks and locations. The loading thread measures bass and treble onsets in 20 ms windows. It compares the groove over two bars on either side of each beat and picks a sustained lift for the climax. The sky pulls in before a transition, expands on the change and holds the strongest variation for four bars. Playback position drives these cues alongside the authored palettes. The effects follow pauses and restarts. The press and console have worn enamel panels with recessed lamps. The lamps and the small marks along the bay boundary follow the playback clock. Effects can be turned off without losing pressure warnings or the boundary.
+The ten bays use their own tracks and locations. The loading thread measures the bass pulse, melodic midrange and bright percussion in 20 ms windows of the stereo mix. These are separately normalized frequency bands, so instruments in the same range can trigger the same movement. It compares the groove over two bars on either side of each beat and picks a sustained lift for the climax. The sky pulls in before a transition, expands on the change and holds the strongest variation for four bars. Playback position drives these cues alongside the authored palettes. The effects follow pauses and restarts. The press and console have worn enamel panels with recessed lamps. The lamps and the small marks along the bay boundary follow the playback clock. Effects can be turned off without losing pressure warnings or the boundary.
 
 | Bay | Track | Look for |
 | --- | --- | --- |
 | 1 · Launch Bay | Fire inside | The sunset turning into an eclipse |
-| 2 · Cargo Dock | Ecstasy of the Senses | Searchlights and rippling hotel reflections behind the barge |
-| 3 · Freight Yard | Oasis in Paradise | A striped sun behind the cable cars and blowing sand |
-| 4 · Assembly Line | Level Four on the Floor | Ceiling lights chasing the downbeat above the gantry |
-| 5 · Foundry | Level 5 | A molten pour and two eruptions alternating in 5/4 |
-| 6 · Cryo Bay | Raggae Circuit | Palace lights answering each other on the reggae offbeat, with green, gold and red reflected in the ice |
-| 7 · Reactor Deck | Chipdisco | A luminous filament between alternating vents |
-| 8 · Orbital Ramp | Neon Circuit | A sunrise sweeping the curved horizon behind the shuttle |
-| 9 · Gravity Well | Neon Pixel Pulse | Pulses travelling up the polar jet of the black hole |
-| 10 · Compactor Core | Neon Static | Heat racing over the crown of the press as the furnace flares |
+| 2 · Cargo Dock | Ecstasy of the Senses | A giant crab scales the hotel, dodges meteors and brings down the crown in three stages |
+| 3 · Freight Yard | Oasis in Paradise | The express accelerates from eight bars per pass to four. Bass lights the rails, mids illuminate the windows and treble scatters sparks |
+| 4 · Assembly Line | Level Four on the Floor | Two welding arms assemble cars, doubling their strokes in the fast passages |
+| 5 · Foundry | Level 5 | Three vents trade eruptions in 5/4 and lava bombs split in flight |
+| 6 · Cryo Bay | Raggae Circuit | Two birds trade the reggae offbeat while the bass plays the ice pipes |
+| 7 · Reactor Deck | Chipdisco | The plasma ball splits between the two electrodes and sheds electrical arcs |
+| 8 · Orbital Ramp | Neon Circuit | Launches from alternate pads through showers of rock and ice |
+| 9 · Gravity Well | Neon Pixel Pulse | The gravity well tears panels off a satellite before swallowing it |
+| 10 · Compactor Core | Neon Static | Cooling tubes pulse as a molten core rises, cools and bursts apart |
 
 The three contract slots use Chill Beginning, 2 Chill and Threes. The menu uses Pixel Dreams. They reuse the scenery of bays 2–4 and 1 respectively.
 

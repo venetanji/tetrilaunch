@@ -450,9 +450,17 @@ mod tests {
                 let mut changes = vec![];
                 let mut peak = None;
                 let mut last = 0.;
+                let mut previous = f32::NEG_INFINITY;
+                let mut strongest = [0_f32; 3];
                 for tenth in 0..*n / 4800 {
-                    let d = clock.read(id, Some(tenth * 4800), 48000, *n).dynamics;
-                    assert!([d.hit, d.change, d.build, d.peak]
+                    let beat = clock.read(id, Some(tenth * 4800), 48000, *n);
+                    assert!(beat.position > previous);
+                    previous = beat.position;
+                    let d = beat.dynamics;
+                    for (max, value) in strongest.iter_mut().zip([d.bass, d.mid, d.treble]) {
+                        *max = max.max(value);
+                    }
+                    assert!([d.hit, d.change, d.build, d.peak, d.bass, d.mid, d.treble]
                         .iter()
                         .all(|v| (0.0..=1.0).contains(v)));
                     if d.change > last {
@@ -464,6 +472,7 @@ mod tests {
                     }
                 }
                 eprintln!("{} peak {:?}s transitions {:?}", name, peak, changes);
+                assert!(strongest.iter().all(|v| *v > 0.55), "{name} {strongest:?}");
                 assert!(peak.is_some() && changes.len() >= 3);
                 let ticks = (*n * 120).div_ceil(48000);
                 assert_eq!(

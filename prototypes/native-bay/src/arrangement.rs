@@ -10,6 +10,7 @@ const HOP: usize = 44100 / HZ;
 #[derive(Default)]
 pub(super) struct Arrangement {
     hits: Vec<f32>,
+    voices: Vec<[f32; 3]>,
     changes: Vec<f32>,
     climax: Option<f32>,
     meter: f32,
@@ -26,16 +27,30 @@ impl Arrangement {
         // 150 Hz bass envelope and high-frequency transients. Normalize
         // separately so a loud bass line doesn't bury changes on the hats.
         let (mut bass, mut last) = (0., 0.);
+        let (mut body, mut lower, mut upper, mut edge) = (0., 0., 0., 0.);
+        let mut voices = Vec::with_capacity(pcm.len().div_ceil(HOP));
         let mut bands = Vec::with_capacity(pcm.len().div_ceil(HOP));
         for chunk in pcm.chunks(HOP) {
             let (mut low, mut high) = (0., 0.);
+            let mut power = [0.; 3];
             for &[l, r] in chunk {
                 let sample = (l + r) * 0.5;
                 bass += 0.021 * (sample - bass);
                 low += bass * bass;
                 high += (sample - last).powi(2);
+                // Cascaded low pass for bass, difference of two poles
+                // for the melodic register, second difference for cymbals.
+                // Keep the original flux above for the phrase detector.
+                body += 0.021 * (bass - body);
+                lower += 0.06 * (sample - lower);
+                upper += 0.29 * (sample - upper);
+                power[0] += body * body;
+                power[1] += (upper - lower).powi(2);
+                power[2] += (sample - last - edge).powi(2);
+                edge = sample - last;
                 last = sample;
             }
+            voices.push(power.map(|v| (v / chunk.len() as f32).sqrt()));
             bands.push([
                 (low / chunk.len() as f32).sqrt(),
                 (high / chunk.len() as f32).sqrt(),
@@ -49,6 +64,23 @@ impl Arrangement {
         if bands.len() < HZ {
             return result;
         }
+        // Normalize independently. Transients release quickly on the
+        // hats, while the lead retains the body of sustained notes.
+        for (b, release) in [0.81_f32, 0.87, 0.72].into_iter().enumerate() {
+            let norm = scale(voices.iter().map(|v| v[b]));
+            let mut held = 0_f32;
+            let mut last = 0.;
+            for frame in &mut voices {
+                let level = (frame[b] / norm).min(1.);
+                let attack = (level - last).max(0.);
+                let weight = [0.63, 0.88, 0.37][b];
+                held = (held * release)
+                    .max((weight * level * level + (1. - weight) * attack * 2.).min(1.));
+                frame[b] = held;
+                last = level;
+            }
+        }
+        result.voices = voices;
         for b in 0..2 {
             let top = scale(bands.iter().map(|v| v[b]));
             for v in &mut bands {
@@ -134,7 +166,15 @@ impl Arrangement {
         let i = tick as usize;
         let a = self.hits.get(i).copied().unwrap_or_default();
         let b = self.hits.get(i + 1).copied().unwrap_or(a);
+        let voice = |n: usize| {
+            let a = self.voices.get(i).map_or(0., |v| v[n]);
+            let b = self.voices.get(i + 1).map_or(a, |v| v[n]);
+            a + (b - a) * tick.fract()
+        };
         let mut d = Dynamics {
+            bass: voice(0),
+            mid: voice(1),
+            treble: voice(2),
             hit: a + (b - a) * tick.fract(),
             ..Dynamics::default()
         };
@@ -177,6 +217,26 @@ mod tests {
         assert_eq!(song.read(0., 64.).change, 1.);
         assert_eq!(song.read(0., 74.).peak, 1.);
         assert_eq!(song.read(0., 80.).peak, 0.);
+    }
+
+    #[test]
+    fn distinct_parts_of_one_mix_can_drive_three_different_actors() {
+        let samples: Vec<_> = (0..44100 * 3)
+            .map(|i| {
+                let hz = [70., 1000., 9200.][i / 44100];
+                let angle = std::f32::consts::TAU * hz * (i % 44100) as f32 / 44100.;
+                [angle.sin() * 0.35; 2]
+            })
+            .collect();
+        let song = Arrangement::analyze(0, &samples);
+        for i in 0..3 {
+            let d = song.read(i as f32 + 0.6, 0.);
+            let mix = [d.bass, d.mid, d.treble];
+            assert!(mix[i] > 0.3, "{mix:?}");
+            for (j, &strength) in mix.iter().enumerate() {
+                assert!(i == j || strength < mix[i] * 0.4, "{mix:?}");
+            }
+        }
     }
 
     #[test]

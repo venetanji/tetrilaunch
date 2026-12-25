@@ -15,10 +15,18 @@ mod belt;
 #[path = "furnace.rs"]
 mod furnace;
 use furnace::Furnace;
+#[path = "harbor.rs"]
+mod harbor;
 #[path = "junk.rs"]
 mod junk;
+#[path = "orbit.rs"]
+mod orbit;
+#[path = "railway.rs"]
+mod railway;
 #[path = "traffic.rs"]
 mod traffic;
+#[path = "works.rs"]
+mod works;
 pub use belt::control_at;
 #[path = "ui.rs"]
 mod ui;
@@ -152,7 +160,17 @@ fn follow_music(previous: Beat, target: Beat, dt: f32) -> Beat {
     let blend = 1. - (-dt.max(0.) / 0.085).exp();
     let delta = target.phase - previous.phase;
     let arc = delta - TAU * (delta / TAU).round();
+    // Keep individual steps on the audio clock and never interpolate
+    // across a song restart. The 16-beat phase alone can't stage a scene.
+    let position = if dt <= 0. {
+        previous.position
+    } else if (target.position - previous.position).abs() > 0.5 {
+        target.position
+    } else {
+        previous.position + (target.position - previous.position) * (1. - (-dt / 0.017).exp())
+    };
     Beat {
+        position,
         dynamics: if dt > 0. {
             target.dynamics
         } else {
@@ -318,27 +336,46 @@ impl Art {
         // The sky is opaque. Reserve zero alpha for disabled effects and
         // use the remaining values for the pre-transition buildup.
         let [moon, eclipse, twins] = if view.fx { self.sky.weights } else { [0.; 3] };
-        sky.style[1] = moon;
-        sky.style[2] = eclipse;
+        let playing = view.fx && self.sky.available;
+        sky.style[1] = if playing { self.sky.position } else { 0. };
+        sky.style[2] = view.time;
+        let d = self.sky.dynamics;
+        let byte = |v: f32| (255. * v).round() as u8;
         sky.color = [
             bay as u8,
-            (twins * 255.).round() as u8,
-            (self.sky.bar * 255.).round() as u8,
-            if view.fx && self.sky.available {
-                1 + (254. * self.sky.dynamics.build).round() as u8
+            byte(eclipse),
+            byte(twins),
+            if playing {
+                1 + (254. * d.build).round() as u8
             } else {
                 0
             },
         ];
-        let d = self.sky.dynamics;
-        sky.glyph[0] = u32::from_le_bytes(
-            [self.sky.energy, d.hit, d.change, d.peak].map(|v| (255. * v).round() as u8),
-        );
-        sky.glyph[1] = view.time.to_bits();
+        sky.glyph = [
+            u32::from_le_bytes([self.sky.energy, d.hit, d.change, d.peak].map(byte)),
+            u32::from_le_bytes([moon, d.bass, d.mid, d.treble].map(byte)),
+        ];
         if view.fx {
             b.weather(bay, view.time, self.sky.energy);
             b.song_lights(bay, self.sky);
-            b.traffic(bay, view.time, self.sky);
+            if playing {
+                match bay {
+                    2 => b.harbor(self.sky),
+                    3 => b.railway(self.sky),
+                    4..=6 => b.works(bay, self.sky),
+                    7..=10 => b.orbit(bay, self.sky),
+                    _ => {}
+                }
+            }
+            // The hotel and express take the place of their old traffic
+            // loops. Retain those loops when playback isn't available.
+            if !playing || bay > 3 {
+                let start = b.0.len();
+                b.traffic(bay, view.time, self.sky);
+                if playing {
+                    b.fade_from(start, if matches!(bay, 6 | 8 | 9) { 0.47 } else { 0.84 });
+                }
+            }
         }
         if scene.menu.is_none() || (scene.hud.is_some() && view.paused) {
             b.rails(scene, view.fx, view.beat);
@@ -1136,6 +1173,7 @@ impl Batch {
 #[test]
 fn sky_eases_across_phase_wrap_and_stops_on_pause() {
     let prev = Beat {
+        position: 47.96,
         bar: 0.95,
         phase: TAU - 0.1,
         energy: 0.,
@@ -1144,6 +1182,7 @@ fn sky_eases_across_phase_wrap_and_stops_on_pause() {
         ..Default::default()
     };
     let next = Beat {
+        position: 48.04,
         bar: 0.05,
         phase: 0.1,
         energy: 1.,
@@ -1155,6 +1194,13 @@ fn sky_eases_across_phase_wrap_and_stops_on_pause() {
     assert!(sky.phase > prev.phase && sky.phase < TAU);
     assert!(sky.energy > 0. && sky.energy < 0.1);
     assert_eq!(sky.weights[0], sky.energy);
+    assert!((prev.position..next.position).contains(&sky.position));
+    assert_eq!(follow_music(sky, next, 0.).position, sky.position);
+    let restart = Beat {
+        position: -0.2,
+        ..next
+    };
+    assert_eq!(follow_music(sky, restart, 0.01).position, restart.position);
     assert_eq!(follow_music(sky, next, 0.).weights, sky.weights);
     assert_eq!(follow_music(sky, next, 0.).phase, sky.phase);
     assert!(!follow_music(sky, Beat::default(), 0.1).available);

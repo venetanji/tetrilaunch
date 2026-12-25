@@ -77,13 +77,15 @@ impl Batch {
         // the press vents once per bar, with the kick lighting its rim.
         for n in 0..4 {
             let t = (beat_n - n as f32).rem_euclid(4.);
-            let a = (1. - t).max(0.).powi(2) * (0.55 + 0.45 * beat.energy);
+            let a =
+                (1. - t).max(0.).powi(2) * (0.55 + 0.30 * beat.energy + 0.15 * beat.dynamics.mid);
             let x = 211. + n as f32 * 44.;
             let y = 260. - n as f32 * 32.;
             self.light([x, y, 44., 38.], AMBER, a * 0.78);
             self.shape([x, y, 6., 4.], AMBER, 0.).color[3] = (60. + 195. * a) as u8;
         }
-        let kick = (1. - bars.fract()).powi(6) * (0.3 + beat.energy * 0.7);
+        let kick = ((1. - bars.fract()).powi(6) * (0.3 + beat.energy * 0.7))
+            .max(beat.dynamics.bass * 0.86);
         self.light([1080., 236., 75., 44.], AMBER, kick * 0.65);
         for i in 0..10 {
             let t = (bars - i as f32 * 0.034).rem_euclid(1.);
@@ -91,7 +93,7 @@ impl Batch {
             let y = pixel(232. - t * 95.);
             let r = pixel(5. + t * 14.);
             self.shape([x, y, r, r * 0.63], ink, 0.).color[3] =
-                ((1. - t).powi(2) * (25. + beat.energy * 45.)) as u8;
+                ((1. - t).powi(2) * (25. + beat.energy * 38. + beat.dynamics.treble * 19.)) as u8;
         }
     }
 
@@ -246,7 +248,7 @@ impl Batch {
     fn gantry(&mut self, t: f32, pulse: f32) {
         // The hoist only pays out at the ends of the trolley's travel.
         let phase = t * 0.36;
-        let x = pixel(990. + 130. * (phase.sin() * 1.25).clamp(-1., 1.));
+        let x = pixel(1030. + 96. * (phase.sin() * 1.25).clamp(-1., 1.));
         let y = pixel(206. + 94. * phase.sin().powi(16));
         self.rect(640., 132., 1280., 6., PANEL);
         self.rect(640., 124., 1280., 2., STEEL);

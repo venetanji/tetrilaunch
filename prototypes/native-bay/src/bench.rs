@@ -40,6 +40,7 @@ impl Trial {
         let time = self.n as f32 / 120.;
         let beats = time * 140. / 60.;
         let beat = Beat {
+            position: beats + 60.,
             bar: (beats / 4.).fract(),
             phase: beats * std::f32::consts::TAU / 16.,
             // Include the two-sky overlap at the first drop in the timing.
@@ -47,6 +48,9 @@ impl Trial {
             energy: 0.5 + 0.5 * (time * 1.5).sin(),
             available: true,
             dynamics: crate::model::Dynamics {
+                bass: 0.8,
+                mid: 0.6,
+                treble: 0.7,
                 hit: 0.7,
                 change: 0.5,
                 build: 0.,

@@ -138,6 +138,9 @@ pub struct Scene {
 }
 #[derive(Default, Clone, Copy)]
 pub struct Dynamics {
+    pub bass: f32,
+    pub mid: f32,
+    pub treble: f32,
     pub hit: f32,
     pub change: f32,
     pub build: f32,
@@ -146,6 +149,8 @@ pub struct Dynamics {
 
 #[derive(Default, Clone, Copy)]
 pub struct Beat {
+    /// Position on the recording's tempo map, including any pickup.
+    pub position: f32,
     pub dynamics: Dynamics,
     /// Fraction of the current musical bar, including the Foundry's 5/4.
     pub bar: f32,
