@@ -606,3 +606,109 @@ fn demolition_pays_a_quarter_of_the_line_rate_per_cube_rounded_per_blast() {
         assert_eq!(s.report().scrap, scrap, "{cubes} cubes at line rate {rate}");
     }
 }
+
+#[test]
+fn shipment_impact_sounds_once_on_landing_even_when_contact_persists() {
+    for (site, x, y, expected) in [
+        ("floor", 1150., 675., [1174., 708.]),
+        ("wall", 1278., 510., [1264., 554.]),
+        ("pile", 1150., 640., [1160., 627.]),
+        ("press", 1030., 675., [893., 347.]),
+    ] {
+        let mut s = bay(|l| {
+            l.piece_sequence = Some(vec![1]);
+            if site == "pile" {
+                l.standing_wall = vec![2; 6];
+            }
+        });
+        s.rotate();
+        if site == "press" {
+            // Same glancing tip shot as the fracture test.
+            s.aim_at(x, y, 1.);
+        } else {
+            s.aim_cursor(x, y, 1.);
+        }
+        s.fire().unwrap();
+        let mut hits = 0;
+        for _ in 0..300 {
+            let events = s.step();
+            for event in &events {
+                if let Event::Impact(x, y) = *event {
+                    hits += 1;
+                    assert!(
+                        (x - expected[0]).hypot(y - expected[1]) < CELL / 2.,
+                        "{site}: {x},{y}"
+                    );
+                    assert_eq!(
+                        events
+                            .iter()
+                            .any(|e| matches!(e, Event::Sound(Cue::PressHit))),
+                        site == "press"
+                    );
+                }
+            }
+        }
+        assert_eq!(hits, 1, "{site}");
+    }
+}
+
+#[test]
+fn shipment_impact_survives_a_missing_corner_but_retires_a_destroyed_load() {
+    for removed in [1, 4] {
+        let mut s = bay(|l| l.piece_sequence = Some(vec![1]));
+        s.rotate();
+        s.aim_cursor(1150., 675., 1.);
+        s.fire().unwrap();
+        s.remove_and_wake(s.in_flight[0][..removed].to_vec());
+        let hits = (0..300)
+            .flat_map(|_| s.step())
+            .filter(|e| matches!(e, Event::Impact(..)))
+            .count();
+        assert_eq!(hits, usize::from(removed == 1));
+        assert!(s.in_flight.is_empty());
+    }
+}
+
+#[test]
+fn banked_song_allows_more_launches_without_risking_progression() {
+    let mut s = bay(|l| {
+        l.song_ticks = 180;
+        l.starting_funds = 300;
+        l.target_score = 290;
+    });
+    s.step();
+    assert!(s.banked() && !s.finished() && s.ready());
+    assert!(s.scene().banked && !s.scene().settling);
+    let bank = s.report();
+    s.fire().unwrap();
+    s.funds = 0;
+    s.lines += 2;
+    s.live.as_mut().unwrap().stats.scrap += 4;
+    for _ in 1..179 {
+        s.step();
+        assert!(!s.finished());
+    }
+    s.step();
+    let report = s.report();
+    assert!(s.finished() && report.won);
+    assert_eq!(report.funds, bank.funds);
+    assert_eq!(report.scrap, bank.scrap);
+    assert_eq!(report.bonus_lines, 2);
+    assert_eq!(report.lines, bank.lines + 2);
+}
+
+#[test]
+fn song_decides_on_final_tick_with_no_extra_settlement() {
+    for win in [true, false] {
+        let mut s = bay(|l| l.song_ticks = 2);
+        s.step();
+        assert!(!s.finished());
+        if win {
+            s.funds = s.target();
+        }
+        s.step();
+        assert!(s.finished());
+        assert_eq!(s.report().won, win);
+        assert!(!s.scene().overtime);
+    }
+}

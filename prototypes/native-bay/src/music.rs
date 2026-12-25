@@ -66,6 +66,7 @@ impl Sting {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Score {
     pub track: usize,
+    pub take: u8,
     sting: Option<Sting>,
     pressure: u8,
 }
@@ -98,7 +99,7 @@ impl Score {
             })
         } else if s.overtime {
             Some(Sting::Time)
-        } else if s.broke {
+        } else if s.broke && !s.song_run {
             Some(Sting::Broke)
         } else {
             None
@@ -112,6 +113,7 @@ impl Score {
         };
         Self {
             track,
+            take: 0,
             sting,
             pressure,
         }
@@ -216,6 +218,15 @@ impl Music {
 
     pub fn begin_buffer(&mut self) {
         if let Some(next) = self.library.scores.pop() {
+            // A retry may select the same track without a menu buffer.
+            if next.take != 0
+                && next.take != self.score.take
+                && self.song.as_ref().is_some_and(|song| song.id == next.track)
+            {
+                self.cursor = 0;
+                self.gain = 0.;
+                self.congestion.reset();
+            }
             if self.score.sting != next.sting {
                 self.tail = self.current.take();
                 self.current = next.sting.map(|id| Voice {
@@ -251,6 +262,9 @@ impl Music {
         }
     }
 
+    pub fn take(&self) -> u8 {
+        self.score.take
+    }
     pub fn playing(&self) -> Option<usize> {
         self.song.as_ref().filter(|_| self.gain > 0.).map(|s| s.id)
     }
@@ -277,7 +291,7 @@ impl Music {
             } else {
                 (self.gain - self.fade).max(0.)
             };
-            if self.gain > 0. {
+            if self.gain > 0. && (self.score.take == 0 || self.cursor < song.length) {
                 bed = song
                     .audio
                     .sample(self.cursor % song.length, self.rate)
@@ -375,6 +389,7 @@ mod tests {
             route(&s, None),
             Score {
                 track: 8,
+                take: 0,
                 pressure: 1,
                 sting: Some(Sting::Broke)
             }
@@ -392,6 +407,7 @@ mod tests {
             route(&s, None),
             Score {
                 track: 8,
+                take: 0,
                 pressure: 0,
                 sting: Some(Sting::Lost)
             }
@@ -430,6 +446,14 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             let (clock, n) = library.clocks[id].get().unwrap();
+            if id < 10 {
+                let ticks = (*n * 120).div_ceil(48000);
+                assert_eq!(
+                    m.song.as_ref().unwrap().audio.0.len(),
+                    crate::tempo::FRAMES[id] as usize
+                );
+                assert_eq!(ticks, u64::from(crate::tempo::ticks(id as u8 + 1)));
+            }
             if let 8 | 9 = id {
                 let seconds = if id == 8 { 104.73 } else { 179.73 };
                 assert!((*n as f64 / 48000. - seconds).abs() < 0.1);
@@ -444,6 +468,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn one_shot_bed_stops_at_the_end_and_retries_from_zero() {
+        let library = Arc::new(Library::default());
+        let mut m = Music::new(library.clone(), 44100);
+        library.load(0, 44100);
+        library.scores.force_push(Score {
+            take: 1,
+            ..Default::default()
+        });
+        m.begin_buffer();
+        m.cursor = m.song.as_ref().unwrap().length;
+        m.gain = 1.;
+        for _ in 0..512 {
+            assert_eq!(m.sample().music, [0.; 2]);
+        }
+        library.scores.force_push(Score {
+            take: 2,
+            ..Default::default()
+        });
+        m.begin_buffer();
+        assert_eq!(m.cursor, 0);
+        assert_eq!(m.output(true, false), None);
+        assert_eq!(m.cursor, 0);
+        m.output(false, true);
+        assert_eq!(m.cursor, 1);
+    }
     #[test]
     fn stingers_replace_the_song_once_and_rescue_returns_in_time() {
         let library = Arc::new(Library::default());

@@ -342,9 +342,14 @@ impl Career {
             ),
             12 => ("Tier S", "SET UP", "mission:sandbox", "Sandbox".into()),
             n => {
-                let seconds = progression::base_level(n, 1).time_limit_sec;
+                let seconds = if self.song_run {
+                    crate::tempo::ticks(1).div_ceil(120)
+                } else {
+                    progression::base_level(n, 1).time_limit_sec
+                };
+                let duration = if self.song_run { "Bay 1" } else { "10 bays" };
                 let sub = format!(
-                    "10 bays   {}:{:02}   Best bay {}",
+                    "{duration}   {}:{:02}   Best bay {}",
                     seconds / 60,
                     seconds % 60,
                     p.best_bay

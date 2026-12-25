@@ -209,8 +209,17 @@ impl Batch {
                     format!(
                         "{}{}",
                         [
-                            "Quota", "Fuel", "Time", "Wind", "Sweep", "Ice", "Bar", "Slag", "Vol",
-                            "Tar", "Mag"
+                            "Quota",
+                            "Fuel",
+                            if s.song_run { "Rate" } else { "Time" },
+                            "Wind",
+                            "Sweep",
+                            "Ice",
+                            "Bar",
+                            "Slag",
+                            "Vol",
+                            "Tar",
+                            "Mag"
                         ][i],
                         n
                     )
@@ -246,7 +255,7 @@ impl Batch {
         let (_, spent) = c.shots.update(shots, v.time, v.fx);
         let (scrap, bank) = c.scrap.update(h.reserve + s.scrap as i32, v.time, v.fx);
         let (_, chain) = c.chain.update(s.chain as i32, v.time, v.fx);
-        let accent = if score >= goal && goal > 0 {
+        let accent = if s.banked || (score >= goal && goal > 0) {
             GOLD
         } else if shots == 0 && !s.settling {
             HOT
@@ -265,7 +274,9 @@ impl Batch {
             164.,
             14.,
             LABEL,
-            if quota {
+            if s.banked {
+                "QUOTA BANKED"
+            } else if quota {
                 h.goal_label
             } else {
                 "FUNDS / TARGET"
@@ -304,7 +315,11 @@ impl Batch {
             473.,
             23,
             11.,
-            visible as f32 / goal.max(1) as f32,
+            if s.banked {
+                1.
+            } else {
+                visible as f32 / goal.max(1) as f32
+            },
             accent,
         );
         let low = (0..=2).contains(&shots) && !s.settling;
@@ -342,9 +357,15 @@ impl Batch {
         );
         let (label, value, ink) = if s.timed {
             (
-                "TIME",
+                if s.song_run { "SONG" } else { "TIME" },
                 format!("{}:{:02}", s.seconds / 60, s.seconds % 60),
-                if s.seconds <= 10 { HOT } else { WHITE },
+                if s.banked {
+                    GOLD
+                } else if s.seconds <= 10 {
+                    HOT
+                } else {
+                    WHITE
+                },
             )
         } else if quota {
             (
@@ -356,7 +377,7 @@ impl Batch {
             ("LINES", s.lines.to_string(), WHITE)
         };
         self.fit(447., 408., 103., 14., LABEL, label);
-        if s.timed && s.seconds <= 10 && v.fx {
+        if s.timed && !s.banked && s.seconds <= 10 && v.fx {
             self.light(
                 [493., 448., 125., 72.],
                 HOT,

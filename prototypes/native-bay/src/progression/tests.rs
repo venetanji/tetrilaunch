@@ -25,12 +25,124 @@ fn every_bay_uses_the_original_quota_and_stock_row_price() {
             let stock = level_for_run(&run);
             assert_eq!(bare.target_score, target);
             assert_eq!(stock.target_score, target);
+            assert_eq!(stock.song_ticks, 0);
             assert_eq!(bare.score_per_line, 100 + i as i32 * 10);
             assert_eq!(stock.score_per_line, bare.score_per_line + 15);
             assert_eq!(stock.starting_funds, 8 * stock.launch_cost + 60);
             assert_eq!(stock.joint_break_stretch.is_infinite(), (m, i) == (9, 9));
         }
     }
+}
+
+#[test]
+fn song_quotas_follow_each_bays_net_rate_and_full_track() {
+    // Ticks from the decoded tracks, including the short penultimate song.
+    let ticks = [
+        23232, 18567, 19484, 19735, 19908, 19447, 19802, 19721, 12569, 21569,
+    ];
+    for mark in 1..=10 {
+        let mut run = Run::new(140, mark, STOCK, 0);
+        for (i, &duration) in ticks.iter().enumerate() {
+            run.bay = i as u8 + 1;
+            run.song_run = false;
+            let original = level_for_run(&run);
+            run.song_run = true;
+            let timed = level_for_run(&run);
+            assert_eq!(timed.song_ticks, duration);
+            assert_eq!(timed.time_limit_sec, duration.div_ceil(120));
+            // Comparing cross-products bounds rounding to half a dollar.
+            let shift = i64::from(original.time_limit_sec) * 120;
+            let net = |level: &Level| i64::from(level.target_score - original.starting_funds);
+            let error = net(&timed) * shift - net(&original) * i64::from(duration);
+            assert!(error.abs() * 2 <= shift, "Tier {mark}, bay {}", run.bay);
+        }
+    }
+}
+
+#[test]
+fn song_quotas_preserve_rig_and_carry_benefits_and_price_the_final() {
+    let mut run = Run::new(140, 1, STOCK, 0);
+    run.song_run = true;
+    assert_eq!(level_for_run(&run).target_score, 1145);
+    run.bay = 9;
+    assert_eq!(level_for_run(&run).target_score, 1558);
+    run.carry = 150;
+    run.tiers[REACTOR] = 3;
+    run.hazards[1] = 3;
+    let ninth = level_for_run(&run);
+    assert_eq!((ninth.starting_funds, ninth.launch_cost), (490, 24));
+    assert_eq!(ninth.target_score, 1558);
+    run.bay = 10;
+    run.hazards[2] = 4;
+    assert_eq!(level_for_run(&run).target_score, 2858);
+    run.inspection = Some(0);
+    let rush = level_for_run(&run);
+    assert_eq!((rush.target_score, rush.time_limit_sec), (3788, 180));
+    run.song_run = false;
+    let original = level_for_run(&run);
+    assert_eq!(
+        (original.target_score, original.time_limit_sec),
+        (3575, 169)
+    );
+}
+
+#[test]
+fn song_shift_cut_respects_the_floor_and_skydeck_uses_its_own_economy() {
+    let mut run = Run::new(140, 10, STOCK, 0);
+    run.song_run = true;
+    run.bay = 9;
+    run.hazards[2] = 3;
+    assert_eq!(level_for_run(&run).target_score, 3530);
+    for n in [5, 6] {
+        run.hazards[2] = n;
+        let capped = level_for_run(&run);
+        assert_eq!((capped.target_score, capped.time_limit_sec), (7620, 105));
+    }
+    run.hazards[2] = 0;
+    run.bay = 10;
+    run.skydeck = Some([2, 6, 18]);
+    let roof = level_for_run(&run);
+    assert_eq!((roof.starting_funds, roof.target_score), (308, 4833));
+    assert_eq!(roof.scrap_per_line, 1);
+}
+
+#[test]
+fn song_hub_and_practice_preview_match_the_launch() {
+    let mut c = career();
+    c.song_run = true;
+    c.home();
+    assert!(c.menu.as_ref().unwrap().items[0].detail.contains("3:14"));
+    click(&mut c, "front");
+    click(&mut c, "mission:guide");
+    click(&mut c, "mission:chapter:1");
+    let money = &c.menu.as_ref().unwrap().items;
+    assert!(money.iter().any(|i| i.detail.contains("$1145")));
+    assert!(money.iter().any(|i| i.detail.contains("194s")));
+    c.home();
+    click(&mut c, "run:deep");
+    assert_eq!(c.bay.as_ref().unwrap().level.target_score, 1145);
+
+    let mut c = Career::default();
+    c.song_run = true;
+    c.practice = true;
+    c.home();
+    click(&mut c, "mission:bay");
+    click(&mut c, "mission:set-bay:9");
+    let detail = &c.menu.as_ref().unwrap().items[0].detail;
+    assert!(detail.contains("$1874 target") && detail.contains("105 s"));
+    click(&mut c, "mission:launch");
+    let l = &c.bay.as_ref().unwrap().level;
+    assert_eq!((l.target_score, l.song_ticks), (1874, 12569));
+    c.pause();
+    click(&mut c, "run:quit");
+    click(&mut c, "mission:tier");
+    click(&mut c, "mission:set-tier:1");
+    click(&mut c, "mission:final");
+    let rush = &c.menu.as_ref().unwrap().items[1].detail;
+    assert!(rush.contains("$3570 target"));
+    click(&mut c, "mission:set-final:0");
+    click(&mut c, "mission:launch");
+    assert_eq!(c.bay.as_ref().unwrap().level.target_score, 3570);
 }
 
 #[test]

@@ -148,12 +148,14 @@ fn navigate(c: &mut Career, k: Key) {
 }
 
 fn tick(c: &mut Career, sim: &mut sim::Sim, events: &mut Vec<Event>) {
+    let bonus = sim.banked();
     let batch = sim.step();
     let lines = batch
         .iter()
         .filter(|e| matches!(e, Event::Clear { .. }))
         .count();
     if lines > 0
+        && !bonus
         && (c.bay.as_ref().is_some_and(|b| b.mode == "contract")
             || c.run.as_ref().is_some_and(|r| !r.sandbox))
     {
@@ -203,13 +205,15 @@ pub struct Native {
     scroll: f32,
     last: Instant,
     carry: f64,
+    playhead: tempo::Playhead,
     focused: bool,
     suspended: bool,
 }
 impl Native {
     pub fn new() -> std::io::Result<Self> {
         let practice = std::env::args().any(|s| s == "--practice");
-        let disposable = practice || std::env::args().any(|s| s == "--no-save");
+        let song_run = std::env::args().any(|s| s == "--song-run");
+        let disposable = practice || song_run || std::env::args().any(|s| s == "--no-save");
         #[cfg(feature = "steam")]
         let (steam, mut storage) = if disposable {
             (None, save::Storage::open(true)?)
@@ -219,7 +223,15 @@ impl Native {
         };
         #[cfg(not(feature = "steam"))]
         let mut storage = save::Storage::open(disposable)?;
-        let c = storage.enter(shift_seed(), practice);
+        let mut c = storage.enter(shift_seed(), practice);
+        if song_run {
+            c.song_run = true;
+            if practice {
+                c.home();
+            } else {
+                c.action("skip");
+            }
+        }
         let game = Self::with_devices(c, storage, audio::Audio::new(), Gilrs::new().ok());
         #[cfg(feature = "steam")]
         let game = Self { steam, ..game };
@@ -270,6 +282,7 @@ impl Native {
             scroll: 0.,
             last: Instant::now(),
             carry: 0.,
+            playhead: tempo::Playhead::default(),
             focused: true,
             suspended: false,
         }
@@ -294,6 +307,10 @@ impl Native {
     fn load_bay(&mut self) {
         self.release();
         self.sim = self.c.bay.as_ref().map(sim::Sim::for_bay);
+        self.playhead = tempo::Playhead::default();
+        if self.c.bay.as_ref().is_some_and(|b| b.level.song_ticks > 0) {
+            self.audio.start_take();
+        }
         self.loft = 1.;
         // Hold the school preset across both phases of the physics clock
         // until the player moves the target or switches to manual aim.
@@ -787,11 +804,20 @@ impl Native {
             self.release();
         }
         self.sync(d);
+        let was_playing = self.c.menu.is_none();
         let now = Instant::now();
         let elapsed = (now - self.last).as_secs_f64().min(0.1);
         self.last = now;
         if self.focused && self.error.is_none() && self.c.menu.is_none() && self.sim.is_some() {
-            self.carry += elapsed;
+            self.carry += if let Some(b) = self.c.bay.as_ref().filter(|b| b.level.song_ticks > 0) {
+                self.playhead.advance(
+                    elapsed,
+                    self.audio.song_position(b.track),
+                    f64::from(b.level.song_ticks) / 120.,
+                )
+            } else {
+                elapsed
+            };
             while self.carry >= STEP {
                 self.movement();
                 tick(&mut self.c, self.sim.as_mut().unwrap(), &mut self.events);
@@ -818,8 +844,12 @@ impl Native {
             m.pad = self.c.pad_style;
         }
         scene.focus = self.c.focus;
-        if self.c.settings.fx && self.events.iter().any(|e| matches!(e, Event::Clear { .. })) {
-            self.clear_until = self.view.time + 1.05;
+        const SWEEP: f32 = 1.05;
+        if self.c.settings.fx
+            && ((was_playing && scene.song_run && scene.won)
+                || self.events.iter().any(|e| matches!(e, Event::Clear { .. })))
+        {
+            self.clear_until = self.view.time + SWEEP;
         }
         let end_sweep = self.showing_clear();
         let overlay = self.overlay_active();
@@ -835,6 +865,9 @@ impl Native {
         self.audio.route(&scene, v);
         v.beat = self.audio.update(v.paused, false, &self.events);
         if end_sweep {
+            if scene.song_run {
+                scene.finish_age = Some((v.time + SWEEP - self.clear_until).max(0.));
+            }
             scene.menu = None;
             scene.over = false;
             scene.guide.clear();
@@ -1351,6 +1384,7 @@ mod tests {
         let mut next = policy % 8 * 13;
         let mut rng = rules::Random(policy as u32);
         let mut shot = 0;
+        let mut first = None;
         for step in 0..120 * 250 {
             if step >= next && sim.ready() {
                 let scene = sim.scene();
@@ -1385,7 +1419,27 @@ mod tests {
             }
             tick(c, &mut sim, &mut events);
             events.clear();
+            if sim.banked() && first.is_none() {
+                first = Some(step + 1);
+            }
             if sim.finished() {
+                if c.song_run {
+                    let run = c.run.as_ref().unwrap();
+                    let l = &c.bay.as_ref().unwrap().level;
+                    eprintln!(
+                        "song {} tier {} quota {} first {:?} end {} expected {} won {}",
+                        l.id,
+                        run.mark,
+                        l.target_score,
+                        first,
+                        step + 1,
+                        l.song_ticks,
+                        sim.report().won
+                    );
+                    if sim.report().won {
+                        assert_eq!(step + 1, l.song_ticks as usize);
+                    }
+                }
                 return;
             }
         }
@@ -1394,8 +1448,17 @@ mod tests {
     #[test]
     #[ignore = "plays a full native Deep Run using visible pile heights"]
     fn physical_deep_run() {
+        replay(false);
+    }
+    #[test]
+    #[ignore = "plays all ten native tracks at the scaled quotas"]
+    fn physical_song_run() {
+        replay(true);
+    }
+    fn replay(song_run: bool) {
         let mut storage = save::Storage::open(true).unwrap();
         let mut c = storage.enter(140, false);
+        c.song_run = song_run;
         select(&mut c, "play");
         select(&mut c, "skip");
         select(&mut c, "run:deep");
@@ -1403,7 +1466,13 @@ mod tests {
             assert_eq!(c.run.unwrap().bay, bay);
             // Fixed replay, one attempt per bay. Entries select the first
             // launch time, rotations and target jitter for the pile reader.
-            fly(&mut c, [20, 9, 9, 16, 12, 3, 1, 5, 4, 8][bay as usize - 1]);
+            let policies = if song_run {
+                // The new settlement point changes carry into bays 3 and 8.
+                [20, 9, 16, 16, 12, 3, 1, 1, 4, 8]
+            } else {
+                [20, 9, 9, 16, 12, 3, 1, 5, 4, 8]
+            };
+            fly(&mut c, policies[bay as usize - 1]);
             storage.flush(&mut c).unwrap();
             eprintln!("bay {bay} {:?}", c.report);
             assert!(c.report.unwrap().won);

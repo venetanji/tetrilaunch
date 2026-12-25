@@ -1112,10 +1112,14 @@ impl Sim {
         }
         // Only the first contact outside a shipment earns an impact.
         let mut flying = |group: &[RigidBodyHandle]| {
+            // A blast can remove just one corner in flight. Keep tracking
+            // the surviving cells until they land or the last one is gone.
+            let mut airborne = false;
             for h in group {
                 let Some(b) = self.bodies.get(*h) else {
-                    return false;
+                    continue;
                 };
+                airborne = true;
                 let c = b.colliders()[0];
                 for pair in self.narrow.contact_pairs_with(c) {
                     if !pair.has_any_active_contact {
@@ -1138,7 +1142,7 @@ impl Sim {
                     return false;
                 }
             }
-            true
+            airborne
         };
         self.in_flight.retain(|group| flying(group));
         if let Some(l) = &mut self.live {
@@ -1207,7 +1211,7 @@ impl Sim {
         if !was_ready && self.ready() {
             events.push(Event::Sound(Cue::ReloadReady));
         }
-        if !self.over && (1..=20 * 120).contains(&self.remaining) {
+        if !self.over && !self.banked() && (1..=20 * 120).contains(&self.remaining) {
             let interval = if self.remaining <= 10 * 120 { 60 } else { 120 };
             if self.remaining.is_multiple_of(interval) {
                 events.push(Event::Sound(Cue::TimeLow));
@@ -1224,15 +1228,37 @@ impl Sim {
     }
 
     fn campaign_finished(&mut self, events: &mut Vec<Event>) -> bool {
-        if self.objective_met() && self.quota_since.is_none() {
+        let timed_song = self.live.as_ref().is_some_and(|l| l.level.song_ticks > 0);
+        if self.objective_met() && self.quota_since.is_none() && !self.banked() {
             if let Some(l) = &mut self.live {
                 l.stats.full_chain = l.crushes > 0
                     && self.chain == l.crushes
                     && self.lost == 0
                     && !l.stats.congested;
             }
-            self.quota_since = Some(self.elapsed);
-            events.push(Event::Sound(Cue::Settle));
+            if timed_song {
+                let report = self.report();
+                self.live.as_mut().unwrap().bank = Some(report);
+                self.broke_since = None;
+            } else {
+                self.quota_since = Some(self.elapsed);
+                events.push(Event::Sound(Cue::Settle));
+            }
+        }
+        if timed_song {
+            // Evaluate the last press before closing the bay. The track
+            // replaces both early settlement and the overtime window.
+            if self.remaining == 0 {
+                if self.banked() {
+                    self.quota_since = Some(self.elapsed);
+                } else {
+                    events.push(Event::Sound(Cue::TimeUp));
+                }
+                return true;
+            }
+            if self.banked() {
+                return false;
+            }
         }
         if let Some(start) = self.quota_since {
             return self.elapsed - start > 4 * 120

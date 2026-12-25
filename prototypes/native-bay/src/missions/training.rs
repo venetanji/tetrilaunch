@@ -1,5 +1,5 @@
 use super::{
-    catalogue::{CHAPTERS, DRILLS, LESSONS, TOPICS},
+    catalogue::{Topic, CHAPTERS, DRILLS, LESSONS, TOPICS},
     leave,
 };
 use crate::{
@@ -271,9 +271,38 @@ fn guide(c: &mut Career, paused: bool) {
     c.show(m);
 }
 
+fn guide_text(c: &Career, topic: &Topic) -> (&'static str, &'static str) {
+    match (c.song_run, topic.id) {
+        (true, "funds") => (
+            "In Bay 1, each launch costs ${cost}. Reach ${quota} to bank the win.",
+            "Each launch spends funds and each row earns them back. The quota scales with the length of the song. Your rig and carry give you a head start without raising the target.",
+        ),
+        (true, "clock") => (
+            "One song per bay. The Bay 1 clock starts at {clock}s. Contracts stay untimed.",
+            "Reach the quota by the last beat. There is no overtime, so leave time for the press to pay out. Once you reach the target, keep playing for 100 points per extra row. Your win, carry and scrap are safe.",
+        ),
+        (true, "axis-time") => (
+            "Shift Cut raises the quota in every remaining bay. The song length stays the same.",
+            "Each cut raises the rate you need to earn. Check the next target in the draft before you choose. Loader Magazine gives you more launches per song.",
+        ),
+        (true, "deeprun") => (
+            "Ten bays, ten songs. Reach each quota by the last beat.",
+            "Each song sets the clock for its bay. Reach the target to secure your win and play the rest of the song for bonus points. Choose hazards between bays and spend scrap on mounted systems after bays 3, 6 and 9.",
+        ),
+        _ => (topic.summary, topic.body),
+    }
+}
+
 fn prices(c: &Career, text: &str) -> String {
-    let tier = c.profile.tier();
-    let l = base_level(tier, 1);
+    let l = if c.song_run {
+        let tier = c.run.map_or(c.tier, |r| r.mark);
+        let mut run = Run::new(0, tier, c.profile.mounted(), 0);
+        run.song_run = true;
+        level_for_run(&run)
+    } else {
+        base_level(c.profile.tier(), 1)
+    };
+    let tier = l.mark;
     let step = usize::from(tier - 1) / 2;
     text.replace("{funds}", &l.starting_funds.to_string())
         .replace("{cost}", &l.launch_cost.to_string())
@@ -297,20 +326,22 @@ fn chapter(c: &mut Career, i: usize) {
             "mission:guide"
         });
     for (j, t) in TOPICS.iter().enumerate().filter(|(_, t)| t.chapter == i) {
+        let (summary, _) = guide_text(c, t);
         m.items
-            .push(Choice::new(t.name, format!("mission:topic:{j}")).detail(prices(c, t.summary)));
+            .push(Choice::new(t.name, format!("mission:topic:{j}")).detail(prices(c, summary)));
     }
     c.show(m);
 }
 
 fn topic(c: &mut Career, i: usize) {
     let Some(t) = TOPICS.get(i) else { return };
+    let (summary, body) = guide_text(c, t);
     let back = format!("mission:chapter:{}", t.chapter);
     let mut m = Menu::new(t.name)
         .subtitle(format!("{}    Tier {}", CHAPTERS[t.chapter].0, t.tier))
-        .info(prices(c, t.summary))
+        .info(prices(c, summary))
         .back(&back);
-    let body = prices(c, t.body);
+    let body = prices(c, body);
     if !c.missions.guide_paused {
         if let Some(d) = DRILLS.iter().find(|d| d.0 == t.id) {
             let locked = t.tier > c.profile.tier();

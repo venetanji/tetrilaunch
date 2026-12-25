@@ -59,6 +59,12 @@ The three contract slots use Chill Beginning, 2 Chill and Threes. The menu uses 
 
 The square is a CRT television. The other shapes are a keyboard (I), hammer (T), chaise (J), crawler (L), duct (S) and engine (Z).
 
+## Local full-song playtest
+
+Run `./target/release/tetrilaunch-bay --song-run --seed 140` to start at the Tier 1 elevator with a disposable pilot. Add `--practice` to select any bay or tier. This mode does not touch saved pilots or Steam. Launch without `--song-run` to compare the original clock.
+
+Each bay uses the full track. The target keeps the old required net funds per second after hazards, relative to eight launches and a stock Reactor. Shift Cut raises that rate. Upgrades and carry still give you a head start. Hit quota by the last beat to bank the win, carry, scrap and remaining charges. Each extra row contributes 100 points. The last press must pay out before the track closes. A top-out or bankruptcy can still end an attempt early before you've qualified. Flight School, drills and Contracts keep their own rules.
+
 ## Practice and verification
 
 Use `--practice` for a disposable setup starting at Tier 5. Use **Belt** to select a material or try the dealt mix. `--no-save` runs the normal career entirely in memory. `--seed 140` fixes the opening seed. The original four-bay prototype is available only through the explicit `--reference-refit` comparison switch.

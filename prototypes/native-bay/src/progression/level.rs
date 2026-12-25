@@ -91,6 +91,7 @@ const BELT: [usize; 6] = [4, 3, 1, 2, 5, 6];
 const MATERIALS: [usize; 6] = [3, 1, 4, 2, 5, 6];
 const BELT_CAP: f64 = 1.0 / 3.0;
 const GUST: f32 = 0.015;
+const REACTOR_FUNDS: i32 = 60;
 
 fn economy(level: &mut Level, rung: u8) {
     let n = i32::from(rung) - 1;
@@ -148,7 +149,7 @@ pub fn apply_upgrades(l: &mut Level, rig: [u8; 10]) {
             .round()
             .max(120.) as u32;
     }
-    l.starting_funds += 60 * i32::from(reactor);
+    l.starting_funds += REACTOR_FUNDS * i32::from(reactor);
     l.score_per_line += 15 * i32::from(reactor);
     l.bond_breaker_charges += bonds;
     if bonds >= 2 {
@@ -352,6 +353,9 @@ pub fn level_for_run(run: &Run) -> Level {
         l.scrap_per_line = 1;
         l.scrap_per_bay = 5;
     }
+    // Price the shift against the eight base launches plus Reactor I.
+    // Extra reactor funds and carry remain a head start for the player.
+    let stock_funds = l.starting_funds + REACTOR_FUNDS;
     apply_upgrades(&mut l, run.tiers);
     ratchets(&mut l, run.hazards);
     if run.bay == 10 {
@@ -362,6 +366,16 @@ pub fn level_for_run(run: &Run) -> Level {
     if let Some(ids) = run.skydeck {
         let count = usize::from((run.bay - 1) / 3);
         apply_clauses(&mut l, &ids[..count]);
+    }
+    if run.song_run {
+        // Preserve the net earning rate after Shift Cuts and Final Inspection.
+        // Only the displayed seconds round up. The quota uses the exact ticks.
+        let ticks = crate::tempo::ticks(l.id);
+        let net = f64::from(l.target_score - stock_funds);
+        let shift = f64::from(l.time_limit_sec * 120);
+        l.target_score = stock_funds + (net * f64::from(ticks) / shift).round() as i32;
+        l.song_ticks = ticks;
+        l.time_limit_sec = ticks.div_ceil(120);
     }
     if run.bay > 1 {
         l.starting_funds += run.carry

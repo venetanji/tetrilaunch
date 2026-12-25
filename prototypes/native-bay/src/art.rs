@@ -367,6 +367,9 @@ impl Art {
             for &(start, event, angle) in &self.bursts {
                 b.burst(event, view.time - start, angle);
             }
+            if let Some(age) = scene.finish_age.filter(|_| view.fx) {
+                b.finish_sweep(scene.press_x, scene.press_top, age);
+            }
             b.plant(scene, view.fx, view.beat);
             if let Some(h) = &scene.hud {
                 b.instruments(scene, h, view, &mut self.counters);

@@ -3,7 +3,9 @@ use super::*;
 impl Sim {
     pub(super) fn launch_payload(&mut self, p: Vector<f32>, v: Vector<f32>) {
         if let Some(t) = self.tier(self.load()) {
-            if self.remaining != u32::MAX {
+            if self.remaining != u32::MAX
+                && self.live.as_ref().is_none_or(|l| l.level.song_ticks == 0)
+            {
                 self.remaining = self.remaining.saturating_sub(t.clock_sec * 120).max(1);
             }
         }

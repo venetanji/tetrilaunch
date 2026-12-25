@@ -118,8 +118,9 @@ impl Setup {
             self.hazards[id] = previous[id];
         }
     }
-    fn run(self) -> Run {
+    fn run(self, song_run: bool) -> Run {
         let mut r = Run::new(self.seed, self.tier, self.rig, 0);
+        r.song_run = song_run;
         r.bay = self.bay;
         r.sandbox = true;
         r.material = BELT[self.material].0;
@@ -144,7 +145,7 @@ fn sandbox(c: &mut Career) {
     let s = c.missions.setup;
     let target = TARGETS.iter().find(|v| v.0 == s.target).unwrap().1;
     let detail = if s.target == Target::Bay {
-        let l = level_for_run(&s.run());
+        let l = level_for_run(&s.run(c.song_run));
         format!(
             "{}    ${} start    ${} per shot    ${} target    {} s    {} cells per row",
             l.name,
@@ -286,7 +287,11 @@ fn options(c: &mut Career, key: &str) {
                         format!("{}    {}", HAZARDS[i], s.hazards[i]),
                         format!("mission:axis:{i}"),
                     )
-                    .detail("Select to cycle this hazard from 0 to 3 notches.")
+                    .detail(if c.song_run && i == 2 {
+                        "Raise the quota while keeping the full song. Select to cycle from 0 to 3 notches."
+                    } else {
+                        "Select to cycle this hazard from 0 to 3 notches."
+                    })
                 })
                 .collect(),
         ),
@@ -294,8 +299,17 @@ fn options(c: &mut Career, key: &str) {
             let mut items =
                 vec![Choice::new("No clause", "mission:no-final").selected(s.inspection.is_none())];
             items.extend(s.finals().map(|i| {
-                Choice::new(FINALS[i], format!("mission:set-final:{i}"))
-                    .selected(s.inspection == Some(i))
+                let choice = Choice::new(FINALS[i], format!("mission:set-final:{i}"))
+                    .selected(s.inspection == Some(i));
+                if c.song_run {
+                    let mut run = s.run(true);
+                    run.bay = 10;
+                    run.inspection = Some(i);
+                    let l = level_for_run(&run);
+                    choice.detail(format!("Bay 10    ${} target    {} s", l.target_score, l.time_limit_sec))
+                } else {
+                    choice
+                }
             }));
             ("Final", items)
         }
@@ -336,7 +350,7 @@ pub(super) fn action(c: &mut Career, key: &str, arg: &str) -> bool {
         "launch" => {
             let setup = *s;
             if setup.target == Target::Bay {
-                play_run(c, setup.run())
+                play_run(c, setup.run(c.song_run))
             } else {
                 launch_ticket(c, setup.contract())
             }

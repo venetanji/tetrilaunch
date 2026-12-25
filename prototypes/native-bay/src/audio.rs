@@ -214,6 +214,7 @@ struct Voice {
 struct Effects {
     voices: Vec<Voice>,
     active: Vec<usize>,
+    rate: u32,
 }
 
 impl Effects {
@@ -230,12 +231,12 @@ impl Effects {
             (Cue::LineClear, fx!("lineClear"), 1., 1.),
             (Cue::Excellent, fx!("excellentClear"), 0.55, 1.),
             (Cue::Settle, fx!("settleStart"), 1., 1.),
-            (Cue::Impact, fx!("impact"), 0.73, 1.),
+            (Cue::Impact, fx!("impact"), 0.29, 1.),
             (Cue::Explosion, fx!("explosion"), 1., 1.),
             (Cue::BondBreak, fx!("bondBreak"), 1., 1.),
             (Cue::BombArm, fx!("bombArm"), 1., 1.),
             (Cue::BombDisarm, fx!("bombArm"), 1., 0.85),
-            (Cue::ReloadReady, fx!("reloadReady"), 0.5, 1.),
+            (Cue::ReloadReady, fx!("reloadReady"), 0.33, 1.),
             (Cue::PressStroke, fx!("compactorStroke"), 0.3, 1.),
             (Cue::PressHit, fx!("compactorImpact"), 0.5, 1.),
             (Cue::PieceLost, fx!("pieceLost"), 1., 1.),
@@ -253,9 +254,32 @@ impl Effects {
             let clip = Clip::decode(bytes)?;
             let adjusted_rate = (rate as f64 / pitch).round() as u32;
             let frames = (clip.0.len() as u64 * adjusted_rate as u64).div_ceil(44100);
-            let samples = (0..frames)
+            let mut samples: Vec<f32> = (0..frames)
                 .map(|i| clip.sample(i, adjusted_rate)[0] * gain)
                 .collect();
+            if cue == Cue::ReloadReady {
+                // Hold just the chirp for 45 ms. A floor hit often follows
+                // readiness by one physics tick and should get the attack.
+                let lead = (rate * 45 / 1000) as usize;
+                samples.resize(samples.len() + lead, 0.);
+                samples.rotate_right(lead);
+            }
+            if cue == Cue::Impact {
+                // The original is almost entirely sub-bass. Bake a short
+                // wood/metal transient into the same voice at device rate.
+                // Never decode or allocate in the playback callback.
+                let body = Clip::decode(fx!("crate"))?;
+                let edge = Clip::decode(fx!("compactorImpact"))?;
+                let edge_rate = (rate as f64 * 1.31).round() as u32;
+                let body_rate = (rate as f64 * 0.86).round() as u32;
+                for (i, sample) in samples.iter_mut().enumerate() {
+                    let t = i as f32 / rate as f32;
+                    let knock = body.sample(i as u64, body_rate)[0];
+                    let attack = edge.sample(i as u64, edge_rate)[0];
+                    *sample = (*sample + 0.94 * knock + 0.66 * attack * (-25. * t).exp())
+                        * (2. - 6. * t).clamp(0., 1.);
+                }
+            }
             voices.push(Voice {
                 cue,
                 samples,
@@ -265,12 +289,28 @@ impl Effects {
         Ok(Self {
             voices,
             active: Vec::with_capacity(bank.len()),
+            rate,
         })
     }
 
     // Each cue owns one voice. Different cues overlap, while a cluster of
     // lost cubes plays one complete sound instead of restarting every tick.
-    fn trigger(&mut self, cues: u32) {
+    fn trigger(&mut self, mut cues: u32) {
+        // A collision takes precedence over the readiness chirp. Keep
+        // the original 60 ms impact debounce across audio callbacks.
+        if self.active.iter().any(|&i| {
+            self.voices[i].cue == Cue::Impact
+                && self.voices[i].cursor < (self.rate * 60 / 1000) as usize
+        }) {
+            cues &= !(Cue::Impact.bit() | Cue::ReloadReady.bit());
+        }
+        if cues & Cue::Impact.bit() != 0 {
+            cues &= !Cue::ReloadReady.bit();
+            self.active.retain(|&i| {
+                let voice = &self.voices[i];
+                voice.cue != Cue::ReloadReady || voice.cursor >= (self.rate * 45 / 1000) as usize
+            });
+        }
         for (i, voice) in self.voices.iter_mut().enumerate() {
             if cues & voice.cue.bit() == 0 {
                 continue;
@@ -341,13 +381,12 @@ impl Mixer {
                     let cursor = self.music.cursor;
                     if let Some(id) = self.music.playing() {
                         let last = shared.played.load(Relaxed);
-                        if last & 255 != id as u64 + 1 || self.audible > cursor {
+                        let tag = (u64::from(self.music.take()) << 8) | (id as u64 + 1);
+                        if last & 0xffff != tag || self.audible > cursor {
                             self.audible = 0;
                         }
                         self.audible = self.audible.max(cursor.saturating_sub(ahead));
-                        shared
-                            .played
-                            .store((self.audible << 8) | (id as u64 + 1), Relaxed);
+                        shared.played.store((self.audible << 16) | tag, Relaxed);
                     } else {
                         shared.played.store(0, Relaxed);
                     }
@@ -389,6 +428,7 @@ pub struct Audio {
     library: Arc<Library>,
     loader: Option<std::sync::mpsc::Sender<usize>>,
     score: Option<Score>,
+    take: u8,
     transport: Arc<Transport>,
 }
 impl Audio {
@@ -432,16 +472,35 @@ impl Audio {
             library,
             loader,
             score: None,
+            take: 0,
             transport,
         })
     }
 
+    pub fn start_take(&mut self) {
+        self.take = self.take.wrapping_add(1).max(1);
+    }
+    pub fn song_position(&self, track: usize) -> Option<f64> {
+        if self.stream.is_none() || self.transport.failed.load(Relaxed) {
+            return None;
+        }
+        let stamp = self.transport.played.load(Relaxed);
+        let tag = (u64::from(self.take) << 8) | (track as u64 + 1);
+        Some(if stamp & 0xffff == tag {
+            (stamp >> 16) as f64 / f64::from(self.rate)
+        } else {
+            0.
+        })
+    }
     pub fn settings(&self, music: bool, sound: bool) {
         self.transport.silence_music.store(!music, Relaxed);
         self.transport.silence_fx.store(!sound, Relaxed);
     }
     pub fn route(&mut self, scene: &crate::model::Scene, view: &crate::model::View) {
-        let score = Score::for_scene(scene, view);
+        let mut score = Score::for_scene(scene, view);
+        if scene.song_run {
+            score.take = self.take;
+        }
         if self.score == Some(score) {
             return;
         }
@@ -485,7 +544,7 @@ impl Audio {
         self.library.clocks[id]
             .get()
             .map_or_else(Beat::default, |(clock, length)| {
-                clock.read(id, Some(stamp >> 8), self.rate, *length)
+                clock.read(id, Some(stamp >> 16), self.rate, *length)
             })
     }
 }
@@ -503,7 +562,7 @@ mod tests {
             .all(|v| v.samples.iter().any(|x| x.abs() > 0.1)));
         effects.trigger(bits);
         effects.trigger(bits);
-        assert_eq!(effects.active.len(), effects.voices.len());
+        assert_eq!(effects.active.len(), effects.voices.len() - 1);
         let duration = effects
             .voices
             .iter()
@@ -511,11 +570,60 @@ mod tests {
             .max()
             .unwrap();
         for i in 0..duration {
-            let expected: f32 = effects.voices.iter().filter_map(|v| v.samples.get(i)).sum();
+            let expected: f32 = effects
+                .voices
+                .iter()
+                .filter(|v| v.cue != Cue::ReloadReady)
+                .filter_map(|v| v.samples.get(i))
+                .sum();
             assert_eq!(effects.sample(), expected);
         }
         assert!(effects.active.is_empty());
         assert_eq!(effects.sample(), 0.);
+    }
+    #[test]
+    fn floor_hit_one_tick_after_reload_is_a_clean_impact() {
+        let mut effects = Effects::load(48000).unwrap();
+        effects.trigger(Cue::ReloadReady.bit());
+        for _ in 0..400 {
+            assert_eq!(effects.sample(), 0.);
+        }
+        effects.trigger(Cue::Impact.bit());
+        assert_eq!(effects.active.len(), 1);
+        assert_eq!(effects.voices[effects.active[0]].cue, Cue::Impact);
+        // A second contact within 60 ms should not restart the first.
+        for _ in 0..800 {
+            effects.sample();
+        }
+        effects.trigger(Cue::Impact.bit() | Cue::ReloadReady.bit());
+        assert_eq!(effects.active.len(), 1);
+        let voice = &effects.voices[effects.active[0]];
+        assert_eq!(voice.cursor, 800);
+        // Estimate the attack still audible on a bass-limited speaker.
+        let high_pass = |samples: &[f32]| {
+            let mut low = 0.;
+            samples
+                .iter()
+                .take(4800)
+                .map(|&v| {
+                    low += 0.032 * (v - low);
+                    (v - low).powi(2)
+                })
+                .sum::<f32>()
+        };
+        let old = Clip::decode(include_bytes!("../../../app/public/audio/fx/impact.mp3")).unwrap();
+        let original: Vec<_> = (0..4800).map(|i| old.sample(i, 48000)[0] * 0.73).collect();
+        let db = 10. * (high_pass(&voice.samples) / high_pass(&original)).log10();
+        eprintln!(
+            "Impact attack above 250 Hz (first-order filter): {db:.1} dB relative to old cue"
+        );
+        assert!(db > 6.);
+        assert!(voice.samples.iter().all(|s| s.abs() < 1.));
+        while !effects.active.is_empty() {
+            effects.sample();
+        }
+        effects.trigger(Cue::ReloadReady.bit());
+        assert!((0..10000).any(|_| effects.sample().abs() > 0.1));
     }
     #[test]
     fn clear_blast_and_impact_have_distinct_overlapping_cues() {

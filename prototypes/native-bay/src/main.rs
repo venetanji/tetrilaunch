@@ -15,6 +15,7 @@ mod session;
 mod sim;
 #[cfg(feature = "steam")]
 mod steam;
+mod tempo;
 
 use model::*;
 use session::{Action, Phase, Session};

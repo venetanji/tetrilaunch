@@ -6,6 +6,7 @@ pub(super) struct Live {
     pub level: Level,
     pub belt: MaterialBelt,
     pub stats: Report,
+    pub bank: Option<Report>,
     pub auto: bool,
     pub auto_rng: Random,
     pub next_auto: u32,
@@ -70,7 +71,9 @@ impl Sim {
             finish: belt.draw(),
             bag: Some(bag),
             weather,
-            remaining: if cfg.seconds == 0 {
+            remaining: if l.song_ticks != 0 {
+                l.song_ticks
+            } else if cfg.seconds == 0 {
                 u32::MAX
             } else {
                 cfg.seconds * 120
@@ -85,6 +88,7 @@ impl Sim {
             },
             live: Some(Live {
                 level: l.clone(),
+                bank: None,
                 belt,
                 stats: Report {
                     charges: [0, 0, l.thaw_charges],
@@ -137,6 +141,9 @@ impl Sim {
         self.weather.average as f32
     }
 
+    pub fn banked(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.bank.is_some())
+    }
     pub fn report(&self) -> Report {
         let mut result = self.live.as_ref().map_or_else(Report::default, |l| l.stats);
         result.won = self.over && self.quota_since.is_some();
@@ -145,6 +152,16 @@ impl Sim {
         result.charges[..2].copy_from_slice(&self.charges);
         result.shots = self.launches;
         result.lost = self.lost;
+        if let Some(bank) = self.live.as_ref().and_then(|l| l.bank) {
+            // Keep the real number of rows for the leaderboard, but never
+            // convert bonus play to more scrap, carry, charges or unlocks.
+            result.bonus_lines = result.lines - bank.lines;
+            result.funds = bank.funds;
+            result.scrap = bank.scrap;
+            result.charges = bank.charges;
+            result.congested = bank.congested;
+            result.full_chain = bank.full_chain;
+        }
         result
     }
 
@@ -294,9 +311,11 @@ impl Sim {
         if !scene.timed {
             scene.seconds = 0;
         }
-        scene.scrap = l.stats.scrap;
+        scene.song_run = level.song_ticks > 0;
+        scene.banked = l.bank.is_some();
+        scene.scrap = l.bank.unwrap_or(l.stats).scrap;
         (scene.objective_current, scene.objective_goal) = self.task();
-        scene.objective_met = self.objective_met();
+        scene.objective_met = scene.banked || self.objective_met();
         if matches!(level.lesson_goal, Some(LessonGoal::TimedStreak { .. })) {
             scene.chain = l.timed
         }
@@ -310,6 +329,8 @@ impl Sim {
             scene.hint = "SETTLING".into();
         } else if self.armed {
             scene.hint = "DEMOLITION ARMED".into();
+        } else if let Some(bank) = l.bank {
+            scene.hint = format!("BONUS    +{} PTS", (self.lines - bank.lines) * 100);
         } else if l.auto {
             scene.hint = "AUTOLOADER".into();
         } else if scene

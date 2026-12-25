@@ -24,6 +24,7 @@ pub struct Run {
     pub inspection: Option<usize>,
     pub skydeck: Option<[usize; 3]>,
     pub sandbox: bool,
+    pub song_run: bool,
     pub material: Option<u8>,
     pub scrap: i32,
     pub scrap_earned: i32,
@@ -198,7 +199,8 @@ pub fn deep_run(c: &mut Career) {
     let seed = c.seed();
     play_run(c, Run::new(seed, c.tier, c.profile.mounted(), scrap));
 }
-pub fn play_run(c: &mut Career, run: Run) {
+pub fn play_run(c: &mut Career, mut run: Run) {
+    run.song_run = c.song_run;
     if !(1..=10).contains(&run.bay)
         || !(1..=10).contains(&run.mark)
         || (run.ladder() && (run.mark > c.profile.tier() || c.profile.licence < 10))
@@ -305,10 +307,16 @@ fn receipt(c: &mut Career, run: Run, r: Report) {
     } else {
         "Hazard draft"
     };
-    let detail = format!(
+    let mut detail = format!(
         "Carry ${} into bay {}. Scrap balance {}. {} shots, {} lost cells.",
         run.carry, run.bay, run.scrap, r.shots, r.lost
     );
+    if run.song_run {
+        detail.push_str(&format!(
+            " Bonus after quota +{} points.",
+            100 * r.bonus_lines
+        ));
+    }
     c.show(
         Menu::new("Bay cleared")
             .subtitle(heading)
@@ -575,13 +583,26 @@ fn draft(c: &mut Career, run: Run) {
     for i in run.hand() {
         let n = picks.iter().filter(|&&p| p == i).count();
         let (name, mut detail) = if inspection {
-            (FINALS[i], FINAL_DETAIL[i].into())
+            let detail = if run.song_run && i == 0 {
+                let target = level_for_run(&run.project(&[i])).target_score;
+                format!("Raise the final quota to ${target}.")
+            } else {
+                FINAL_DETAIL[i].into()
+            };
+            (FINALS[i], detail)
         } else {
             (
                 HAZARDS[i],
                 format!(
                     "{}   Existing notches {}.",
-                    HAZARD_DETAIL[i], run.hazards[i]
+                    if run.song_run && i == 0 {
+                        "Raise every remaining quota in proportion to the song length."
+                    } else if run.song_run && i == 2 {
+                        "Raise the required earning rate. Every song still plays in full."
+                    } else {
+                        HAZARD_DETAIL[i]
+                    },
+                    run.hazards[i]
                 ),
             )
         };

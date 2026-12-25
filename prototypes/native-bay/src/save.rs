@@ -222,8 +222,10 @@ impl Storage {
         if c.switch.is_some() {
             // The active controller belongs to the session, outside pilot data.
             let pad_style = c.pad_style;
+            let song_run = c.song_run;
             *c = self.enter(c.seed_word, c.practice);
             c.pad_style = pad_style;
+            c.song_run = song_run;
         }
         Ok(())
     }

@@ -115,6 +115,31 @@ impl Batch {
         }
     }
 
+    // Sweep light from the actual press face across the stack. This is
+    // presentation only, with no extra physical crush or payout.
+    pub(super) fn finish_sweep(&mut self, face: f32, top: f32, age: f32) {
+        let travel = (age / 0.66).clamp(0., 1.);
+        let x = face + (1280. - face) * travel * (2. - travel);
+        let mid = (720. + top) * 0.5;
+        let strength = 1. - ease((age - 0.53) / 0.5);
+        if strength <= 0. {
+            return;
+        }
+        self.light([x, mid, 138., 720. - top], COOL, 0.54 * strength);
+        self.shape([x, mid, 4., 720. - top], WHITE, 0.).color[3] = (230. * strength) as u8;
+        for row in 0..9 {
+            let y = top + (720. - top) * (row as f32 + 0.5) / 9.;
+            let t = (age - 0.048 * row as f32).max(0.);
+            let ink = if row % 2 == 0 { GOLD } else { COOL };
+            self.light([x, y, 62., 42.], ink, strength * 0.84);
+            for j in 0..4 {
+                let dx = t * (62. + 54. * j as f32);
+                let dy = t * (310. * t - 45. * (j + 1) as f32);
+                let a = [x - dx, y + dy];
+                self.rod(a, [a[0] - 6. * strength, a[1] + 2.], 3. * strength, ink);
+            }
+        }
+    }
     pub(super) fn row_clear(&mut self, y: f32, slots: usize, pay: i32, grade: &str, age: f32) {
         let ink = match grade {
             "EXCELLENT" => GOLD,
@@ -253,6 +278,16 @@ impl Batch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn final_sweep_starts_on_the_press_face_and_expires_before_the_receipt() {
+        let mut b = Batch::default();
+        b.finish_sweep(860., 360., 0.);
+        assert!(b.0.iter().any(|s| s.rect == [860., 540., 4., 360.]));
+        b.0.clear();
+        b.finish_sweep(860., 360., 1.05);
+        assert!(b.0.is_empty());
+    }
+
     #[test]
     fn unlock_flashes_only_stamped_windows_then_settles() {
         let mut b = Batch::default();
