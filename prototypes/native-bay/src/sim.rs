@@ -639,10 +639,13 @@ impl Sim {
         }
     }
     fn launch(&self) -> (Vector<f32>, Vector<f32>) {
-        let dir = vector![self.angle.cos(), self.angle.sin()];
+        self.launch_at(self.angle, self.power)
+    }
+    fn launch_at(&self, angle: f32, power: f32) -> (Vector<f32>, Vector<f32>) {
+        let dir = vector![angle.cos(), angle.sin()];
         (
             vector![PIVOT[0], PIVOT[1]] + dir * BARREL,
-            dir * self.speed() * (MIN + self.power * RANGE),
+            dir * self.speed() * (MIN + power * RANGE),
         )
     }
     pub fn toggle_bomb(&mut self) -> Option<Event> {
@@ -786,6 +789,12 @@ impl Sim {
         self.render_scene(1.)
     }
     pub fn render_scene(&self, alpha: f32) -> Scene {
+        self.frame_scene(alpha, None)
+    }
+    pub fn desktop_scene(&self, alpha: f32, target: Option<[f32; 2]>, loft: f32) -> Scene {
+        self.frame_scene(alpha, Some(self.display_guide(target, loft)))
+    }
+    fn frame_scene(&self, alpha: f32, display: Option<(Vec<[f32; 2]>, f32, f32)>) -> Scene {
         // Only presentation lags by a fraction of a tick. Never blend across
         // a recycled arena slot, a reset or the frozen end-of-run state.
         let pose = |h: RigidBodyHandle, b: &RigidBody| {
@@ -800,7 +809,11 @@ impl Sim {
             current
         };
         let mut guide;
-        if self.live.is_some() {
+        let mut angle = self.angle;
+        let mut power = self.power;
+        if let Some(projection) = display {
+            (guide, angle, power) = projection;
+        } else if self.live.is_some() {
             guide = self.live_guide();
         } else {
             guide = Vec::with_capacity(240 / DOT_INTERVAL);
@@ -942,8 +955,8 @@ impl Sim {
             slots: self
                 .slots_at(self.bodies[self.press].translation().x + self.press_width() * 0.5),
             guide,
-            angle: self.angle,
-            power: self.power,
+            angle,
+            power,
             lines: self.lines,
             ready: self.ready(),
             next: self.next,

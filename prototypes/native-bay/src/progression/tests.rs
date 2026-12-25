@@ -226,7 +226,6 @@ fn play_the_ladder_by_menu_through_all_ten_tier_claims() {
         assert_eq!(c.profile.loadout, STOCK);
         assert_eq!(c.profile.salvage, 60 * i32::from(tier));
         click(&mut c, "home");
-        click(&mut c, "run:tiers");
         click(&mut c, "run:claim");
         assert!(!c.profile.ready());
         assert_eq!(c.profile.mark, tier);

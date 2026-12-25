@@ -58,59 +58,6 @@ pub(super) fn recommend_workshop(p: &Profile) -> bool {
     recommended(p).is_some()
 }
 
-pub fn tiers(c: &mut Career) {
-    let p = &c.profile;
-    let run = if p.tier_run_done { "won" } else { "open" };
-    let info = if p.skydeck_open() {
-        "Skydeck is open. A new set of clauses arrives daily."
-    } else {
-        "Three different Contracts and one Deep Run win complete a tier. Earn all ten seals and finish Tier 10 to open Skydeck."
-    };
-    let mut menu = Menu::new("Tier lift")
-        .back("home")
-        .subtitle(format!(
-            "Tier {}   Contracts {}/3   Deep Run {run}   Seals {}/10",
-            p.tier(),
-            p.tier_contracts,
-            p.sealed_marks.len()
-        ))
-        .info(info);
-    if p.ready() {
-        menu.items.push(result_link(c));
-    }
-    for mark in 1..=10 {
-        let open = mark <= p.tier() && p.licence >= 10;
-        let sealed = p.sealed_marks.contains(&mark);
-        let status = if !open {
-            "Locked"
-        } else if sealed {
-            "Sealed"
-        } else if mark <= p.mark {
-            "Cleared"
-        } else {
-            "Open"
-        };
-        let info = if p.licence < 10 {
-            "Complete Flight School to open the ladder."
-        } else if !open {
-            "Complete both milestones on the active floor. Claim the next tier here."
-        } else if sealed {
-            "Your seal is permanent. Replay this tier with your current rig."
-        } else {
-            "Win all ten bays without a bay retry to seal this floor. Replaying a lower tier still earns its seal."
-        };
-        menu.items.push(
-            Choice::new(
-                format!("Tier {mark}   {status}"),
-                format!("run:tier:{mark}"),
-            )
-            .disabled(!open)
-            .selected(c.tier == mark)
-            .detail(info),
-        );
-    }
-    c.show(menu);
-}
 fn inventory(p: &Profile) -> String {
     format!(
         "Salvage {}   Rack {}/{}   Budget {}/{}",
@@ -313,7 +260,7 @@ fn buy(c: &mut Career, i: usize) {
 pub(super) fn action(c: &mut Career, verb: &str, i: usize) -> bool {
     match verb {
         "workshop" => workshop(c),
-        "tiers" => tiers(c),
+        "tiers" => c.home(),
         "claim" => {
             if c.profile.claim() {
                 c.tier = c.profile.tier();

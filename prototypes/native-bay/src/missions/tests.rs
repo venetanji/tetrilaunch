@@ -74,7 +74,6 @@ fn school_requires_first_upgrade_then_uses_it_in_the_real_exam() {
     assert_eq!(c.profile.licence, 10);
     assert_eq!(c.profile.runs, 0);
     choose(&mut c, "home");
-    choose(&mut c, "mission:contracts");
     choose(&mut c, "mission:ticket:0");
     win(&mut c);
     assert_eq!(c.profile.salvage, 15);
@@ -205,6 +204,7 @@ fn tier_s_inspection_and_hazards_only_follow_their_own_tier() {
     let mut c = Career::default();
     c.tier_s = true;
     c.home();
+    choose(&mut c, "floor:12");
     choose(&mut c, "mission:sandbox");
     choose(&mut c, "mission:target");
     choose(&mut c, "mission:set-target:3");
@@ -223,6 +223,7 @@ fn tier_s_inspection_and_hazards_only_follow_their_own_tier() {
     assert_eq!(run.hazards[10], 1);
     c.pause();
     choose(&mut c, "run:quit");
+    choose(&mut c, "floor:12");
     choose(&mut c, "mission:sandbox");
     choose(&mut c, "mission:tier");
     choose(&mut c, "mission:set-tier:2");

@@ -252,12 +252,18 @@ fn drill(id: &str) -> Option<Bay> {
 fn guide(c: &mut Career, paused: bool) {
     c.missions.guide_paused = paused;
     let mut m = Menu::new("Field guide")
-        .back(if paused { "pause" } else { "home" })
+        .back(if paused { "pause" } else { "front" })
         .info(if paused {
             "Return to the yard to launch a practice drill."
         } else {
             "Read any entry. Drills open as you reach the corresponding tier."
         });
+    if !paused {
+        m.items.push(
+            Choice::new("Flight School", "mission:school")
+                .detail("Practice launching, rotating and clearing rows."),
+        );
+    }
     for (i, &(name, detail)) in CHAPTERS.iter().enumerate() {
         m.items
             .push(Choice::new(name, format!("mission:chapter:{i}")).detail(detail));

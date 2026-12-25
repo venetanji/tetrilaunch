@@ -34,7 +34,7 @@ pub struct Ticket {
     pub tier: u8,
     pub detail: String,
     pub bay: Bay,
-    pattern: Option<Pattern>,
+    pub(super) pattern: Option<Pattern>,
 }
 
 impl Ticket {

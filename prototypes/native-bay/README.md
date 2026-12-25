@@ -1,6 +1,10 @@
 # Tetrilaunch · Dusk Terminal
 
-The native game runs entirely in Rust. The default entry point opens a local pilot in the yard. Take Flight School through the Final Exam or use **Enter the yard** for direct access to Tier 1. Flight School remains available afterwards. There is no browser, script engine, separate game server or Godot installation involved in play.
+The native game runs entirely in Rust. Choose **Play** to open the tier elevator. On a new pilot, **Start Flight School** launches the first lesson and **Skip and Play** opens Tier 1. Return to school from **How to Play** or the **LS** floor. Switch pilots under **Settings**.
+
+On the elevator screen, press left from **Start New Run** to focus the selected floor. Move up or down and confirm to ride the lift. Each floor shows the run seal and three contract stamps. Select a contract card to play it or open **Workshop** to spend salvage.
+
+Use `--fullscreen` or press **F11** for borderless fullscreen. The window starts at 1280 × 720. The GPU draws directly at the physical window resolution, including 1920 × 1080 and 3840 × 2160. The 16∶9 playfield stays centered on other aspect ratios. Controls and physics share the same 1280 × 720 coordinate system at every size.
 
 ## Playing a career
 

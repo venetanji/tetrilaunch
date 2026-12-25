@@ -23,8 +23,19 @@ pub fn hit(m: &Menu, focus: usize, x: f32, y: f32) -> Option<Hit> {
             .position(|&[u, v, w, h]| (x - u).abs() <= w / 2. && (y - v).abs() <= h / 2.)
             .map(Hit::Row);
     }
-    if m.title == "Tetrilaunch" && (x - 1099.).hypot(y - 94.) <= 26. {
+    if matches!(m.layout, crate::campaign::Layout::Tower(_)) && (x - 276.).hypot(y - 75.) <= 17. {
         return Some(Hit::Beacon);
+    }
+    if !matches!(m.layout, crate::campaign::Layout::List) {
+        return m
+            .items
+            .iter()
+            .position(|c| {
+                c.bounds.is_some_and(|[a, b, w, h]| {
+                    (a - x).abs() <= w * 0.5 && (b - y).abs() <= h * 0.5
+                })
+            })
+            .map(Hit::Row);
     }
     if (136.0..=650.).contains(&x) && (174.0..574.).contains(&y) {
         let i = focus / PAGE * PAGE + ((y - 174.) / 50.) as usize;

@@ -88,6 +88,19 @@ fn navigate(c: &mut Career, k: Key) {
     let Some(menu) = &c.menu else { return };
     let len = menu.items.len();
     let page = art::PAGE;
+    if !matches!(menu.layout, campaign::Layout::List) {
+        let dir = match k {
+            Key::ArrowLeft | Key::KeyA => Some((-1., 0.)),
+            Key::ArrowRight | Key::KeyD => Some((1., 0.)),
+            Key::ArrowDown | Key::KeyS => Some((0., 1.)),
+            Key::ArrowUp | Key::KeyW => Some((0., -1.)),
+            _ => None,
+        };
+        if let Some((dx, dy)) = dir {
+            c.focus = menu.neighbour(c.focus, dx, dy);
+            return;
+        }
+    }
     match k {
         Key::Escape => {
             let id = menu.back.clone();
@@ -569,9 +582,7 @@ impl Native {
         );
     }
     fn point(&mut self, d: &Display, p: winit::dpi::PhysicalPosition<f64>) {
-        let [left, top, w, h] = viewport(d.config.width, d.config.height);
-        let x = (p.x as f32 - left) * 1280. / w;
-        let y = (p.y as f32 - top) * 720. / h;
+        let [x, y] = world_point(d.config.width, d.config.height, p.x as f32, p.y as f32);
         let old = self.cursor;
         self.cursor = ((0.0..1280.).contains(&x) && (0.0..720.).contains(&y)).then_some([x, y]);
         if self.error.is_some() || self.c.capture.is_some() || self.showing_clear() {
@@ -675,6 +686,13 @@ impl Native {
             if day != self.c.day {
                 self.c.day = day;
                 match self.c.menu.as_ref().unwrap().title.as_str() {
+                    "Tier hub" => {
+                        if let Some(campaign::Layout::Tower(h)) =
+                            self.c.menu.as_ref().map(|m| &m.layout)
+                        {
+                            self.c.hub(h.floor)
+                        }
+                    }
                     "Daily contracts" => self.c.action("mission:contracts"),
                     "Skydeck contracts" => self.c.action("mission:sky-contracts"),
                     "Skydeck" if self.c.menu.as_ref().unwrap().back == "home" => {
@@ -711,7 +729,7 @@ impl Native {
             self.apply_target();
         }
         let mut scene = self.sim.as_ref().map_or_else(Scene::default, |s| {
-            s.render_scene((self.carry / STEP) as f32)
+            s.desktop_scene((self.carry / STEP) as f32, self.view.pointer, self.loft)
         });
         scene.hud = self.c.bay.as_ref().map(|_| self.c.hud());
         if self.c.profile.has("survey") {
@@ -785,6 +803,9 @@ impl Native {
                     }
                     self.audio.update(true, false, &[]);
                 } else {
+                    if (size.width, size.height) != (d.config.width, d.config.height) {
+                        println!("Render surface {}x{} px", size.width, size.height);
+                    }
                     d.config.width = size.width;
                     d.config.height = size.height;
                     d.surface.configure(&d.device, &d.config);
@@ -898,6 +919,39 @@ mod tests {
         navigate(c, Key::Enter);
     }
     #[test]
+    fn pilot_can_ride_the_lift_and_launch_a_contract_by_direction() {
+        use Key::{ArrowDown as Down, ArrowLeft as Left, ArrowUp as Up, Enter};
+        let mut storage = save::Storage::open(true).unwrap();
+        let mut c = storage.enter(140, false);
+        let focused = |c: &campaign::Career| c.menu.as_ref().unwrap().items[c.focus].action.clone();
+        assert_eq!(focused(&c), "play");
+        for k in [Enter, Down, Enter] {
+            navigate(&mut c, k);
+        }
+        assert_eq!(focused(&c), "run:deep");
+        navigate(&mut c, Left);
+        assert_eq!(focused(&c), "floor:1");
+        for k in [Up, Enter] {
+            navigate(&mut c, k);
+        }
+        assert_eq!(focused(&c), "floor:2");
+        assert_eq!(c.tier, 1);
+        assert!(
+            matches!(&c.menu.as_ref().unwrap().layout, campaign::Layout::Tower(h) if h.floor == 1 && h.denied.is_some())
+        );
+        for k in [Down, Down, Enter] {
+            navigate(&mut c, k);
+        }
+        assert_eq!(focused(&c), "mission:school");
+        for k in [Left, Up, Enter, Down] {
+            navigate(&mut c, k);
+        }
+        assert!(focused(&c).starts_with("mission:ticket:"));
+        navigate(&mut c, Enter);
+        assert_eq!(c.bay.as_ref().unwrap().mode, "contract");
+    }
+
+    #[test]
     fn draft_navigation_previews_a_choice_and_launches_the_shown_build() {
         let mut storage = save::Storage::open(true).unwrap();
         let mut c = storage.enter(140, false);
@@ -931,6 +985,7 @@ mod tests {
     fn hud_uses_loaned_drill_and_school_levels() {
         let mut storage = save::Storage::open(true).unwrap();
         let mut c = storage.enter(140, false);
+        select(&mut c, "mission:guide");
         select(&mut c, "mission:school");
         select(&mut c, "mission:flight:0");
         assert_eq!(c.hud().rig, [0; 10]);
@@ -1084,6 +1139,7 @@ mod tests {
     fn physical_flight_school() {
         let mut storage = save::Storage::open(true).unwrap();
         let mut c = storage.enter(140, false);
+        select(&mut c, "mission:guide");
         select(&mut c, "mission:school");
         for i in 0..10 {
             select(&mut c, &format!("mission:flight:{i}"));
@@ -1182,6 +1238,7 @@ mod tests {
     fn physical_deep_run() {
         let mut storage = save::Storage::open(true).unwrap();
         let mut c = storage.enter(140, false);
+        select(&mut c, "play");
         select(&mut c, "skip");
         select(&mut c, "run:deep");
         for bay in 1..=10 {

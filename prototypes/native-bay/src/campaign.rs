@@ -1,3 +1,6 @@
+#[path = "lobby.rs"]
+mod lobby;
+pub use lobby::{Hub, Layout};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -122,6 +125,7 @@ pub struct Report {
 }
 #[derive(Default, Clone, Debug)]
 pub struct Menu {
+    pub layout: Layout,
     pub pad: Option<PadStyle>,
     pub flight: Option<u8>,
     pub title: String,
@@ -132,6 +136,9 @@ pub struct Menu {
 }
 #[derive(Default, Clone, Debug)]
 pub struct Choice {
+    pub reward: i32,
+    pub preview: Vec<u8>,
+    pub bounds: Option<[f32; 4]>,
     pub label: String,
     pub detail: String,
     pub disabled: bool,
@@ -537,78 +544,6 @@ impl Career {
     pub fn drill(&mut self, id: &str) {
         missions::action(self, &format!("mission:drill:{id}"));
     }
-    pub fn home(&mut self) {
-        self.paused = false;
-        self.run = None;
-        self.bay = None;
-        self.report = None;
-        self.start_pending = false;
-        if self.practice {
-            self.setup();
-            return;
-        }
-        self.day = today();
-        self.tier = self.tier.clamp(1, self.profile.tier());
-        let p = &self.profile;
-        let fresh = p.licence == 0 && !p.rig_started() && p.claimed_contracts.is_empty();
-        let mut m = Menu::new("Tetrilaunch").back("exit").subtitle(format!(
-            "Tier {}    {} salvage    {} seals    Pilot {}",
-            self.tier,
-            p.salvage,
-            p.sealed_marks.len(),
-            self.slot + 1
-        ));
-        if fresh {
-            m=m.info("Start at the training yard or go straight to the first tier.")
-                .item(Choice::new("Flight School","mission:school").detail("Learn to aim, time the press and sell a row. Earn salvage for your first upgrade."))
-                .item(Choice::new("Enter the yard","skip").detail("Skip the lessons and unlock the Tier 1 board. You can return to Flight School at any time."));
-        } else {
-            let licensed = p.licence >= 10;
-            m = m.info(format!(
-                "Tier {}    Contracts {} / 3    Deep Run {}    Best bay {} / 10",
-                p.tier(),
-                p.tier_contracts,
-                if p.tier_run_done { "cleared" } else { "open" },
-                p.best_bay
-            ));
-            if !licensed {
-                m = m.item(Choice::new("Continue Flight School", "mission:school"));
-            }
-            if p.ready() {
-                m = m.item(Choice::new("Claim tier", "run:tiers").selected(true));
-            }
-            if licensed {
-                m=m.item(Choice::new(format!("Deep Run   Tier {}",self.tier),"run:deep")
-                    .detail("Sell ten bays, choose a hazard between shifts and spend scrap at refits. Clear the run without a retry to earn its seal."))
-                    .item(Choice::new("Daily contracts","mission:contracts").detail("Three jobs with a limited supply of cargo. No shift clock."))
-                    .item(Choice::new("Tier lift","run:tiers"));
-            }
-            m = m.item(
-                Choice::new("Workshop", "run:workshop")
-                    .disabled(p.licence < 4)
-                    .detail("Buy, uprate, mount and stow systems on your rig."),
-            );
-            if p.skydeck_open() {
-                m = m.item(Choice::new("Skydeck", "mission:skydeck"));
-            }
-            if licensed {
-                m = m.item(Choice::new("Flight School", "mission:school"));
-            }
-        }
-        if self.tier_s {
-            m = m.item(Choice::new("Tier S   Sandbox", "mission:sandbox"));
-        }
-        m = m
-            .item(Choice::new("Field guide and drills", "mission:guide"))
-            .item(Choice::new("Records and achievements", "records"))
-            .item(Choice::new("Settings and controls", "controls"))
-            .item(
-                Choice::new("Pilot profiles", "profiles")
-                    .detail("Each pilot keeps an independent local career."),
-            )
-            .item(Choice::new("Quit game", "exit"));
-        self.show(m);
-    }
     pub fn action(&mut self, id: &str) {
         if id.starts_with("run:") {
             progression::action(self, id);
@@ -618,7 +553,12 @@ impl Career {
             missions::action(self, id);
             return;
         }
+        if let Some(t) = id.strip_prefix("floor:").and_then(|n| n.parse().ok()) {
+            return self.hub(t);
+        }
         match id {
+            "front" => self.front(),
+            "play" => self.play(),
             "home" => self.home(),
             "skip" => {
                 if self.profile.licence == 0 {
@@ -631,14 +571,14 @@ impl Career {
             "resume" => self.resume(),
             "exit" => self.show(
                 Menu::new("End shift?")
-                    .back("home")
-                    .item(Choice::new("Return to yard", "home"))
+                    .back("front")
+                    .item(Choice::new("Return to menu", "front"))
                     .item(Choice::new("Quit game", "quit")),
             ),
             "quit" => self.quit = true,
             "profiles" => {
                 let mut m = Menu::new("Pilot profiles")
-                    .back("home")
+                    .back("controls")
                     .info("Choose a local pilot. Switching saves the current career.");
                 for i in 0..3 {
                     m = m.item(
@@ -733,7 +673,12 @@ impl Career {
                 }
                 self.show(m);
             }
-            "beacon" if self.menu.as_ref().is_some_and(|m| m.title == "Tetrilaunch") => {
+            "beacon"
+                if self
+                    .menu
+                    .as_ref()
+                    .is_some_and(|m| matches!(m.layout, Layout::Tower(_))) =>
+            {
                 let n = self
                     .beacon
                     .filter(|(t, _)| t.elapsed().as_millis() <= 1400)
@@ -744,9 +689,11 @@ impl Career {
                     self.tier_s = !self.tier_s;
                     self.award("SECRET_TIER_S");
                     self.save();
-                    self.home();
-                } else if n >= 4 {
-                    self.menu.as_mut().unwrap().info = format!("Beacon   {n} / 9");
+                    if self.tier_s {
+                        self.hub(12);
+                    } else {
+                        self.home();
+                    }
                 }
             }
             "controls" => self.controls(),
@@ -794,7 +741,7 @@ impl Career {
     }
     fn controls(&mut self) {
         let s = &self.settings;
-        let mut m=Menu::new("Settings and controls").back(if self.paused{"pause"}else{"home"})
+        let mut m=Menu::new("Settings and controls").back(if self.paused{"pause"}else{"front"})
             .info("Move the target with the left stick. Release to hold. Use the D-pad to trim angle and power. Stick pull switches to slingshot aim.")
             .item(Choice::new("Keyboard bindings","keys")).item(Choice::new("Controller bindings","pads"));
         for (title, key, value) in [
@@ -812,6 +759,13 @@ impl Career {
                 )
                 .selected(value),
             );
+        }
+        if !self.paused {
+            m.items.push(Choice::new(
+                format!("Pilot profiles   Pilot {}", self.slot + 1),
+                "profiles",
+            ));
+            m.items.push(Choice::new("Quit game", "exit"));
         }
         self.show(m);
     }

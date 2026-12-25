@@ -546,3 +546,38 @@ fn close_lobs_stay_centred_across_headwind_cutoffs() {
         }
     }
 }
+
+#[test]
+fn desktop_dots_stay_still_across_half_steps_for_a_held_target() {
+    let mut s = bay(|l| {
+        l.wind_max = 0.;
+        l.piece_sequence = Some(vec![5]);
+    });
+    for target in [Some([1090., 550.]), None] {
+        if target.is_none() {
+            s.trim(0.05, -0.1);
+        }
+        let mut first: Option<Vec<[f32; 2]>> = None;
+        for _ in 0..8 {
+            if let Some([x, y]) = target {
+                s.aim_cursor(x, y, 1.);
+            }
+            let shown = s.desktop_scene(0.5, target, 1.);
+            assert!(shown.ready);
+            if let Some(points) = &first {
+                let movement = points
+                    .iter()
+                    .zip(&shown.guide)
+                    .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
+                    .fold(0_f32, f32::max);
+                assert!(
+                    movement < 0.001,
+                    "fixed aim shifted {movement} px between ticks"
+                );
+                assert_eq!(points.len(), shown.guide.len());
+            }
+            first = Some(shown.guide);
+            s.step();
+        }
+    }
+}

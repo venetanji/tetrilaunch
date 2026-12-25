@@ -255,7 +255,8 @@ fn fs(v: Varyings) -> @location(0) vec4f {
     var a = v.ink.a;
     switch style {
         case 1: {
-            let sky = floor((p + half) * 0.5) * 2.0 + 1.0;
+            // The front-door demo shares the full-sized sky in a smaller frame.
+            let sky = floor((p + half) * (320.0 / half.x)) * 2.0 + 1.0;
             let bay = u32(round(v.ink.r*255.));
             let weights = vec3f(v.style.yz, v.ink.g);
             let level = bitcast<f32>(v.glyph.x);

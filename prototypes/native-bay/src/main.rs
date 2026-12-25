@@ -61,6 +61,12 @@ fn viewport(width: u32, height: u32) -> [f32; 4] {
     [(w - vw) * 0.5, (h - vh) * 0.5, vw, vh]
 }
 
+// Use exactly the same letterbox as the render pass for menus, aiming and drags.
+fn world_point(width: u32, height: u32, x: f32, y: f32) -> [f32; 2] {
+    let [left, top, w, h] = viewport(width, height);
+    [(x - left) * 1280. / w, (y - top) * 720. / h]
+}
+
 struct Display {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -579,9 +585,12 @@ impl ApplicationHandler for App {
                 d.window.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let [x, y, w, h] = viewport(d.config.width, d.config.height);
-                let px = (position.x as f32 - x) * 1280. / w;
-                let py = (position.y as f32 - y) * 720. / h;
+                let [px, py] = world_point(
+                    d.config.width,
+                    d.config.height,
+                    position.x as f32,
+                    position.y as f32,
+                );
                 self.inside = (0.0..=1280.).contains(&px) && (0.0..=720.).contains(&py);
                 self.cursor = [px, py];
                 let aimed = accept_pointer(&mut g.launch_click, self.cursor);
@@ -696,6 +705,30 @@ fn main() {
         ..Default::default()
     };
     EventLoop::new().unwrap().run_app(&mut app).unwrap();
+}
+
+#[test]
+fn native_resolution_keeps_aim_and_menus_aligned() {
+    for (w, h, scale, x, y) in [
+        (1280, 720, 1., 0., 0.),
+        (1920, 1080, 1.5, 0., 0.),
+        (2560, 1440, 2., 0., 0.),
+        (3840, 2160, 3., 0., 0.),
+        (3440, 1440, 2., 440., 0.),
+        (1920, 1200, 1.5, 0., 60.),
+    ] {
+        assert_eq!(viewport(w, h), [x, y, 1280. * scale, 720. * scale]);
+        for [a, b] in [
+            [0., 0.],
+            [640., 360.],
+            [1004., 255.],
+            [1120., 700.],
+            [1280., 720.],
+        ] {
+            assert_eq!(world_point(w, h, x + a * scale, y + b * scale), [a, b]);
+        }
+        assert!(world_point(w, h, x - 1., y)[0] < 0.);
+    }
 }
 
 #[test]

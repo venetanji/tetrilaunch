@@ -120,7 +120,7 @@ impl Storage {
         c.seed_word = seed;
         c.settings = self.store.settings.clone();
         c.save();
-        c.home();
+        c.front();
         c
     }
     pub fn flush(&mut self, c: &mut Career) -> io::Result<()> {

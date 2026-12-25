@@ -95,6 +95,12 @@ struct Shot {
     step: f32,
     miss: f32,
 }
+impl Shot {
+    fn power(self, scale: f32) -> f32 {
+        // Travel measures speed in pixels per 60 Hz frame.
+        ((self.speed / scale - 9.) / 19.).clamp(0., 1.)
+    }
+}
 impl Sim {
     fn footprint(&self) -> Footprint {
         if self.armed {
@@ -137,25 +143,35 @@ impl Sim {
     }
 
     pub fn aim_cursor(&mut self, x: f32, y: f32, loft: f32) {
+        let pick = self.cursor_shot(x, y, loft, Travel::new(self));
+        self.angle = pick.angle;
+        self.power = pick.power(self.speed());
+        self.aim_steps = Some(pick.step);
+    }
+
+    fn cursor_shot(&self, x: f32, y: f32, loft: f32, origin: Travel) -> Shot {
         let shape = self.footprint();
         let target = vector![
             x.clamp(278., 1280. - shape.radius.x),
             y.min(720. - shape.radius.y)
         ] - shape.offset
             - vector![PIVOT[0], PIVOT[1]];
-        let scale = self.speed();
-        let mut pick = self.solve_cursor(target, loft, None);
+        let mut pick = self.solve_cursor(origin, target, loft, None);
         if self.weather.max > 0. {
             // A slow corner above the ceiling ends a run even in free flight.
             // Use a lower lob only when it still reaches the selected point.
             let top_cell = shape.offset.y - shape.radius.y + CELL / 2.;
-            let (preferred, highest) = self.correct_wind(target, loft, pick);
+            let (preferred, highest) = self.correct_wind(origin, target, loft, pick);
             pick = preferred;
             if !self.armed && highest + top_cell < TOPOUT_Y {
                 for i in 1..=5 {
                     let lower = (loft - i as f32 * 0.2).max(0.);
-                    let (candidate, highest) =
-                        self.correct_wind(target, lower, self.solve_cursor(target, lower, None));
+                    let (candidate, highest) = self.correct_wind(
+                        origin,
+                        target,
+                        lower,
+                        self.solve_cursor(origin, target, lower, None),
+                    );
                     if candidate.miss < 0.01 && highest + top_cell >= TOPOUT_Y {
                         pick = candidate;
                         break;
@@ -166,12 +182,16 @@ impl Sim {
                 }
             }
         }
-        self.angle = pick.angle;
-        self.power = ((pick.speed / scale - 9.) / 19.).clamp(0., 1.);
-        self.aim_steps = Some(pick.step);
+        pick
     }
 
-    fn correct_wind(&self, target: Vector<f32>, loft: f32, mut shot: Shot) -> (Shot, f32) {
+    fn correct_wind(
+        &self,
+        origin: Travel,
+        target: Vector<f32>,
+        loft: f32,
+        mut shot: Shot,
+    ) -> (Shot, f32) {
         let mut highest = f32::INFINITY;
         let mut best = shot;
         best.miss = f32::INFINITY;
@@ -184,7 +204,7 @@ impl Sim {
         for pass in 0..=FITS * (1 + NEIGHBOURS) {
             let dir = vector![shot.angle.cos(), shot.angle.sin()];
             let launch = Some(dir * shot.speed);
-            let actual = Travel::new(self).sample(shot.step, launch);
+            let actual = origin.sample(shot.step, launch);
             let miss = (actual.bias + dir * (BARREL + actual.distance * shot.speed) - target)
                 .norm_squared();
             if miss < best.miss {
@@ -198,13 +218,13 @@ impl Sim {
                 if (miss - shot.miss).abs() < 0.0001 {
                     break;
                 }
-                shot = self.solve_cursor(target, loft, launch);
+                shot = self.solve_cursor(origin, target, loft, launch);
                 anchor = best.step;
             } else {
                 // Near the cutoff, successive fits can alternate between
                 // two gust histories. Try adjacent arrival times instead.
                 let step = (anchor - (pass / FITS) as f32 * 0.5).max(1.);
-                shot = Travel::new(self)
+                shot = origin
                     .sample(step, launch)
                     .solve(target, self.speed(), step);
             }
@@ -212,8 +232,14 @@ impl Sim {
         (best, highest)
     }
 
-    fn solve_cursor(&self, target: Vector<f32>, loft: f32, launch: Option<Vector<f32>>) -> Shot {
-        let mut flight = Travel::new(self);
+    fn solve_cursor(
+        &self,
+        origin: Travel,
+        target: Vector<f32>,
+        loft: f32,
+        launch: Option<Vector<f32>>,
+    ) -> Shot {
+        let mut flight = origin;
         let scale = self.speed();
         let mut closest = Shot {
             angle: 0.,
@@ -260,9 +286,7 @@ impl Sim {
                 }
             }
             let tick = drive.step + loft.clamp(0., 1.) * (lob.step + lo - drive.step);
-            let shot = Travel::new(self)
-                .sample(tick, launch)
-                .solve(target, scale, tick);
+            let shot = origin.sample(tick, launch).solve(target, scale, tick);
             if shot.miss < 0.01 {
                 shot
             } else {
@@ -272,15 +296,38 @@ impl Sim {
     }
 
     pub(super) fn live_guide(&self) -> Vec<[f32; 2]> {
+        self.trace(self.elapsed, self.angle, self.power, self.aim_steps)
+    }
+
+    // One launch phase for the display. The solver and integrator both
+    // need the same clock: the other half-step starts without drag/gravity,
+    // which can move the apex even when the target has not moved.
+    pub(super) fn display_guide(
+        &self,
+        target: Option<[f32; 2]>,
+        loft: f32,
+    ) -> (Vec<[f32; 2]>, f32, f32) {
+        let mut origin = Travel::new(self);
+        origin.tick += origin.tick % 2;
+        let (angle, power, steps) = if let Some([x, y]) = target {
+            let shot = self.cursor_shot(x, y, loft, origin);
+            (shot.angle, shot.power(self.speed()), Some(shot.step))
+        } else {
+            (self.angle, self.power, None)
+        };
+        (self.trace(origin.tick, angle, power, steps), angle, power)
+    }
+
+    fn trace(&self, start: u32, angle: f32, power: f32, steps: Option<f32>) -> Vec<[f32; 2]> {
         let shape = self.footprint();
-        let (mut p, mut v) = self.launch();
+        let (mut p, mut v) = self.launch_at(angle, power);
         p += shape.offset;
         let mut guide = vec![[p.x, p.y]];
         let mut weather = self.weather;
         let gravity = self.live.as_ref().unwrap().level.gravity;
-        let end = self.aim_steps.unwrap_or(280.);
+        let end = steps.unwrap_or(280.);
         for tick in 0..280 {
-            let elapsed = self.elapsed + tick;
+            let elapsed = start + tick;
             weather.advance(elapsed);
             if elapsed.is_multiple_of(2) {
                 v *= 0.988;

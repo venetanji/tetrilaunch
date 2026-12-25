@@ -27,7 +27,7 @@ fn day(c: &Career) -> u32 {
     c.day.replace('-', "").parse().unwrap_or_default()
 }
 
-fn leave(c: &mut Career) {
+pub(crate) fn leave(c: &mut Career) {
     c.bay = None;
     c.run = None;
     c.report = None;
@@ -44,7 +44,11 @@ fn board(c: &mut Career, sky: bool) {
     if c.profile.licence < 4 {
         return training::school(c);
     }
-    let tier = if sky { 11 } else { c.profile.tier() };
+    let tier = if sky {
+        11
+    } else {
+        c.tier.clamp(1, c.profile.tier())
+    };
     let back = if sky {
         "mission:skydeck"
     } else if school {
@@ -276,4 +280,35 @@ pub fn action(c: &mut Career, action: &str) -> bool {
         _ => return training::action(c, key, arg) || setup::action(c, key, arg),
     }
     true
+}
+
+// Reuse the ticket itself for launching. Rendering or travelling through
+// floors must never deal a new Pattern attempt or advance the career seed.
+pub(crate) fn hub_cards(c: &mut Career, m: &mut Menu, floor: u8) {
+    let school = floor == 0;
+    let tier = floor.max(1);
+    let claims = &c.profile.claimed_contracts;
+    c.missions.board = if school {
+        vec![contracts::school_card()]
+    } else {
+        contracts::board(day(c), tier, claims)
+    };
+    for (i, t) in c.missions.board.iter().enumerate() {
+        let stamped = claims.contains(&t.id);
+        let mut preview = c.profile.clone();
+        let reward = preview.record_contract(&t.id, t.tier);
+        let mut card = Choice::new(&t.bay.title, format!("mission:ticket:{i}"))
+            .selected(stamped)
+            .disabled(school && c.profile.licence < 4)
+            .detail(t.bay.objective.clone());
+        card.bounds = Some([513. + 200. * i as f32, 402., 185., 225.]);
+        card.reward = reward;
+        if let Some(pattern) = &t.pattern {
+            card.detail = format!("{} rows / {} pcs", pattern.goal, pattern.queue.len());
+            card.preview = pattern.queue.iter().take(3).copied().collect();
+        } else if let Some(seq) = &t.bay.level.piece_sequence {
+            card.preview = seq.iter().take(3).copied().collect();
+        }
+        m.items.push(card);
+    }
 }

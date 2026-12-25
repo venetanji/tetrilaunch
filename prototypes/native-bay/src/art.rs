@@ -1,5 +1,7 @@
 #[path = "celebration.rs"]
 mod celebration;
+#[path = "front.rs"]
+mod front;
 #[path = "instruments.rs"]
 mod instruments;
 #[path = "yard.rs"]
@@ -163,6 +165,7 @@ fn location(scene: &Scene, view: &View) -> usize {
 
 pub struct Art {
     sky: Beat,
+    lobby: front::Lobby,
     counters: instruments::Counters,
     furnace: Furnace,
     pipeline: wgpu::RenderPipeline,
@@ -224,6 +227,7 @@ impl Art {
         let skyline_len = batch.0.len();
         Self {
             sky: Beat::default(),
+            lobby: Default::default(),
             counters: Default::default(),
             furnace: Furnace::default(),
             atlas: junk::atlas(device, queue, &pipeline),
@@ -261,6 +265,7 @@ impl Art {
         }
         self.furnace.update(scene, view.time - self.last_time);
         self.sky = follow_music(self.sky, view.beat, view.time - self.last_time);
+        let elapsed = (view.time - self.last_time).clamp(0., 0.1);
         self.last_time = view.time;
         self.bursts.retain(|(start, e, _)| {
             view.time - *start
@@ -365,7 +370,9 @@ impl Art {
             } else {
                 f32::INFINITY
             };
-            b.yard(menu, scene.focus, view, age);
+            if !self.lobby.draw(b, menu, scene.focus, view, elapsed) {
+                b.yard(menu, scene.focus, view, age);
+            }
         } else if let Some(draft) = view.draft {
             b.setup(draft);
         } else if let Some(s) = view.session.filter(|_| scene.over && !view.paused) {
@@ -627,6 +634,9 @@ impl Batch {
         let ramp = |k: f32| (k * reload).exp_m1() / k.exp_m1();
         let moving = fx && reload < 1.;
         let clarity = if reload >= 1. { 1. } else { ramp(1.6) };
+        // expm1(.85*k) / expm1(k) = .5. The footprint has a much
+        // larger lit area than a dot, so let it form later than the arc.
+        let preview = if reload >= 1. { 1. } else { ramp(4.550_970_6) };
         let cue = if moving {
             // Three blinks per reload, accelerating towards lock.
             let beat = (TAU * 3. * ramp(2.5)).cos();
@@ -658,7 +668,7 @@ impl Batch {
                 // and whole piece converge together without blinking out.
                 return Some(Landing {
                     point: [x, y],
-                    clarity,
+                    clarity: preview,
                 });
             }
             let opacity = ((0.9 * (1. - t) + 0.15) * cue).min(1.);
@@ -1218,15 +1228,15 @@ fn reload_scatter_matches_the_original_and_moves_the_entire_landing_preview() {
     // render.ts arcJitter(9, 18, axis), scaled by the half-reload spread.
     let [x, y] = landing.point;
     assert!((x - 1079.0985).hypot(y - 603.7753) < 0.001);
-    assert!((landing.clarity - 0.3100255).abs() < 1e-6);
+    assert!((landing.clarity - 0.09317372).abs() < 1e-6);
     // First dot at 1/3 of the arc, including the original blink envelope.
     assert_eq!(b.0.iter().find(|s| s.style[0] == 2.).unwrap().color[3], 39);
     let first = b.0.len();
     b.landing_preview(&s, Some(landing));
     let ghost = &b.0[first];
     let reticle = b.0.last().unwrap();
-    assert_eq!(ghost.color[3], 26);
-    assert_eq!(reticle.color[3], 79);
+    assert_eq!(ghost.color[3], 8);
+    assert_eq!(reticle.color[3], 24);
     for shape in [ghost, reticle] {
         assert!((shape.rect[0] - x).hypot(shape.rect[1] - y) < 0.001);
     }
@@ -1241,7 +1251,12 @@ fn landing_opacity_rises_until_lock_and_motion_is_optional() {
     s.hud = Some(Default::default());
     let target = *s.guide.last().unwrap();
     for fx in [true, false] {
+        s.reload = 0.85;
+        s.ready = false;
+        let halfway = Batch::default().guide(&s, 0., fx).unwrap();
+        assert!((halfway.clarity - 0.5).abs() < 1e-6);
         let mut prior = 0;
+        let mut previous = 0.;
         for i in 1..=10 {
             s.reload = i as f32 / 10.;
             s.ready = i == 10;
@@ -1251,9 +1266,12 @@ fn landing_opacity_rises_until_lock_and_motion_is_optional() {
                 assert_eq!(landing.point, target);
             }
             let first = b.0.len();
+            assert!(landing.clarity > previous);
+            previous = landing.clarity;
             b.landing_preview(&s, Some(landing));
             let opacity = b.0[first].color[3];
-            assert!(opacity > prior);
+            // The first few samples can round to the same 8-bit texture alpha.
+            assert!(opacity >= prior);
             prior = opacity;
         }
         assert_eq!(prior, 84);
