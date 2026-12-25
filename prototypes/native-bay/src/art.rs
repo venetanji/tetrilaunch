@@ -1,3 +1,5 @@
+#[path = "celebration.rs"]
+mod celebration;
 #[path = "yard.rs"]
 mod yard;
 pub use yard::{hit as yard_hit, Hit, PAGE};
@@ -149,6 +151,7 @@ pub struct Art {
     batch: Batch,
     skyline_len: usize,
     uploaded: bool,
+    award_at: Option<f32>,
     bursts: Vec<(f32, Event, f32)>,
     last_time: f32,
 }
@@ -208,6 +211,7 @@ impl Art {
             batch,
             skyline_len,
             uploaded: false,
+            award_at: None,
             bursts: vec![],
             last_time: 0.,
         }
@@ -223,6 +227,7 @@ impl Art {
     }
 
     pub fn reset(&mut self) {
+        self.award_at = None;
         self.last_time = 0.;
         self.furnace = Furnace::default();
         self.bursts.clear();
@@ -235,13 +240,21 @@ impl Art {
         self.furnace.update(scene, view.time - self.last_time);
         self.sky = follow_music(self.sky, view.beat, view.time - self.last_time);
         self.last_time = view.time;
-        self.bursts.retain(|(start, _, _)| view.time - *start < 0.6);
+        self.bursts.retain(|(start, e, _)| {
+            view.time - *start
+                < if matches!(e, Event::Clear { .. }) {
+                    celebration::CLEAR_DURATION
+                } else {
+                    0.6
+                }
+        });
         if view.fx {
             self.bursts.extend(
                 events
                     .iter()
-                    .filter(|e| !matches!(e, Event::Sound(_)))
+                    .filter(|e| !matches!(e, Event::Sound(_) | Event::Clear { .. }))
                     .take(12)
+                    .chain(events.iter().filter(|e| matches!(e, Event::Clear { .. })))
                     .map(|&e| (view.time, e, scene.angle)),
             );
             self.bursts.drain(..self.bursts.len().saturating_sub(32));
@@ -283,7 +296,13 @@ impl Art {
             if scene.overloaded && view.fx {
                 b.vent(scene.press_x, view.time);
             }
-            b.guide(scene);
+            b.guide(
+                scene,
+                view.pointer.is_some()
+                    && scene.hud.is_some()
+                    && scene.menu.is_none()
+                    && !scene.over,
+            );
             b.belt(scene);
             b.cannon(scene);
             for block in &scene.blocks {
@@ -318,8 +337,16 @@ impl Art {
                 },
             );
         }
+        if scene.menu.as_ref().and_then(|m| m.flight).is_none() {
+            self.award_at = None;
+        }
         if let Some(menu) = &scene.menu {
-            b.yard(menu, scene.focus, view);
+            let age = if menu.flight.is_some() && view.fx {
+                view.time - *self.award_at.get_or_insert(view.time)
+            } else {
+                f32::INFINITY
+            };
+            b.yard(menu, scene.focus, view, age);
         } else if let Some(draft) = view.draft {
             b.setup(draft);
         } else if let Some(s) = view.session.filter(|_| scene.over && !view.paused) {
@@ -570,12 +597,15 @@ impl Batch {
         }
     }
 
-    fn guide(&mut self, s: &Scene) {
+    fn guide(&mut self, s: &Scene, pointer: bool) {
         for &[x, y] in s.guide.iter().skip(1) {
             self.circle(x, y, 5., 0., NAVY);
             self.circle(x, y, 3.8, 0., if s.ready { WHITE } else { DIM });
         }
         if let Some(&[x, y]) = s.guide.last() {
+            if pointer && (!s.loaded_cells.is_empty() || s.active == 1) {
+                self.footprint(s, [x, y]);
+            }
             self.circle(x, y, 13., 3., NAVY);
             self.circle(x, y, 11., 2.5, WHITE);
         }
@@ -955,21 +985,8 @@ impl Batch {
                 pay,
                 grade,
             } => {
-                let flash = (1. - age * 4.).max(0.);
-                let width = slots as f32 * 40.;
-                let cx = 1280. - width / 2.;
-                self.light([cx, y, width * 2., 230.], COOL, flash * 0.35);
-                self.rect(cx, y, width, 10. * flash, COOL);
-                self.rect(cx, y - age * 130., width, 4. * flash, COOL);
-                let text = format!("{grade} +${pay}");
-                self.text(
-                    cx - 8. * text.len() as f32,
-                    y - 44. - age * 68.,
-                    16.,
-                    WHITE,
-                    &text,
-                );
-                (cx, y, COOL, 36)
+                self.row_clear(y, slots, pay, grade, age);
+                return;
             }
         };
         let duration = if n > 10 { 0.6 } else { 0.28 };
@@ -981,16 +998,8 @@ impl Batch {
         self.light([x, y, 150., 150.], color, (1. - t) * 0.44);
         for i in 0..n {
             let a = i as f32 * TAU * 0.382;
-            let (origin, vy) = if let Event::Clear { slots, .. } = event {
-                (
-                    1280. - (i * 53 % (40 * slots)) as f32,
-                    -((i % 9 + 3) as f32) * 39.,
-                )
-            } else {
-                (x, a.sin() * 190.)
-            };
-            let px = origin + age * a.cos() * 130.;
-            let py = y + age * vy + age * age * 300.;
+            let px = x + age * a.cos() * 130.;
+            let py = y + age * a.sin() * 190. + age * age * 300.;
             let size = 2. * (3. * (1. - t)).ceil();
             let ink = if i % 3 == 0 { WHITE } else { color };
             self.rect(px, py, size, size, ink);

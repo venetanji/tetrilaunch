@@ -211,6 +211,7 @@ pub use aim::special_cells;
 mod materials;
 use materials::MaterialBelt;
 mod bay;
+mod trajectory;
 use bay::Live;
 #[cfg(test)]
 #[path = "sim/tests.rs"]
@@ -224,6 +225,7 @@ mod grades;
 #[derive(Default)]
 pub struct Sim {
     live: Option<Live>,
+    aim_steps: Option<f32>,
     config: Option<BayConfig>,
     bag: Option<Bag>,
     weather: Weather,
@@ -583,6 +585,9 @@ impl Sim {
         h
     }
     pub fn trim(&mut self, angle: f32, power: f32) {
+        if angle != 0. || power != 0. {
+            self.aim_steps = None;
+        }
         self.angle = (self.angle + angle).clamp(-FRAC_PI_3, FRAC_PI_3);
         self.power = (self.power + power).clamp(0., 1.);
     }
@@ -754,6 +759,7 @@ impl Sim {
             self.next = self.draw();
             self.rotation = 0;
         }
+        self.aim_steps = None;
         self.launches += 1;
         self.since_shot = 0;
         Some(Event::Shot)
@@ -786,21 +792,13 @@ impl Sim {
             }
             current
         };
-        let mut guide = Vec::with_capacity(240 / DOT_INTERVAL);
-        let (mut p, mut v) = self.launch();
-        let mut weather = self.weather;
-        if let Some(l) = &self.live {
-            for i in 0..140 {
-                if p.y > 720. || !(0.0..=1280.).contains(&p.x) {
-                    break;
-                }
-                if i % DOT_INTERVAL == 0 {
-                    guide.push([p.x, p.y]);
-                }
-                v = shot_velocity(v, self.wind(), l.level.gravity);
-                p += v / 60.;
-            }
+        let mut guide;
+        if self.live.is_some() {
+            guide = self.live_guide();
         } else {
+            guide = Vec::with_capacity(240 / DOT_INTERVAL);
+            let (mut p, mut v) = self.launch();
+            let mut weather = self.weather;
             for i in 0..240 {
                 if p.y > 700. || p.x > 1260. {
                     break;
@@ -1015,8 +1013,7 @@ impl Sim {
             if b.is_dynamic() && !b.is_sleeping() {
                 if let Some(l) = &self.live {
                     if self.elapsed.is_multiple_of(2) {
-                        // Matter integrates gravity after drag. The dotted preview
-                        // applies drag to both, as cannon.ts stepFlight does.
+                        // Match Matter and the live guide. Gravity follows drag.
                         let v = shot_velocity(*b.linvel(), 0., 0.);
                         b.set_linvel(v + vector![0., 2200. * l.level.gravity / 60.], false);
                     }

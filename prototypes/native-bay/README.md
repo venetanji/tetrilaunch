@@ -25,7 +25,7 @@ The native game runs entirely in Rust. The default entry point opens a local pil
 | Fullscreen | F11 |
 | Controller | A to confirm or fire, B to go back, shoulders to rotate, D-pad to navigate, left stick to aim and Start to pause |
 
-The Controls menu supports rebinding. Focus loss pauses the bay. The dotted guide predicts the center in free flight. Aim over the striped piston. Fill all the marked slots as it advances. A last shot can still pay out after the clock expires.
+The Controls menu supports rebinding. Focus loss pauses the bay. The dotted guide follows the center of the rotated outline in free flight. Point at the middle of the gap. The outline stops at the floor or right wall and updates as you rotate. A collision with the press or a pile can deflect the shot. Aim over the striped piston. Fill all the marked slots as it advances. A last shot can still pay out after the clock expires. Press once to skip the final line sweep. Turn effects off for an immediate result and a static Flight School badge.
 
 Only **volatile** cargo bears the red flame diamond. It can detonate on a sufficiently hard collision. Demolition is a separate armed charge. Ordinary cargo keeps its bonds until they stretch past the level limit, enter the press band or meet a Bond Breaker. Rebar resists press and stretch. Severed joints shed sparks and fragments. The launcher, preview, intact loads and torn edges use the same material markings.
 

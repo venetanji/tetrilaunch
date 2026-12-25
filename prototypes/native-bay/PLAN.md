@@ -20,6 +20,8 @@ Compare the runnable application at staging `18b5bcf` with the Rust yard at `cc2
 | `physical_flight_school` | All ten flights, school Contract, purchase, Final Exam and entry to Deep Run | Real shots, real receipts and an initially empty native pilot |
 | `physical_deep_run` | Ten sales, 625 launches, 247 rows, $3,813 against $3,575, first seal | Seed 140. Four Fuel Levies, four Shift Cuts and Rush Order. A fixed input policy per bay, no retries or grants |
 | `play_the_ladder_by_menu_through_all_ten_tier_claims` | 100 bays and ten claims | Supplied receipts isolate routing and accounting. This does not prove physical wins on all tiers |
+| Pointer aim | Seven shapes × four rotations × three sizes × three lofts, floor and wall, both 120 Hz phases in gusts | Center the rotated outline on a reachable cursor. The reference solver stays in tests for the original shot replays |
+| Original Pattern audit | 17,200 generated tickets, 429 of 1,685 distinct inventories measured | The original reports two nonpacking tiny Salvage inventories and zero unproven deals. This measures the reference game only |
 | Live window | Yard, School, aim and launch, daily board, contract, pause, back and practice belt | 1280×720 Linux X11, keyboard and mouse. Stick curves and bindings have unit tests |
 
 ## Remaining acceptance work

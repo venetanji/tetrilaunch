@@ -1,0 +1,210 @@
+// Pointer aiming uses the rendered footprint, including the asymmetric J,
+// L and T. The calibrated launch is still a normal angle and power setting.
+use super::*;
+
+#[derive(Clone, Copy)]
+struct Footprint {
+    offset: Vector<f32>,
+    radius: Vector<f32>,
+}
+#[derive(Clone, Copy)]
+struct Travel {
+    gravity: f32,
+    weather: Weather,
+    assist: f32,
+    tick: u32,
+    // At any time before contact, position is the pivot plus bias plus
+    // direction * (barrel + distance * launch speed), in 60 Hz units.
+    bias: Vector<f32>,
+    velocity: Vector<f32>,
+    drag: f32,
+    distance: f32,
+}
+impl Travel {
+    fn new(s: &Sim) -> Self {
+        Self {
+            gravity: 2200. * s.live.as_ref().unwrap().level.gravity / 3600.,
+            weather: s.weather,
+            assist: s.wind_factor(),
+            tick: s.elapsed,
+            bias: Vector::zeros(),
+            velocity: Vector::zeros(),
+            drag: 1.,
+            distance: 0.,
+        }
+    }
+    fn advance(&mut self) {
+        self.weather.advance(self.tick);
+        if self.tick.is_multiple_of(2) {
+            self.drag *= 0.988;
+            self.velocity *= 0.988;
+            self.velocity.y += self.gravity;
+        }
+        self.bias += self.velocity * 0.5;
+        self.distance += self.drag * 0.5;
+        self.tick += 1;
+        if self.tick.is_multiple_of(2) {
+            self.velocity.x += self.weather.current as f32 * self.assist;
+        }
+    }
+    fn interpolate(&self, next: Self, t: f32) -> Self {
+        let mut sample = *self;
+        sample.bias += (next.bias - self.bias) * t;
+        sample.distance += (next.distance - self.distance) * t;
+        sample
+    }
+    fn solve(self, target: Vector<f32>, scale: f32, step: f32) -> Shot {
+        let d = target - self.bias;
+        let angle = d.y.atan2(d.x).clamp(-FRAC_PI_3, FRAC_PI_3);
+        let dir = vector![angle.cos(), angle.sin()];
+        let speed = ((d.dot(&dir) - BARREL) / self.distance).clamp(9. * scale, 28. * scale);
+        let miss = (dir * (BARREL + speed * self.distance) - d).norm_squared();
+        Shot {
+            angle,
+            speed,
+            step,
+            miss,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct Shot {
+    angle: f32,
+    speed: f32,
+    step: f32,
+    miss: f32,
+}
+impl Sim {
+    fn footprint(&self) -> Footprint {
+        if self.armed {
+            return Footprint {
+                offset: Vector::zeros(),
+                radius: Vector::repeat(CELL * 0.45),
+            };
+        }
+        let mut low = Vector::repeat(f32::INFINITY);
+        let mut high = Vector::repeat(f32::NEG_INFINITY);
+        for [x, y] in self.points(self.next, self.turn(self.next, self.rotation)) {
+            low = low.inf(&vector![x, y]);
+            high = high.sup(&vector![x, y]);
+        }
+        Footprint {
+            offset: (low + high) * 0.5,
+            radius: (high - low + Vector::repeat(CELL)) * 0.5,
+        }
+    }
+
+    pub fn aim_cursor(&mut self, x: f32, y: f32, loft: f32) {
+        let shape = self.footprint();
+        let target = vector![
+            x.clamp(278., 1280. - shape.radius.x),
+            y.min(720. - shape.radius.y)
+        ] - shape.offset
+            - vector![PIVOT[0], PIVOT[1]];
+        let mut flight = Travel::new(self);
+        let scale = self.speed();
+        let mut closest = Shot {
+            angle: 0.,
+            speed: 0.,
+            step: 0.,
+            miss: f32::INFINITY,
+        };
+        let mut drive = closest;
+        let mut lob = closest;
+        let mut last = flight;
+        for tick in 1..=280 {
+            flight.advance();
+            let shot = flight.solve(target, scale, tick as f32);
+            if shot.miss < closest.miss {
+                closest = shot;
+            }
+            if shot.miss < 0.0001 {
+                if shot.speed < drive.speed || drive.step == 0. {
+                    drive = shot;
+                }
+                lob = shot;
+                last = flight;
+            }
+        }
+        let pick = if lob.step == 0. {
+            closest
+        } else {
+            // Find the final reachable point within the last half step. A
+            // whole-step cutoff makes the barrel jump when crossing a slot.
+            let mut next = last;
+            next.advance();
+            let (mut lo, mut hi) = (0., 1.);
+            for _ in 0..10 {
+                let t = (lo + hi) * 0.5;
+                if last
+                    .interpolate(next, t)
+                    .solve(target, scale, lob.step + t)
+                    .miss
+                    < 0.0001
+                {
+                    lo = t
+                } else {
+                    hi = t
+                }
+            }
+            let tick = drive.step + loft.clamp(0., 1.) * (lob.step + lo - drive.step);
+            let mut at = Travel::new(self);
+            for _ in 0..tick.floor() as usize {
+                at.advance();
+            }
+            let mut after = at;
+            after.advance();
+            let shot = at
+                .interpolate(after, tick.fract())
+                .solve(target, scale, tick);
+            if shot.miss < 0.01 {
+                shot
+            } else {
+                drive
+            }
+        };
+        self.angle = pick.angle;
+        self.power = ((pick.speed / scale - 9.) / 19.).clamp(0., 1.);
+        self.aim_steps = Some(pick.step);
+    }
+
+    pub(super) fn live_guide(&self) -> Vec<[f32; 2]> {
+        let shape = self.footprint();
+        let (mut p, mut v) = self.launch();
+        p += shape.offset;
+        let mut guide = vec![[p.x, p.y]];
+        let mut weather = self.weather;
+        let gravity = self.live.as_ref().unwrap().level.gravity;
+        let end = self.aim_steps.unwrap_or(280.);
+        for tick in 0..280 {
+            let elapsed = self.elapsed + tick;
+            weather.advance(elapsed);
+            if elapsed.is_multiple_of(2) {
+                v *= 0.988;
+                v.y += 2200. * gravity / 60.;
+            }
+            let delta = v * DT;
+            let mut t = (end - tick as f32).min(1.);
+            for (d, gap) in [
+                (delta.x, 1280. - shape.radius.x - p.x),
+                (delta.y, 720. - shape.radius.y - p.y),
+            ] {
+                if d > 0. {
+                    t = t.min(gap / d);
+                }
+            }
+            p += delta * t.max(0.);
+            let stop = t < 1. || tick + 1 >= end.ceil() as u32;
+            if stop || (tick + 1) % (2 * DOT_INTERVAL as u32) == 0 {
+                guide.push([p.x, p.y])
+            }
+            if stop {
+                break;
+            }
+            if !elapsed.is_multiple_of(2) && v.norm_squared() >= 180. * 180. {
+                v.x += weather.current as f32 * 60. * self.wind_factor();
+            }
+        }
+        guide
+    }
+}

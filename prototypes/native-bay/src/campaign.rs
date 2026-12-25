@@ -119,6 +119,7 @@ pub struct Report {
 }
 #[derive(Default, Clone, Debug)]
 pub struct Menu {
+    pub flight: Option<u8>,
     pub title: String,
     pub subtitle: String,
     pub info: String,

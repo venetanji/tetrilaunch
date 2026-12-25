@@ -1,6 +1,7 @@
 // The original cannon.ts targets flight segments, including when the muzzle
 // itself has moved past a close target. Angles here are positive upward.
 use super::Sim;
+#[cfg(test)]
 use std::f64::consts::FRAC_PI_3 as CONE;
 
 pub fn special_cells(shape: u8, size: u8) -> Vec<[f32; 2]> {
@@ -22,6 +23,7 @@ pub fn special_cells(shape: u8, size: u8) -> Vec<[f32; 2]> {
         .collect()
 }
 
+#[cfg(test)]
 struct Target {
     x: f64,
     y: f64,
@@ -30,6 +32,7 @@ struct Target {
     gravity: f64,
     wind: f64,
 }
+#[cfg(test)]
 impl Target {
     fn probe(&self, angle: f64, power: f64) -> (f64, f64) {
         let (s, c) = angle.sin_cos();
@@ -157,12 +160,15 @@ impl Sim {
         if length < 4. {
             return 0.;
         }
+        self.aim_steps = None;
         self.angle = -dy
             .atan2(-dx)
             .clamp(-std::f32::consts::FRAC_PI_3, std::f32::consts::FRAC_PI_3);
         self.power = ((length - 28.) / 82.).clamp(0., 1.);
         self.power
     }
+    // Replay original recorded angles independently of the live pointer.
+    #[cfg(test)]
     pub fn aim_at(&mut self, x: f32, y: f32, loft: f32) {
         let speed = f64::from(self.speed());
         let gravity = self

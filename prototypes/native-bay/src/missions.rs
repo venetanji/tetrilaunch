@@ -141,6 +141,7 @@ fn retry(c: &mut Career) {
 pub fn finish(c: &mut Career, r: Report) {
     let Some(b) = c.bay.as_ref() else { return };
     let back = exit_action(c);
+    let school = matches!(b.mode.as_str(), "lesson" | "exam");
     let mut info = b.objective.clone();
     let mut next = None;
     if r.won {
@@ -207,6 +208,26 @@ pub fn finish(c: &mut Career, r: Report) {
         ))
         .info(info)
         .back(&back);
+    if school && r.won {
+        let flight = c.missions.flight as u8 + 1;
+        m.flight = Some(flight);
+        m.subtitle = format!(
+            "{} row{}    {} shot{}    {} lost    ${}",
+            r.lines,
+            if r.lines == 1 { "" } else { "s" },
+            r.shots,
+            if r.shots == 1 { "" } else { "s" },
+            r.lost,
+            r.funds
+        );
+        m.title = if flight == 10 {
+            m.info =
+                "Pilot licence earned. Your rig is cleared for the first tier of the yard.".into();
+            "Flight School complete".into()
+        } else {
+            format!("Flight {flight} passed")
+        };
+    }
     if let Some(item) = next {
         m.items.push(item)
     }

@@ -122,6 +122,7 @@ pub struct Native {
     view: View,
     audio: audio::Audio,
     events: Vec<Event>,
+    clear_until: f32,
     held: HashSet<Key>,
     pad: Option<Gilrs>,
     buttons: [bool; 16],
@@ -152,6 +153,7 @@ impl Native {
             storage,
             error: None,
             sim: None,
+            clear_until: 0.,
             view: View {
                 practice_track: 13,
                 session: None,
@@ -213,6 +215,7 @@ impl Native {
             self.sim = self.c.bay.as_ref().map(sim::Sim::for_bay);
             self.release();
             self.events.clear();
+            self.clear_until = 0.;
             d.art.reset();
             self.loft = 1.;
             self.launch_at = self.cursor;
@@ -221,6 +224,7 @@ impl Native {
         } else if self.c.bay.is_none() && self.sim.take().is_some() {
             self.release();
             self.events.clear();
+            self.clear_until = 0.;
             d.art.reset();
         }
     }
@@ -236,6 +240,11 @@ impl Native {
             return;
         }
         let Some(s) = self.sim.as_mut() else { return };
+        if i == 0 {
+            if let Some([x, y]) = self.view.pointer {
+                s.aim_cursor(x, y, self.loft);
+            }
+        }
         match i {
             0 => self.events.extend(s.fire()),
             1 => {
@@ -254,7 +263,26 @@ impl Native {
             _ => (),
         }
     }
+    // The verdict is recorded and saved immediately. Keep the board visible
+    // for the final sweep, and let a press skip it without activating a
+    // menu item the player hasn't seen yet.
+    fn showing_clear(&self) -> bool {
+        self.view.time < self.clear_until
+            && self.error.is_none()
+            && self.c.menu.is_some()
+            && self.c.report.is_some_and(|r| r.won)
+    }
+    fn skip_clear(&mut self) -> bool {
+        if !self.showing_clear() {
+            return false;
+        }
+        self.clear_until = 0.;
+        true
+    }
     fn key(&mut self, d: &Display, k: Key) {
+        if self.skip_clear() {
+            return;
+        }
         if self.error.is_some() {
             if k == Key::Enter {
                 self.error = None
@@ -314,6 +342,9 @@ impl Native {
                         }
                         continue;
                     }
+                    if self.skip_clear() {
+                        continue;
+                    }
                     if self.error.is_some() {
                         if i == 0 {
                             self.error = None
@@ -356,6 +387,7 @@ impl Native {
                         // The original D-pad nudges once per press. Only the
                         // analogue stick and keyboard dials use a held rate.
                         if (3..=6).contains(&a) {
+                            self.view.pointer = None;
                             if let (Some(sim), Some(bay)) = (&mut self.sim, &self.c.bay) {
                                 let delta = 0.4 / (19. * bay.level.launch_power);
                                 sim.trim(
@@ -439,10 +471,14 @@ impl Native {
         if settings.stick_sling {
             if let Some([dx, dy]) = stick_pull(&mut self.smooth, self.stick, settings.stick_assist)
             {
+                self.view.pointer = None;
                 sim.pull(dx, dy);
             }
             x = 0.;
             y = 0.;
+        }
+        if angle != 0. || power != 0. || x != 0. || y != 0. {
+            self.view.pointer = None;
         }
         sim.trim(
             (angle - y) * 0.0175,
@@ -455,7 +491,7 @@ impl Native {
         let y = (p.y as f32 - top) * 720. / h;
         let old = self.cursor;
         self.cursor = ((0.0..1280.).contains(&x) && (0.0..720.).contains(&y)).then_some([x, y]);
-        if self.error.is_some() || self.c.capture.is_some() {
+        if self.error.is_some() || self.c.capture.is_some() || self.showing_clear() {
             return;
         }
         if let Some(m) = &self.c.menu {
@@ -473,7 +509,7 @@ impl Native {
             if let Some((start, l)) = self.lob {
                 self.loft = (l + (start - y) / 150.).clamp(0., 1.);
                 if let Some([a, b]) = self.view.pointer {
-                    s.aim_at(a, b, self.loft);
+                    s.aim_cursor(a, b, self.loft);
                 }
                 return;
             }
@@ -487,11 +523,14 @@ impl Native {
             self.view.hovered = art::control_at(x, y);
             if self.cursor.is_some() && !on_console(x, y) {
                 self.view.pointer = self.cursor;
-                s.aim_at(x, y, self.loft);
+                s.aim_cursor(x, y, self.loft);
             }
         }
     }
     fn press(&mut self, d: &Display, touch: Option<u64>) {
+        if self.skip_clear() {
+            return;
+        }
         let Some([x, y]) = self.cursor else { return };
         if self.c.capture.is_some() || self.error.is_some() {
             return;
@@ -519,6 +558,7 @@ impl Native {
             }
         } else if self.launch_at.is_none() && !on_console(x, y) {
             if let Some(id) = touch {
+                self.view.pointer = None;
                 self.drag = Some((id, [x, y]));
             } else {
                 self.click = true;
@@ -526,6 +566,9 @@ impl Native {
         }
     }
     fn wheel(&mut self, delta: MouseScrollDelta) {
+        if self.showing_clear() {
+            return;
+        }
         if self.c.capture.is_some() || self.error.is_some() {
             return;
         }
@@ -545,7 +588,7 @@ impl Native {
         } else {
             self.loft = (self.loft + if up { 0.2 } else { -0.2 }).clamp(0., 1.);
             if let (Some(s), Some([x, y])) = (&mut self.sim, self.view.pointer) {
-                s.aim_at(x, y, self.loft);
+                s.aim_cursor(x, y, self.loft);
             }
         }
     }
@@ -589,6 +632,11 @@ impl Native {
             }
             self.sync(d);
         }
+        if self.c.menu.is_none() {
+            if let (Some(sim), Some([x, y])) = (&mut self.sim, self.view.pointer) {
+                sim.aim_cursor(x, y, self.loft);
+            }
+        }
         let mut scene = self.sim.as_ref().map_or_else(Scene::default, |s| {
             s.render_scene((self.carry / STEP) as f32)
         });
@@ -598,6 +646,10 @@ impl Native {
         }
         scene.menu = self.error.clone().or_else(|| self.c.menu.clone());
         scene.focus = self.c.focus;
+        if self.c.settings.fx && self.events.iter().any(|e| matches!(e, Event::Clear { .. })) {
+            self.clear_until = self.view.time + 1.05;
+        }
+        let end_sweep = self.showing_clear();
         let v = &mut self.view;
         v.practice_track = self.c.bay.as_ref().map_or(13, |b| b.track.min(13));
         v.paused = self.c.paused || self.error.is_some() || !self.focused;
@@ -609,6 +661,12 @@ impl Native {
             .settings(self.c.settings.music, self.c.settings.sound);
         self.audio.route(&scene, v);
         v.beat = self.audio.update(v.paused, false, &self.events);
+        if end_sweep {
+            scene.menu = None;
+            scene.over = false;
+            scene.guide.clear();
+            scene.target_cells.clear();
+        }
         d.draw(frame, &scene, v, &self.events);
         self.events.clear();
     }
@@ -785,7 +843,7 @@ mod tests {
         navigate(&mut c, Key::Enter);
         navigate(&mut c, Key::Enter);
         let mut sim = sim::Sim::for_bay(c.bay.as_ref().unwrap());
-        sim.aim_at(1150., 675., 1.);
+        sim.aim_cursor(1120., 700., 1.);
         sim.fire().unwrap();
         let mut events = vec![];
         for _ in 0..2400 {
@@ -796,7 +854,7 @@ mod tests {
         }
         assert!(c.report.unwrap().won);
         assert_eq!(c.profile.licence, 1);
-        assert!(c.menu.is_some());
+        assert_eq!(c.menu.as_ref().unwrap().flight, Some(1));
         storage.flush(&mut c).unwrap();
         assert!(!c.awards.iter().any(|s| s == "ALL_CLEAR"));
     }
@@ -834,6 +892,7 @@ mod tests {
             } else {
                 fly(&mut c, [1, 0, 4][i - 7]);
             }
+            assert_eq!(c.menu.as_ref().unwrap().flight, Some(i as u8 + 1));
             assert_eq!(c.profile.licence, i as u8 + 1, "flight {i} {:?}", c.report);
             storage.flush(&mut c).unwrap();
             if i == 3 {

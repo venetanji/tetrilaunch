@@ -121,7 +121,7 @@ impl Sim {
             }
         }
         if l.name.eq_ignore_ascii_case("Close the Row") {
-            s.aim_at(1120., 700., 1.);
+            s.aim_cursor(1120., 700., 1.);
         }
         s
     }

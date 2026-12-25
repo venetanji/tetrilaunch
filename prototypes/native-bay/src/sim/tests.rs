@@ -408,3 +408,73 @@ fn shredder_loss_does_not_detonate_standard_cargo() {
         .iter()
         .any(|e| matches!(e, Event::Volatile(..) | Event::Blast(..))));
 }
+
+#[test]
+fn pointer_centres_every_rotated_load_on_the_selected_point() {
+    for size in [2, 4, 5] {
+        for shape in 0..7 {
+            let mut s = bay(|l| {
+                l.piece_sequence = Some(vec![shape]);
+                l.piece_size = size;
+            });
+            for turn in 0..4 {
+                for loft in [0., 0.5, 1.] {
+                    s.aim_cursor(1090., 550., loft);
+                    let [x, y] = *s.scene().guide.last().unwrap();
+                    assert!(
+                        (x - 1090.).hypot(y - 550.) < 0.1,
+                        "{size} {shape} {turn} at {x},{y}"
+                    );
+                }
+                s.rotate();
+                s.step();
+            }
+        }
+    }
+    let mut s = bay(|l| l.piece_queue = Some(vec![0]));
+    s.rotate();
+    s.aim_cursor(1278., 718., 1.);
+    let [x, y] = *s.scene().guide.last().unwrap();
+    assert!((x - 1260.).hypot(y - 640.) < 0.1, "{x},{y}");
+}
+
+#[test]
+fn guide_tracks_actual_free_flight_on_both_physics_phases() {
+    for phase in 0..2 {
+        let mut s = bay(|l| {
+            l.piece_sequence = Some(vec![5]);
+            l.wind_max = 0.13;
+            l.wind_gust = 0.00195;
+            l.wind_assist = 0.25;
+        });
+        if phase == 1 {
+            s.step();
+        }
+        s.aim_cursor(1090., 550., 1.);
+        let guide = s.scene().guide;
+        s.fire().unwrap();
+        for (i, [x, y]) in guide.into_iter().take(19).enumerate() {
+            if i > 0 {
+                for _ in 0..2 * DOT_INTERVAL {
+                    s.step();
+                }
+            }
+            let blocks = s.scene().blocks;
+            assert_eq!(blocks.len(), 4);
+            let center = |f: fn(&crate::model::Block) -> f32| {
+                let (min, max) = blocks
+                    .iter()
+                    .map(f)
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), a| {
+                        (l.min(a), h.max(a))
+                    });
+                (min + max) * 0.5
+            };
+            let (u, v) = (center(|b| b.x), center(|b| b.y));
+            assert!(
+                (x - u).hypot(y - v) < 0.15,
+                "phase {phase} dot {i} at {x},{y}, actual {u},{v}"
+            );
+        }
+    }
+}

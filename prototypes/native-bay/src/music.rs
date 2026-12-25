@@ -78,7 +78,8 @@ impl Score {
         let sting = if s.over {
             Some(if !s.won {
                 Sting::Lost
-            } else if s.hud.as_ref().is_some_and(|h| h.complete)
+            } else if s.menu.as_ref().and_then(|m| m.flight) == Some(10)
+                || s.hud.as_ref().is_some_and(|h| h.complete)
                 || v.session
                     .is_some_and(|session| session.phase == Phase::Complete)
             {

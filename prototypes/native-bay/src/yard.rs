@@ -89,7 +89,7 @@ impl Batch {
             size -= 1.;
         }
     }
-    pub(super) fn yard(&mut self, menu: &Menu, focus: usize, v: &View) {
+    pub(super) fn yard(&mut self, menu: &Menu, focus: usize, v: &View, award_age: f32) {
         let home = menu.title == "Tetrilaunch";
         self.shape([640., 360., 1280., 720.], 0x07071a, 0.).color[3] = if home { 65 } else { 149 };
         self.casing(640., 350., 1080., 624.);
@@ -203,67 +203,71 @@ impl Batch {
         self.rect(913., 403., 474., 458., NAVY);
         self.rect(913., 251., 466., 145., RECESS);
         let choice = menu.items.get(focus);
-        let art = choice.map_or("", |i| &i.action);
-        // Expose the same markings on the belt selector, guide and draft
-        // that the player will see in the launcher and on fractured cargo.
-        let label = choice.map_or("", |ch| ch.label.as_str());
-        let material = crate::model::FINISHES
-            .iter()
-            .position(|name| {
-                [menu.title.as_str(), label].iter().any(|s| {
-                    s.split_whitespace()
-                        .any(|word| word.eq_ignore_ascii_case(name))
-                })
-            })
-            .unwrap_or(0) as u8;
-        let equipment = art.contains("workshop")
-            || menu.title.contains("Workshop")
-            || menu.title == "Refit yard";
-        let poses = if equipment {
-            [5, 2, 6]
-        } else if art.contains("contract") {
-            [3, 2, 4]
+        if let Some(n) = menu.flight {
+            self.wings(n, award_age);
         } else {
-            [1, 0, 6]
-        };
-        for (i, shape) in poses.into_iter().enumerate() {
-            let x = [752., 914., 1070.][i];
-            let lift = if v.fx {
-                2. * (v.time * 1.7 + i as f32).sin()
+            let art = choice.map_or("", |i| &i.action);
+            // Expose the same markings on the belt selector, guide and draft
+            // that the player will see in the launcher and on fractured cargo.
+            let label = choice.map_or("", |ch| ch.label.as_str());
+            let material = crate::model::FINISHES
+                .iter()
+                .position(|name| {
+                    [menu.title.as_str(), label].iter().any(|s| {
+                        s.split_whitespace()
+                            .any(|word| word.eq_ignore_ascii_case(name))
+                    })
+                })
+                .unwrap_or(0) as u8;
+            let equipment = art.contains("workshop")
+                || menu.title.contains("Workshop")
+                || menu.title == "Refit yard";
+            let poses = if equipment {
+                [5, 2, 6]
+            } else if art.contains("contract") {
+                [3, 2, 4]
             } else {
-                0.
+                [1, 0, 6]
             };
-            let finish = if label == "All materials" {
-                [1, 2, 3][i]
-            } else {
-                material
-            };
-            let glow = if finish == crate::model::VOLATILE {
-                HOT
-            } else if i == 1 {
-                GOLD
-            } else {
-                COOL
-            };
-            self.light([x, 251., 151., 141.], glow, 0.09);
-            if equipment {
-                self.rig_part([1, 2, 4][i], x, 251. + lift);
-                self.fit(
-                    x - 40.,
-                    289.,
-                    84.,
-                    13.,
-                    LABEL,
-                    ["LAUNCH", "PRESS", "POWER"][i],
-                );
-            } else {
-                self.preview(
-                    shape,
-                    finish,
-                    0,
-                    [x, 250. + lift],
-                    if i == 1 { 39. } else { 35. },
-                );
+            for (i, shape) in poses.into_iter().enumerate() {
+                let x = [752., 914., 1070.][i];
+                let lift = if v.fx {
+                    2. * (v.time * 1.7 + i as f32).sin()
+                } else {
+                    0.
+                };
+                let finish = if label == "All materials" {
+                    [1, 2, 3][i]
+                } else {
+                    material
+                };
+                let glow = if finish == crate::model::VOLATILE {
+                    HOT
+                } else if i == 1 {
+                    GOLD
+                } else {
+                    COOL
+                };
+                self.light([x, 251., 151., 141.], glow, 0.09);
+                if equipment {
+                    self.rig_part([1, 2, 4][i], x, 251. + lift);
+                    self.fit(
+                        x - 40.,
+                        289.,
+                        84.,
+                        13.,
+                        LABEL,
+                        ["LAUNCH", "PRESS", "POWER"][i],
+                    );
+                } else {
+                    self.preview(
+                        shape,
+                        finish,
+                        0,
+                        [x, 250. + lift],
+                        if i == 1 { 39. } else { 35. },
+                    );
+                }
             }
         }
         self.rect(913., 322., 466., 3., IRON);
