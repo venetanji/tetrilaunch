@@ -11,9 +11,15 @@ const CARGO_HEIGHT: u32 = 32 * TEXELS;
 const GEAR_Y: u32 = CARGO_HEIGHT + TEXELS;
 const SKYLINE_Y: u32 = GEAR_Y + 384;
 const THEMES_Y: u32 = SKYLINE_Y + 744;
-const HEIGHT: u32 = THEMES_Y + 9 * 2 * TEXELS;
+const FLIGHT_Y: u32 = THEMES_Y + 9 * 2 * TEXELS;
+const TEAR_DEPTH: u32 = TEXELS / 6;
+const TEARS_Y: u32 = FLIGHT_Y + 4 * plumes::H;
+const HEIGHT: u32 = TEARS_Y + 2 * TEAR_DEPTH;
+const _: () = assert!(HEIGHT <= 8192);
 #[path = "cargo_art.rs"]
 mod cargo_art;
+#[path = "plumes.rs"]
+mod plumes;
 const LEVELS: u32 = 3;
 
 // Left edge in cells, indexed by the native I O T S Z J L order. Both
@@ -75,7 +81,11 @@ fn foreground() -> Vec<u8> {
         cargo,
     );
     let (yard, themes) = yard.split_at_mut(((THEMES_Y - CARGO_HEIGHT) * WIDTH * 4) as usize);
+    let (themes, flight) = themes.split_at_mut(((FLIGHT_Y - THEMES_Y) * WIDTH * 4) as usize);
     cargo_art::paint(themes);
+    let (flight, profiles) = flight.split_at_mut(((TEARS_Y - FLIGHT_Y) * WIDTH * 4) as usize);
+    plumes::paint(flight);
+    tear_profiles(profiles);
     read_sheet(
         include_bytes!("../assets/scrapyard.png"),
         WIDTH,
@@ -98,6 +108,51 @@ fn foreground() -> Vec<u8> {
         dst[16 * 120 * 4..20 * 120 * 4].copy_from_slice(row);
     }
     rgba
+}
+
+// A pair of 20-texel strips per profile. A bent tab on one side
+// corresponds to a recess on the other. Pack the exposed core, glint,
+// shadow and coverage separately so each finish can use its own alloy.
+fn tear_profiles(out: &mut [u8]) {
+    use super::arc_jitter;
+    for x in 0..WIDTH {
+        let seed = x / TEXELS;
+        let along = x % TEXELS;
+        // Bend and stagger the breaks so neighboring shards don't
+        // repeat a straight sawtooth, even when the same shape piles up.
+        let run = 10. + 4. * arc_jitter(seed, 0, 2);
+        let u = (along as f32 + 2.2 * arc_jitter(seed, along / 4, 3)) / run + 1.;
+        let step = u.floor() as u32;
+        let tooth = |j: u32| {
+            let dir = if (seed + j).is_multiple_of(2) {
+                1.
+            } else {
+                -1.
+            };
+            dir * (4.8 + 2.0 * arc_jitter(seed, j, 0))
+        };
+        let t = (u.fract() * 1.5).min(1.);
+        let jag =
+            tooth(step) * (1. - t) + tooth(step + 1) * t + arc_jitter(seed, along / 2, 1) * 1.55;
+        let bite = (6. + jag.round()).clamp(1., 11.) as i32;
+        for (side, cut) in [bite, 12 - bite].into_iter().enumerate() {
+            let lit = (step + seed + side as u32).is_multiple_of(2);
+            for depth in 0..TEAR_DEPTH {
+                let y = side as u32 * TEAR_DEPTH + depth;
+                let i = ((y * WIDTH + x) * 4) as usize;
+                let ink = match depth as i32 - cut {
+                    ..=-1 => [0; 4],
+                    0..=2 => [0, 0, 255, 255],
+                    3..=5 if lit => [255, 130, 0, 255],
+                    3..=5 => [215, 0, 88, 255],
+                    6..=7 => [0, 0, 170, 255],
+                    8..=11 if t < 0.25 => [0, 0, 155, 255],
+                    _ => [0, 0, 0, 255],
+                };
+                out[i..i + 4].copy_from_slice(&ink);
+            }
+        }
+    }
 }
 
 // Build 60- and 30-texel faces once on upload. All tile boundaries divide
@@ -730,4 +785,93 @@ fn the_belt_ghost_and_severed_objects_keep_one_set_and_material() {
             }
         }
     }
+}
+
+#[test]
+fn each_bird_pose_is_distinct_and_has_a_clear_margin() {
+    use std::collections::HashSet;
+    let mut seen = HashSet::new();
+    let pixels = sheet();
+    for frame in 0..plumes::FRAMES {
+        let [x, row] = plumes::origin(frame);
+        let y = FLIGHT_Y + row;
+        let mut silhouette = Vec::new();
+        for v in 0..plumes::H {
+            for u in 0..plumes::W {
+                let p = (((y + v) * WIDTH + x + u) * 4) as usize;
+                let a = pixels[p + 3];
+                if a > 0 {
+                    assert!(
+                        (4..plumes::W - 4).contains(&u) && (4..plumes::H - 4).contains(&v),
+                        "clipped frame {frame} at {u},{v}"
+                    );
+                    silhouette.push((u, v));
+                }
+            }
+        }
+        assert!(
+            silhouette.len() > 5000 && seen.insert(silhouette),
+            "empty or repeated frame {frame}"
+        );
+    }
+}
+
+// Each real joint has two complementary contours, even in the small
+// previews. Inspect the delivered pixels, including the generated mips.
+#[test]
+fn both_sides_of_a_tear_interlock_at_every_scale() {
+    let rgba = with_mips(sheet().to_vec());
+    let mut offset = 0;
+    for level in 0..LEVELS {
+        let stride = WIDTH >> level;
+        let h = HEIGHT >> level;
+        let depth = TEAR_DEPTH >> level;
+        let n = TEXELS >> level;
+        for k in 0..WIDTH / TEXELS {
+            let mut min = depth * 255;
+            let mut max = 0;
+            for i in 0..n {
+                let cut = |side| -> u32 {
+                    (0..depth)
+                        .map(|j| {
+                            let x = k * n + i;
+                            let y = h - (2u32 - side) * depth + j;
+                            255 - u32::from(rgba[offset + ((y * stride + x) * 4 + 3) as usize])
+                        })
+                        .sum()
+                };
+                let a = cut(0u32);
+                let b = cut(1u32);
+                assert!(
+                    (a + b).abs_diff((12 * 255) >> level) < 12,
+                    "mip {level}, tear {k}, sample {i} has a gap of {a}+{b}"
+                );
+                min = min.min(a);
+                max = max.max(a);
+            }
+            assert!(
+                max - min >= ((6 * 255) >> level),
+                "straight edge at mip {level}, tear {k}"
+            );
+        }
+        offset += (stride * h * 4) as usize;
+    }
+}
+
+#[test]
+fn cutting_any_joint_only_opens_the_two_opposing_faces() {
+    let mut count = 0;
+    for shape in 0..7 {
+        let points = cells(shape).map(|v| v.map(|x| x * CELL));
+        for (a, b) in crate::sim::seams(&points) {
+            let from = exposed(shape, a as u8, !(1 << b));
+            let to = exposed(shape, b as u8, !(1 << a));
+            assert!(matches!((from, to), (1, 2) | (2, 1) | (4, 8) | (8, 4)));
+            for i in 0..4 {
+                assert_eq!(exposed(shape, i, 0xf), 0);
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(count, 22);
 }

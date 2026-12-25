@@ -320,7 +320,6 @@ impl Batch {
         ] {
             let accent = (t - delay) * TAU / 4.;
             let voice = (0.5 + 0.5 * accent.cos()).powi(3);
-            let scale = 0.75 + 0.14 * lead + 0.23 * chorus - 0.12 * hush;
             for k in 0..9 {
                 let i = k as f32;
                 let note = (0.5 + 0.5 * (accent - i * 0.77).cos()).powi(3);
@@ -353,59 +352,17 @@ impl Batch {
                 + 28. * hush
                 + 18. * (t * TAU / 16.).sin()
                 + 9. * voice;
-            let p = |u: f32, v: f32| pt(x + s * u * scale, y + v * scale);
-            self.light([x, y, 182., 132.], hue, 0.55);
-            // Trailing feathers bend in a wave, anchored to the rump.
-            for (j, color) in [hue, SUN, CYAN].into_iter().enumerate() {
-                let mut prev = p(-12., 0.);
-                for k in 1..=7 {
-                    let f = k as f32 / 7.;
-                    let v = (14. + j as f32 * 22. + 18. * (accent - f * 5.).sin()) * f;
-                    let next = p(-12. - f * (142. - j as f32 * 17.), v);
-                    self.rod(prev, next, 11. - 5. * f, navy);
-                    self.rod(prev, next, 7. - 5. * f, color);
-                    prev = next;
-                }
-                self.light([prev[0], prev[1], 34., 36.], color, d.treble);
-            }
-            // Two offset wrists fan the primary feathers out in perspective.
-            for side in [1., -1.] {
-                let flap = (accent + 0.29 * side).cos() * 0.76;
-                let wrist = side * 26.;
-                let height = -33. + flap * 29.;
-                for k in 0..7 {
-                    let f = k as f32 / 6.;
-                    let start = p(wrist * (1. - f), height * (1. - f));
-                    let tip = p(
-                        wrist + side * (52. - f * 60.) - 32. * f,
-                        height - 42. + f * 37. + flap * 39.,
-                    );
-                    self.rod(start, tip, 16. * scale, navy);
-                    self.rod(start, tip, 11. * scale, if side > 0. { CYAN } else { hue });
-                    self.rod(
-                        start,
-                        tip,
-                        4. * scale,
-                        if k % 3 == 0 {
-                            tint(SUN, ICE, d.mid * 0.55)
-                        } else {
-                            ICE
-                        },
-                    );
-                    self.light([tip[0], tip[1], 26., 26.], ICE, d.treble * voice);
-                }
-                self.rod(p(0., 0.), p(wrist, height), 16. * scale, ICE);
-            }
-            self.rod(p(-25., 0.), p(19., 0.), 24. * scale, navy);
-            self.rod(p(-23., -1.), p(17., -1.), 16. * scale, ICE);
-            self.rod(p(10., 3.), p(28., -16.), 19. * scale, navy);
-            self.rod(p(10., 3.), p(28., -16.), 12. * scale, hue);
-            let [u, v] = p(30., -16.);
-            self.rod(p(28., -21.), p(8., -35. - voice * 7.), 6., SUN);
-            self.rod(p(36., -17.), p(55., -15.), 7., SUN);
-            self.rect(u, v, 24., 20., navy);
-            self.rect(u, v, 20., 14., ICE);
-            self.rect(u + s * 4., v, 6., 6., navy);
+            // Two beats per stroke. Stagger the replies and only change
+            // the light with the groove, keeping the silhouette at one scale.
+            let glow = voice * (0.18 + 0.22 * d.treble);
+            self.light([x, y, 166., 102.], hue, 0.12 + glow);
+            self.ice_bird(
+                x,
+                y,
+                s,
+                t * 0.5 + s * 0.19,
+                0.8 + 0.09 * lead + 0.06 * chorus + 0.05 * d.mid - 0.13 * hush,
+            );
         }
     }
 }

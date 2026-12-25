@@ -721,6 +721,42 @@ fn cargo_finish(face: vec4f, material: vec4f, source: vec2u) -> vec4f {
     return vec4f(select(coating,m,mark && material.a>0.75),face.a);
 }
 
+// Address both faces by the shared boundary in unrotated cargo space.
+// The final two 20px strips hold matching contours for opposing faces.
+fn torn_edge(face: vec4f, seam: u32, along: u32, depth: u32, second: bool, lod: u32, metal: vec3f) -> vec4f {
+    let x = seam%21u*120u + along;
+    let y = textureDimensions(yard).y - select(40u,20u,second) + depth;
+    let rim = textureLoad(yard,vec2u(x,y) >> vec2u(lod),i32(lod));
+    let glint = mix(metal,vec3f(1.),rim.g);
+    let rgb = mix(mix(face.rgb,glint,rim.r),vec3f(0.065,0.045,0.13),rim.b);
+    return vec4f(rgb,face.a*rim.a);
+}
+
+fn tear(face: vec4f, origin: vec2u, p: vec2u, mask: u32, theme: u32, lod: u32) -> vec4f {
+    let sides = select(0u,1u,p.x<20u) | select(0u,2u,p.x>=100u)
+              | select(0u,4u,p.y<20u) | select(0u,8u,p.y>=100u);
+    let cut = mask & sides;
+    if cut==0u { return face; }
+    let finish=origin.y/240u;
+    var metal=vec3f(0.85,0.58,0.32);
+    if finish==2u {metal=vec3f(1.,0.32,0.11);}
+    if finish==3u {metal=vec3f(0.30,0.94,1.);}
+    if finish==5u {metal=vec3f(0.65,0.39,0.87);}
+    if finish==6u {metal=vec3f(0.51,0.61,1.);}
+    if finish==7u {metal=vec3f(1.,0.81,0.16);}
+    let key=origin.x/120u + (origin.y/120u%2u)*7u + theme/240u;
+    var tile=face;
+    if (cut&3u)!=0u {
+        let right=(cut&2u)!=0u;
+        tile=torn_edge(tile,key+select(0u,1u,right),p.y,select(p.x,119u-p.x,right),right,lod,metal);
+    }
+    if (cut&12u)!=0u {
+        let bottom=(cut&8u)!=0u;
+        tile=torn_edge(tile,key+select(5u,12u,bottom),p.x,select(p.y,119u-p.y,bottom),bottom,lod,metal);
+    }
+    return tile;
+}
+
 @fragment
 fn fs(v: Varyings) -> @location(0) vec4f {
     let p = v.local;
@@ -763,42 +799,44 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let uv = vec2u(clamp((p/half+1.0)*4.0,vec2f(0),vec2f(7.99)));
             a *= select(0.0,1.0,stamp(v.glyph,uv));
         }
-        case 5, 9, 11: {
+        case 5, 9, 11, 13: {
             let origin = vec2u(v.glyph.x & 65535u, v.glyph.x >> 16u);
             let size = vec2u(v.glyph.y & 65535u, v.glyph.y >> 16u);
             let pixel = vec2u((p/half + 1.0)*0.5 * vec2f(size));
             let texel = min(pixel,size - 1u);
-            var source = origin + texel;
+            let source = origin + texel;
             if style == 9 {
                 let tile = textureLoad(atlas, source, 0);
                 c = tile.rgb;
                 a *= tile.a;
                 break;
             }
-            // A fracture is confined to the outer sixth of a cell. Check
-            // the joint in full-resolution coordinates before choosing a mip.
-            let mask = u32(v.style.w) & 15u;
-            let theme = u32(v.style.w) >> 4u;
-            if mask != 0u {
-                let band = size.x / 6u;
-                let sides = select(0u,1u,texel.x<band) | select(0u,2u,texel.x>=size.x-band)
-                          | select(0u,4u,texel.y<band) | select(0u,8u,texel.y>=size.y-band);
-                if (sides & mask) != 0u { source.y += 16u * size.y; }
-            }
             // The local derivative tracks the actual viewport, rotation,
             // miniatures and the menu demo without a second scale setting.
             let density = world_per_pixel * f32(size.y) / (2.0 * half.y);
             let lod = select(0u,1u,density >= 1.7) + select(0u,1u,density >= 3.4);
+            if style == 13 {
+                // Reflect the mint lead and shift the other bird to coral.
+                let u=select(texel.x,size.x-1u-texel.x,v.style.w<0.);
+                let pos=origin+vec2u(u,texel.y);
+                let bird=textureLoad(yard,pos >> vec2u(lod),i32(lod));
+                c=bird.rgb;
+                if v.style.w>0. && c.g-c.r>0.22 && c.g>c.b {
+                    c=vec3f(c.g,0.33+c.r*0.56,c.b*0.66);
+                }
+                a*=bird.a;
+                break;
+            }
+            let mask = u32(v.style.w) & 15u;
+            let theme = u32(v.style.w) >> 4u;
             var tile = textureLoad(yard, source >> vec2u(lod), i32(lod));
             if theme!=0u {
-                let uv=origin+texel;
-                let art=vec2u(uv.x,theme + uv.y%240u);
+                let art=vec2u(source.x,theme + source.y%240u);
                 let face=textureLoad(yard,art >> vec2u(lod),i32(lod));
-                // Only replace pixels changed by the original fracture.
-                // Untorn portions of the cell keep their own painted face.
-                if source.y==uv.y || all(tile==textureLoad(yard,uv >> vec2u(lod),i32(lod))) {
-                    tile=cargo_finish(face,tile,uv);
-                }
+                tile=cargo_finish(face,tile,source);
+            }
+            if mask!=0u {
+                tile=tear(tile,origin,texel,mask,theme,lod);
             }
             if style == 11 {
                 // Mask the ready/load tint with the worn rim and transparent
