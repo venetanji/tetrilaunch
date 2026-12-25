@@ -14,7 +14,10 @@ on:
       - 'wrangler.demo.jsonc'
       - 'scripts/build-marketing.mjs'
       - 'tests/marketing*.mjs'
-      - 'app/public/about/**'
+      - 'store/steam/art/**'
+      - 'store/steam/achievements/**'
+      - 'app/scripts/steam-achievements.mjs'
+      - 'tests/steam-art.mjs'
       - 'app/public/fonts/**'
       - 'app/public/*.html'
       - 'package.json'
@@ -47,13 +50,15 @@ jobs:
           node marketing/build.test.mjs
           node tests/marketing-distribution.mjs
           node tests/marketing-retirement.mjs
+          node tests/steam-art.mjs
       - name: Build and test bounded demo
         run: npm run build:demo && npm run test:demo
       - name: Browser routes, layout and legacy service-worker migration
         env:
           MARKETING_SCREENSHOT_DIR: ${{ runner.temp }}/marketing-screenshots
         run: |
-          export CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)"
+          CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)"
+          export CHROMIUM_PATH
           test -n "$CHROMIUM_PATH"
           node tests/marketing-browser.mjs
           PLAYWRIGHT_EXECUTABLE_PATH="$CHROMIUM_PATH" node tests/demo-browser.mjs
