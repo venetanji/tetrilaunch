@@ -16,6 +16,20 @@ mod timing;
 pub(crate) use music::TRACK_NAMES;
 use music::{Library, Music, Score};
 
+#[derive(Debug, PartialEq)]
+struct Buses {
+    music: [f32; 2],
+    machinery: f32,
+}
+
+impl Buses {
+    fn mix(self, music: bool, effects: bool) -> [f32; 2] {
+        let bed = if music { self.music } else { [0.; 2] };
+        let texture = if effects { self.machinery } else { 0. };
+        bed.map(|sample| sample + texture)
+    }
+}
+
 pub(super) fn fire_inside_sky(beat: f64) -> [f32; 3] {
     song_sky(0, beat)
 }
@@ -337,23 +351,21 @@ impl Mixer {
                     }
                 }
                 let cues = shared.cues.swap(0, Relaxed);
-                if muted || shared.silence_fx.load(Relaxed) {
+                let effects = !shared.silence_fx.load(Relaxed);
+                if muted || !effects {
                     self.effects.active.clear();
                 } else if !paused && cues != 0 {
                     self.effects.trigger(cues);
                 }
-                let quiet = shared.silence_music.load(Relaxed);
+                let music = !shared.silence_music.load(Relaxed);
                 for frame in output.chunks_exact_mut(channels) {
                     frame.fill_with(|| T::from_sample(0.));
-                    let Some([left, right]) = self.music.output(paused, muted) else {
+                    let Some(buses) = self.music.output(paused, muted) else {
                         continue;
                     };
+                    let [left, right] = buses.mix(music, effects);
                     let fx = self.effects.sample();
-                    let mix = |value: f32| {
-                        T::from_sample(
-                            ((if quiet { 0. } else { value }) + fx * 0.45).clamp(-1., 1.),
-                        )
-                    };
+                    let mix = |value: f32| T::from_sample((value + fx * 0.45).clamp(-1., 1.));
                     if channels == 1 {
                         frame[0] = mix((left + right) * 0.5);
                     } else {

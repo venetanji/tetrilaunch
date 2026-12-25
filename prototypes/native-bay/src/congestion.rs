@@ -1,4 +1,4 @@
-use super::Clip;
+use super::{Buses, Clip};
 use std::time::SystemTime;
 
 const OPEN: f64 = 20000.;
@@ -94,7 +94,7 @@ impl Congestion {
         self.target_hz = OPEN * (MUFFLED / OPEN).powf(next);
     }
 
-    pub(super) fn mix(&mut self, bed: [f32; 2]) -> [f32; 2] {
+    pub(super) fn process(&mut self, bed: [f32; 2]) -> Buses {
         if self.target == 0. {
             self.quiet = self.quiet.saturating_add(1);
         }
@@ -119,7 +119,7 @@ impl Congestion {
         let (sin, cos) = (std::f64::consts::TAU * (self.cutoff / self.rate).min(0.5)).sin_cos();
         let alpha = sin / (2. * 1.122018454);
         let b = (1. - cos) * 0.5;
-        std::array::from_fn(|ch| {
+        let music = std::array::from_fn(|ch| {
             let x = bed[ch] as f64;
             let [x1, x2, y1, y2] = self.history[ch];
             let y = if self.cutoff >= self.rate * 0.5 {
@@ -128,8 +128,12 @@ impl Congestion {
                 (b * (x + 2. * x1 + x2) + 2. * cos * y1 - (1. - alpha) * y2) / (1. + alpha)
             };
             self.history[ch] = [x, x1, y, y1];
-            y as f32 + texture
-        })
+            y as f32
+        });
+        Buses {
+            music,
+            machinery: texture,
+        }
     }
 }
 
@@ -150,18 +154,18 @@ mod tests {
         cue.set(1.);
         cue.set(0.);
         for _ in 0..67200 {
-            cue.mix([0.; 2]);
+            cue.process([0.; 2]);
         }
         cue.set(1.);
         assert_eq!(cue.index, first);
         cue.set(0.);
         for _ in 0..67201 {
-            cue.mix([0.; 2]);
+            cue.process([0.; 2]);
         }
         cue.set(0.5);
         assert_eq!(cue.index, (first + 1) % 3);
         cue.reset();
-        assert_eq!(cue.mix([0.; 2]), [0.; 2]);
+        assert_eq!(cue.process([0.; 2]).mix(true, true), [0.; 2]);
         cue.set(1.);
         assert_eq!(cue.index, (first + 2) % 3);
     }
@@ -173,22 +177,43 @@ mod tests {
         cue.set(1.);
         cue.position = 0.;
         for _ in 0..3528 {
-            cue.mix([0.; 2]);
+            cue.process([0.; 2]);
         }
         let peak = 0.45 * 0.501187;
         let attack = peak * (1. - (-1.0_f32).exp());
-        assert!((cue.mix([0.; 2])[0] - attack).abs() < 0.0001);
+        assert!((cue.process([0.; 2]).machinery - attack).abs() < 0.0001);
         assert!((cue.position - (3529. + 0.12 * 3528. / std::f64::consts::E)).abs() < 1.);
         // Straddle the seam, then jump straight back to a full positive sample.
         cue.takes[0][44099] = -1.;
         cue.position = 44099.5;
-        assert_eq!(cue.mix([0.; 2]), [0.; 2]);
-        assert!((cue.mix([0.; 2])[0] - attack).abs() < 0.0001);
+        assert_eq!(cue.process([0.; 2]).mix(true, true), [0.; 2]);
+        assert!((cue.process([0.; 2]).machinery - attack).abs() < 0.0001);
         cue.set(0.);
         for _ in 0..15435 {
-            cue.mix([0.; 2]);
+            cue.process([0.; 2]);
         }
-        assert!((cue.mix([0.; 2])[1] - attack / std::f32::consts::E).abs() < 0.0001);
+        assert!((cue.process([0.; 2]).machinery - attack / std::f32::consts::E).abs() < 0.0001);
+    }
+
+    #[test]
+    fn congestion_respects_both_audio_switches_independently() {
+        let mut cue = Congestion::new(44100);
+        cue.takes = vec![vec![1.; 44100]];
+        cue.set(1.);
+        for _ in 0..44100 {
+            cue.process([0.5, -0.5]);
+        }
+        for (music, effects, expected) in [
+            (true, true, [0.5 + STATIC_GAIN, -0.5 + STATIC_GAIN]),
+            (true, false, [0.5, -0.5]),
+            (false, true, [STATIC_GAIN; 2]),
+            (false, false, [0.; 2]),
+        ] {
+            let actual = cue.process([0.5, -0.5]).mix(music, effects);
+            for (value, target) in actual.into_iter().zip(expected) {
+                assert!((value - target).abs() < 0.0001);
+            }
+        }
     }
 
     #[test]
@@ -198,7 +223,7 @@ mod tests {
         for (level, hz) in [(0., 20000.), (0.5, 4242.64), (1., 900.)] {
             cue.set(level);
             for i in 0..48000 {
-                let [low, high] = cue.mix([0.5, [0.5, 0., -0.5, 0.][i % 4]]);
+                let [low, high] = cue.process([0.5, [0.5, 0., -0.5, 0.][i % 4]]).music;
                 if i >= 47990 {
                     assert!((low - 0.5).abs() < 0.001);
                     if level == 1. {

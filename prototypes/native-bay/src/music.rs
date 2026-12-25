@@ -1,5 +1,5 @@
 // Use the same roles as run.ts BAY_TRACKS and main.ts syncMusic.
-use super::{congestion::Congestion, Clip, Clock};
+use super::{congestion::Congestion, Buses, Clip, Clock};
 use crate::{
     model::{Scene, View},
     session::Phase,
@@ -251,7 +251,7 @@ impl Music {
         self.song.as_ref().filter(|_| self.gain > 0.).map(|s| s.id)
     }
 
-    pub fn output(&mut self, paused: bool, muted: bool) -> Option<[f32; 2]> {
+    pub fn output(&mut self, paused: bool, muted: bool) -> Option<Buses> {
         if paused {
             return None;
         }
@@ -259,7 +259,7 @@ impl Music {
         (!muted).then_some(frame)
     }
 
-    fn sample(&mut self) -> [f32; 2] {
+    fn sample(&mut self) -> Buses {
         let play = match self.score.sting {
             None => true,
             Some(Sting::Broke) => self.current.is_none(),
@@ -283,16 +283,16 @@ impl Music {
                 self.cursor += 1;
             }
         }
-        // Congestion affects only music. Stingers and other cues stay clear.
-        let mut out = self.congestion.mix(bed);
+        // Filter the bed before adding stingers. The machinery stays on the FX bus.
+        let mut out = self.congestion.process(bed);
         for (channel, step) in [(&mut self.current, self.fade), (&mut self.tail, -self.fade)] {
             if let Some(v) = channel {
                 v.gain = (v.gain + step).clamp(0., 1.);
                 if let Some(clip) = &self.bank[v.id as usize] {
                     if v.gain > 0. && v.pos < clip.length(self.rate) {
                         let sample = clip.sample(v.pos, self.rate);
-                        for i in 0..2 {
-                            out[i] += sample[i] * STING_GAIN * v.gain;
+                        for (channel, value) in out.music.iter_mut().zip(sample) {
+                            *channel += value * STING_GAIN * v.gain;
                         }
                         v.pos += 1;
                         continue;
@@ -481,7 +481,7 @@ mod tests {
         assert_eq!(m.current.as_ref().unwrap().pos, 24000);
         let mut energy = 0.;
         for _ in 0..44100 {
-            energy += m.sample()[0].abs();
+            energy += m.sample().music[0].abs();
         }
         assert!(energy > 1.);
         let end = m.bank[Sting::Refit as usize]
