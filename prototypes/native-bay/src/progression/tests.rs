@@ -1,0 +1,423 @@
+use super::*;
+use profile::STOCK;
+
+// Expected values here come from the original levelForRun, hazardOffers,
+// togglePick and notchPrice functions, with no script engine in the tests.
+#[test]
+fn every_bay_uses_the_original_quota_and_stock_row_price() {
+    let targets = [
+        [1080, 1260, 1440, 1620, 1800, 1980, 2160, 2340, 2520, 2700],
+        [1116, 1300, 1484, 1668, 1852, 2036, 2220, 2404, 2588, 2772],
+        [1152, 1340, 1528, 1716, 1904, 2092, 2280, 2468, 2656, 2844],
+        [1188, 1380, 1572, 1764, 1956, 2148, 2340, 2532, 2724, 2916],
+        [1224, 1420, 1616, 1812, 2008, 2204, 2400, 2596, 2792, 2988],
+        [1260, 1460, 1660, 1860, 2060, 2260, 2460, 2660, 2860, 3060],
+        [1296, 1500, 1704, 1908, 2112, 2316, 2520, 2724, 2928, 3132],
+        [1332, 1540, 1748, 1956, 2164, 2372, 2580, 2788, 2996, 3204],
+        [1436, 1659, 1882, 2104, 2327, 2549, 2772, 2995, 3217, 3440],
+        [1544, 1782, 2020, 2257, 2495, 2732, 2970, 3208, 3445, 3683],
+    ];
+    for (m, row) in targets.iter().enumerate() {
+        let mut run = Run::new(140, m as u8 + 1, STOCK, 0);
+        for (i, &target) in row.iter().enumerate() {
+            run.bay = i as u8 + 1;
+            let bare = base_level(run.mark, run.bay);
+            let stock = level_for_run(&run);
+            assert_eq!(bare.target_score, target);
+            assert_eq!(stock.target_score, target);
+            assert_eq!(bare.score_per_line, 100 + i as i32 * 10);
+            assert_eq!(stock.score_per_line, bare.score_per_line + 15);
+            assert_eq!(stock.starting_funds, 8 * stock.launch_cost + 60);
+            assert_eq!(stock.joint_break_stretch.is_infinite(), (m, i) == (9, 9));
+        }
+    }
+}
+
+#[test]
+fn original_deals_keep_two_slots_and_the_mark_four_partner() {
+    // Each pair of hexadecimal digits is the original hand after a bay.
+    // The high notch tie is intentional. Mark 4 prefers Time over Cost.
+    let axes = [0, 3, 3, 1, 0, 0, 0, 0, 0, 0, 0];
+    for (seed, mark, expected) in [
+        (0, 2, "1213232323132313"),
+        (0, 4, "1225353525252425"),
+        (0, 6, "2557474656453667"),
+        (0, 10, "239a132989281468"),
+        (140, 2, "1212231212231313"),
+        (140, 4, "3425151425141425"),
+        (140, 6, "1457271457342657"),
+        (140, 10, "255a15286a49346a"),
+        (u32::MAX, 2, "2312232313122312"),
+        (u32::MAX, 4, "3425343425124525"),
+        (u32::MAX, 6, "4556452657234767"),
+        (u32::MAX, 10, "285735385923265a"),
+    ] {
+        let actual: String = (1..=8)
+            .flat_map(|bay| hazard_offers(seed, mark, bay, axes))
+            .map(|id| char::from_digit(id as u32, 16).unwrap())
+            .collect();
+        assert_eq!(actual, expected, "seed {seed}, tier {mark}");
+    }
+    assert_eq!(hazard_offers(140, 4, 2, [0; 11]), [4, 5]);
+}
+
+#[test]
+fn capstone_taps_use_the_same_indices_as_the_shipped_draft() {
+    let mut run = Run::new(140, 10, STOCK, 0);
+    run.bay = 2;
+    let mut h = vec![];
+    assert_eq!(run.hand(), [2, 5]);
+    for axis in [2, 2] {
+        run.toggle(&mut h, axis);
+    }
+    assert!(h.is_empty());
+    run.bay = 3;
+    for axis in [5, 5] {
+        run.toggle(&mut h, axis);
+    }
+    assert_eq!(h, [5, 5]);
+    run.toggle(&mut h, 10);
+    assert_eq!(h, [5, 10]);
+    run.toggle(&mut h, 5);
+    assert_eq!(h, [10]);
+    run.bay = 4;
+    h.clear();
+    for axis in [1, 1] {
+        run.toggle(&mut h, axis);
+    }
+    assert_eq!(h, [1, 1]);
+    assert_eq!(run.project(&h).hazards[1], 2);
+    run.bay = 10;
+    assert_eq!(run.hand(), [18, 19]);
+    assert_eq!(run.quota(), 1);
+}
+
+#[test]
+fn ratchets_scale_by_mark_and_cap_the_clock_board_and_belt() {
+    let prices = [
+        (4, 6, 2583),
+        (6, 10, 4179),
+        (10, 16, 6762),
+        (16, 26, 10941),
+        (26, 42, 17703),
+    ];
+    for mark in 1..=10 {
+        let (levy, cut, full) = prices[usize::from((mark - 1u8) / 2)];
+        let mut run = Run::new(140, mark, STOCK, 0);
+        let base = level_for_run(&run);
+        run.hazards = [0, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0];
+        let third = level_for_run(&run);
+        assert_eq!(third.launch_cost - base.launch_cost, levy);
+        assert_eq!(base.time_limit_sec - third.time_limit_sec, cut);
+        run.hazards = [16; 11];
+        let capped = level_for_run(&run);
+        assert_eq!(capped.launch_cost - base.launch_cost, full);
+        assert_eq!(capped.time_limit_sec, 45);
+        assert_eq!(capped.compactor_open_cells, 9);
+        assert!((capped.material_mix.iter().sum::<f64>() - 1. / 3.).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn all_final_clauses_arm_only_on_the_last_bay() {
+    for (id, name) in FINALS.iter().enumerate() {
+        let mut run = Run::new(0, id as u8 / 2 + 1, [3; 10], 0);
+        run.bay = 9;
+        let ninth = level_for_run(&run);
+        run.inspection = Some(id);
+        assert_eq!(level_for_run(&run), ninth);
+        run.bay = 10;
+        let last = level_for_run(&run);
+        run.inspection = None;
+        assert_ne!(last, level_for_run(&run), "{name}");
+        if [12, 18, 19].contains(&id) {
+            assert!((last.material_mix.iter().sum::<f64>() - 1.).abs() < 1e-12);
+        }
+        if id == 9 {
+            assert!(last.joint_break_stretch.is_infinite());
+            assert!(last.weak_bond_types.is_empty());
+        }
+    }
+}
+
+fn career() -> Career {
+    let mut c = Career::default();
+    c.profile.licence = 10;
+    c.seed_word = 140;
+    c.tier = 1;
+    c.home();
+    c
+}
+fn click(c: &mut Career, id: &str) {
+    let menu = c.menu.as_ref().unwrap();
+    assert!(
+        menu.items.iter().any(|i| i.action == id && !i.disabled),
+        "{id} unavailable: {menu:?}"
+    );
+    c.action(id);
+}
+fn clear(c: &mut Career) {
+    let l = &c.bay.as_ref().unwrap().level;
+    let r = Report {
+        won: true,
+        funds: l.target_score + 220,
+        lines: 10,
+        scrap: l.scrap_per_line * 10,
+        ..Default::default()
+    };
+    c.finish(r);
+    c.finish(r);
+}
+fn next(c: &mut Career) {
+    click(c, "run:continue");
+    if c.progress.phase == Phase::Refit {
+        let before = c.run.unwrap();
+        click(c, "run:add:4");
+        click(c, "run:undo:4");
+        assert_eq!(c.run, Some(before));
+        click(c, "run:add:4");
+        click(c, "run:pay");
+        assert_eq!(
+            c.run.unwrap().scrap,
+            before.scrap - REFIT_COST[before.tiers[REACTOR] as usize]
+        );
+    }
+    let run = c.run.unwrap();
+    for pick in &run.hand()[..run.quota()] {
+        click(c, &format!("run:pick:{pick}"));
+    }
+    let preview = level_for_run(&run.project(&c.progress.picks));
+    click(c, "run:launch");
+    assert_eq!(c.bay.as_ref().unwrap().level, preview);
+}
+
+#[test]
+fn play_the_ladder_by_menu_through_all_ten_tier_claims() {
+    let mut c = career();
+    for tier in 1..=10 {
+        for card in 0..3 {
+            let id = format!("day-{tier}-{card}");
+            assert_eq!(c.profile.record_contract(&id, tier), 15);
+            assert_eq!(c.profile.record_contract(&id, tier), 0);
+        }
+        click(&mut c, "run:deep");
+        for bay in 1..=10 {
+            let run = c.run.unwrap();
+            assert_eq!((run.mark, run.bay), (tier, bay));
+            assert_eq!(run.carry, if bay == 1 { 0 } else { 150 });
+            assert_eq!(
+                run.tiers[REACTOR],
+                match bay {
+                    1..=3 => 1,
+                    4..=6 => 2,
+                    _ => 3,
+                }
+            );
+            clear(&mut c);
+            if bay < 10 {
+                next(&mut c);
+            }
+        }
+        assert_eq!(c.profile.runs, u32::from(tier));
+        assert_eq!(c.profile.sealed_marks.len(), tier as usize);
+        assert_eq!(c.records.len(), tier as usize);
+        assert!(c.profile.ready());
+        assert!(!c.profile.skydeck_open());
+        assert_eq!(c.profile.loadout, STOCK);
+        assert_eq!(c.profile.salvage, 60 * i32::from(tier));
+        click(&mut c, "home");
+        click(&mut c, "run:claim");
+        assert!(!c.profile.ready());
+        assert_eq!(c.profile.mark, tier);
+    }
+    assert!(c.profile.skydeck_open());
+    assert_eq!(c.profile.record_run(10, 10, true, 0, false), 15);
+    assert_eq!(c.profile.record_run(10, 10, true, 0, false), 0);
+    for id in ["a", "b", "c"] {
+        assert_eq!(c.profile.record_contract(id, 10), 15);
+    }
+    assert_eq!(c.profile.tier_contracts, 0);
+    assert!(!c.profile.tier_run_done);
+    assert_eq!(c.profile.salvage, 660);
+}
+
+#[test]
+fn retry_restores_snapshot_and_refiles_once_without_a_seal() {
+    let mut c = career();
+    click(&mut c, "run:deep");
+    c.pause();
+    click(&mut c, "run:retry");
+    assert_ne!(c.run.unwrap().seed, 140);
+    assert_eq!(c.run.unwrap().restarts, 0);
+    clear(&mut c);
+    next(&mut c);
+    let start = c.bay.clone().unwrap();
+    c.finish(Report::default());
+    click(&mut c, "run:retry");
+    click(&mut c, "run:back");
+    assert_eq!(c.run.unwrap().restarts, 0);
+    click(&mut c, "run:retry");
+    click(&mut c, "run:accept");
+    assert_eq!(c.run.unwrap().restarts, 1);
+    assert_eq!(start.seed, c.bay.as_ref().unwrap().seed);
+    assert_eq!(start.level, c.bay.as_ref().unwrap().level);
+    for bay in 2..=10 {
+        clear(&mut c);
+        if bay < 10 {
+            next(&mut c);
+        }
+    }
+    assert_eq!(c.profile.runs, 1);
+    assert_eq!(c.profile.best_bay, 10);
+    assert!(c.profile.sealed_marks.is_empty());
+    assert_eq!(c.profile.salvage, 15);
+}
+
+#[test]
+fn school_rescue_budget_locks_mounting_and_shed() {
+    let mut p = Profile {
+        licence: 4,
+        ..Profile::default()
+    };
+    let id = "378114-1-0";
+    assert_eq!(p.record_contract(id, 1), 15);
+    assert_eq!(p.record_contract(id, 1), 0);
+    p.salvage = 0;
+    assert_eq!(p.record_contract(id, 1), 15);
+    assert!(!p.buy(1));
+    assert!(p.buy(REACTOR));
+    assert_eq!(p.record_contract(id, 1), 0);
+    p.licence = 10;
+    p.salvage = 500;
+    assert!(p.buy(1));
+    assert!(!p.buy(0));
+    assert!(p.buy(3));
+    assert!(!p.buy(3));
+    p.mark = 1;
+    assert!(p.buy(0));
+    assert!(p.buy(2));
+    assert!(p.stowed[2]);
+    assert!(!p.mount(2));
+    let cost = p.cost();
+    assert!(p.mount(3));
+    assert!(p.mount(2));
+    assert_eq!(p.cost(), cost);
+    assert_eq!(p.mounted()[3], 0);
+    assert!(p.buy_slot());
+    assert!(p.mount(3));
+    assert_eq!(p.count(), 5);
+    assert!(p.valid());
+    let json = serde_json::to_string(&p).unwrap();
+    assert_eq!(p, serde_json::from_str(&json).unwrap());
+}
+
+#[test]
+fn skydeck_and_tier_s_keep_their_own_records_without_ladder_rewards() {
+    let mut c = career();
+    c.profile.mark = 10;
+    c.profile.sealed_marks = (1..=10).collect();
+    let before = c.profile.clone();
+    let mut sky = Run::new(140, 10, [2; 10], 120);
+    sky.skydeck = Some([0, 2, 4]);
+    sky.advance(&level_for_run(&sky), Report::default());
+    assert_eq!(sky.thaw, 0);
+    assert_eq!(sky.bonds, 0);
+    let mut order = [0; 10];
+    order[THAW] = 1;
+    order[BONDS] = 1;
+    let updated = sky.quote(order).unwrap();
+    assert_eq!((updated.bonds, updated.thaw, updated.scrap), (1, 3, 15));
+    sky.bay = 10;
+    assert!(!sky.inspection_due());
+    assert_eq!(sky.quota(), 1);
+    play_run(&mut c, sky);
+    c.pause();
+    c.action("run:retry");
+    assert!(c.paused);
+    assert_eq!(c.run, Some(sky));
+    c.resume();
+    clear(&mut c);
+    assert_eq!(before, c.profile);
+    let mut sandbox = Run::new(140, 10, STOCK, 0);
+    sandbox.sandbox = true;
+    sandbox.bay = 10;
+    play_run(&mut c, sandbox);
+    clear(&mut c);
+    assert_eq!(before, c.profile);
+    assert_eq!(c.records.len(), 2);
+}
+
+#[test]
+fn workshop_routes_paid_systems_to_real_drills_and_fits_the_run() {
+    let mut c = career();
+    c.profile.salvage = 600;
+    click(&mut c, "run:workshop");
+    click(&mut c, "run:system:1");
+    click(&mut c, "run:buy:1");
+    assert_eq!(c.profile.salvage, 585);
+    assert!(c.profile.drill_seen[1]);
+    click(&mut c, "run:drill:1");
+    assert_eq!(c.bay.as_ref().unwrap().mode, "drill");
+    c.pause();
+    click(&mut c, "mission:quit");
+    assert_eq!(c.menu.as_ref().unwrap().title, "Workshop");
+    click(&mut c, "run:system:1");
+    click(&mut c, "run:buy:1");
+    assert_eq!(c.profile.loadout[1], 2);
+    click(&mut c, "run:mount:1");
+    assert_eq!(c.profile.mounted(), STOCK);
+    click(&mut c, "run:mount:1");
+    click(&mut c, "run:workshop");
+    click(&mut c, "run:extra:1");
+    click(&mut c, "run:extra:0");
+    c.action("run:extra:0");
+    assert_eq!(c.profile.salvage, 425);
+    assert!(c.profile.has("survey"));
+    click(&mut c, "home");
+    click(&mut c, "run:deep");
+    let run = c.run.unwrap();
+    assert_eq!((run.tiers[1], run.scrap), (2, 30));
+    assert!((c.bay.unwrap().level.launch_power - 1.12).abs() < 1e-5);
+}
+
+#[test]
+fn only_a_complete_staged_order_can_spend_scrap() {
+    let mut c = career();
+    let mut run = Run::new(140, 1, STOCK, 89);
+    run.bay = 3;
+    play_run(&mut c, run);
+    clear(&mut c);
+    click(&mut c, "run:continue");
+    click(&mut c, "run:add:4");
+    click(&mut c, "run:add:4");
+    let balance = c.run.unwrap().scrap;
+    c.action("run:add:4");
+    assert_eq!(c.run.unwrap().scrap, balance);
+    assert_eq!(c.progress.order[4], 2);
+    click(&mut c, "run:pay");
+    c.action("run:pay");
+    assert_eq!(c.run.unwrap().scrap, balance - 90);
+    assert_eq!(c.run.unwrap().scrap_earned, balance);
+    assert_eq!(c.run.unwrap().tiers[4], 3);
+    assert_eq!(c.profile.loadout, STOCK);
+    c.action("run:launch");
+    assert_eq!(c.progress.phase, Phase::Draft);
+}
+
+#[test]
+fn one_bay_practice_replays_the_same_setup_and_leaves_the_ladder_unchanged() {
+    let mut c = career();
+    c.practice = true;
+    let mut run = Run::new(140, 5, STOCK, 0);
+    run.sandbox = true;
+    run.material = Some(2);
+    let before = c.profile.clone();
+    play_run(&mut c, run);
+    let l = c.bay.as_ref().unwrap().level.clone();
+    assert_eq!(l.material_mix[2], 1.);
+    clear(&mut c);
+    assert_eq!(c.progress.phase, Phase::Result);
+    assert_eq!(c.profile, before);
+    click(&mut c, "run:restart");
+    assert_eq!(c.bay.unwrap().level, l);
+}
