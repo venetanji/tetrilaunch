@@ -163,7 +163,7 @@ fn stamp(bits: vec2u, uv: vec2u) -> bool {
 // Bay 3. Move the painted express in depth along the two converging rails.
 // Coordinates here are in the original 640x360 painting. The inverse of
 // railway.rs's projection keeps each wheel on its rail as the cars pass.
-fn express(tile: vec2u, pixel: vec2u, position: f32, bands: vec3f) -> vec3f {
+fn express(tile: vec2u, pixel: vec2u, position: f32, bands: vec3f, reveal: f32) -> vec3f {
     let p = vec2f(pixel)+0.5;
     let vanishing = vec2f(15.,249.);
     // The lower railway runs behind the HUD and the cargo stack. Lift
@@ -180,7 +180,16 @@ fn express(tile: vec2u, pixel: vec2u, position: f32, bands: vec3f) -> vec3f {
         }
         return textureLoad(atlas,tile+pixel,0).rgb;
     }
-    let base = textureLoad(atlas,tile+pixel,0).rgb;
+    var base = textureLoad(atlas,tile+pixel,0).rgb;
+    if reveal>0. {
+        // The express rounds the bend into the neon city. Carry the
+        // incoming skyline behind the viaduct, keeping the rail bed fixed.
+        let skyline = vec2u(u32(p.x*0.85+48.+42.*sin(position*0.035)),u32(57.+p.y*0.70));
+        let city=textureLoad(atlas,vec2u(0u,864u)+skyline,0).rgb;
+        let night=vec3f(city.r*0.58,city.g*0.94,city.b*1.24)+vec3f(0.01,0.03,0.07);
+        let blend=smoothstep(0.,0.62,reveal-0.33*p.x/640.)*(1.-smoothstep(154.,230.,p.y));
+        base=mix(base,night,blend);
+    }
     if d.x<1. || p.y<81. {return base;}
     let lane = d.y/d.x;
     let scale = 0.55+d.x*0.0025;
@@ -277,9 +286,44 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
     let tile = vec2u(0u,144u+360u*(bay-2u));
     var paint: vec3f;
     if bay == 3u && level >= 0. {
-        paint = express(tile,pixel,position,bands);
+        paint = express(tile,pixel,position,bands,cue.w);
     } else {
         paint = textureLoad(atlas,tile+pixel,0).rgb;
+    }
+    if cue.w>0. && bay==6u {
+        // Polar dawn. Keep the palace silhouette in front of the solar
+        // disc. Broken horizontal streaks carry its reflection on the lake.
+        let sky = (1.-smoothstep(0.22,0.46,y))*smoothstep(0.01,0.10,abs(x-0.5)-0.23*y);
+        let ray = vec2f(p.x-828.,p.y-136.+14.*sin(position*0.12));
+        let r = length(ray);
+        let horizon = mix(vec3f(0.24,0.10,0.42),vec3f(1.,0.52,0.24),smoothstep(0.,0.35,y));
+        let stripe = smoothstep(0.23,0.27,fract(ray.y/13.))*smoothstep(0.,80.,ray.y);
+        let sunset = horizon + vec3f(0.98,0.75,0.34)*((1.-smoothstep(95.,97.,r))*(1.-stripe)+0.24*ribbon(r,225.));
+        let ice = paint*vec3f(1.37,0.74,0.83)+vec3f(0.2,0.04,0.06)*paint.b;
+        let lake = smoothstep(0.67,0.75,y)*(1.-smoothstep(0.9,0.99,y));
+        let ripple = 0.5+0.5*sin(y*363.+6.*sin(5.5*x+beat)+position);
+        let reflection = vec3f(1.,0.63,0.23)*lake*ripple*ribbon(ray.x+45.*sin(y*135.+beat),115.);
+        paint=mix(paint,mix(ice,sunset,sky*0.87)+reflection,cue.w);
+    }
+    if cue.w>0. && bay==8u && y<0.47 {
+        // An ochre ring system crosses the launch window. The tilted
+        // ring passes behind the gas giant on its upper half.
+        let q = p-vec2f(356.+32.*sin(position*0.09),83.);
+        let radius = length(q);
+        let ring = vec2f(q.x,(q.y+0.24*q.x)*4.6);
+        let distance = length(ring);
+        let globe = 1.-smoothstep(147.,149.,radius);
+        let depth = sqrt(max(0.,1.-radius*radius/(149.*149.)));
+        let bands_y = q.y+11.*depth+4.*sin(q.x*0.035+position*0.19);
+        let belt=0.51+0.24*sin(bands_y*0.22)+0.15*sin(bands_y*0.61)+0.10*sin(bands_y*1.77);
+        let bands_c=mix(vec3f(0.69,0.18,0.26),vec3f(1.,0.86,0.52),belt);
+        let planet=bands_c*(0.29+0.69*max(0.,depth*0.71+q.x*0.004));
+        let arc=smoothstep(183.,188.,distance)*(1.-smoothstep(273.,278.,distance));
+        let dust=arc*(0.63+0.22*sin(distance*0.37)+0.14*sin(distance*1.3))*(1.-ribbon(distance-241.,9.));
+        let orbit=mix(paint*vec3f(0.81,0.74,1.),planet,globe)+vec3f(1.,0.73,0.49)*dust*select(1.-globe,1.,ring.y>0.);
+        let border=1.-smoothstep(0.27,0.41,y);
+        let tower=smoothstep(0.012,0.055,abs(x-0.50)-0.09*y);
+        paint=mix(paint,orbit+vec3f(0.32,0.19,0.48)*ribbon(radius-149.,32.),cue.w*border*tower);
     }
     let light = max(paint.r,max(paint.g,paint.b));
     let a = sin(x*5.5 + beat) + 0.45*sin(x*9.5 - beat*2.);
@@ -326,7 +370,7 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
         case 3u: {
             // Long desert sunset. A setting disc and cloud gaps pass
             // behind the silhouette instead of painting over the train.
-            let sky = (1.-smoothstep(0.26,0.56,y))*smoothstep(0.24,0.57,paint.b);
+            let sky = (1.-peak)*(1.-smoothstep(0.26,0.56,y))*smoothstep(0.24,0.57,paint.b);
             let center = vec2f(265.+138.*sin(t*0.061)+112.*sections.x,142.+65.*sections.y-29.*sections.z);
             let r = length(p-center);
             let band = sin(p.y*0.32+0.6*sin(t*0.41)+a);
@@ -635,6 +679,48 @@ fn rail(p: vec2f, size: vec2f, side: f32, signal: vec3f, drive: vec2f) -> vec3f 
     return c * (0.86+0.17*grit);
 }
 
+// The eight material rows share the same icon positions, including on
+// fragments. Preserve the painted diamonds, incandescent seams and frost.
+fn cargo_finish(face: vec4f, material: vec4f, source: vec2u) -> vec4f {
+    let finish = source.y/240u;
+    if finish==0u {return face;}
+    let p = vec2i(i32(source.x),i32(source.y%240u));
+    var badge = vec2i(177,177);
+    if p.x>=240 {badge=vec2i(672,62);}
+    if p.x>=720 {badge=vec2i(1017,62);}
+    if p.x>=1080 {badge=vec2i(1362,177);}
+    if p.x>=1440 {badge=vec2i(1507,182);}
+    if p.x>=1800 {badge=vec2i(2097,62);}
+    if p.x>=2160 {badge=vec2i(2222,57);}
+    let d = abs(p-badge);
+    if d.x+d.y<=select(32,46,finish==2u) {return material;}
+    let m = material.rgb;
+    let value = dot(face.rgb,vec3f(0.27,0.56,0.17));
+    var dark = vec3f(0.075,0.06,0.13);
+    var lit = vec3f(0.94,0.84,0.74);
+    var mark = false;
+    switch finish {
+        case 1u: {mark = m.r > 0.62 && m.b < 0.32;}
+        case 2u: {
+            dark=vec3f(0.22,0.02,0.06); lit=vec3f(1.45,0.38,0.19);
+            mark=m.g>0.58 && m.b<0.42;
+        }
+        case 3u: {lit=vec3f(0.39,1.12,1.52); mark=m.b>0.86 && m.g>0.78;}
+        case 4u: {lit=vec3f(0.79,0.48,0.55); mark=m.r>0.77 && m.b<0.38;}
+        case 5u: {lit=vec3f(0.86,0.47,1.); mark=m.r>0.56 && m.b>0.65;}
+        case 6u: {
+            lit=vec3f(0.62,0.68,1.36);
+            mark=(m.r>0.75 && m.g<0.5) || (m.b>0.87 && m.g>0.65);
+        }
+        default: {lit=vec3f(1.46,0.96,0.28); mark=m.r>0.98 && m.g>0.84;}
+    }
+    let coating=mix(dark,lit,clamp(value*1.12,0.,1.));
+    // The old keyboard has ivory keys in this strip. They belong to the
+    // instrument, unlike the shared hazard decals and edge stripes.
+    if p.x>335 && p.x<626 && p.y>45 && p.y<94 && finish!=4u {mark=false;}
+    return vec4f(select(coating,m,mark && material.a>0.75),face.a);
+}
+
 @fragment
 fn fs(v: Varyings) -> @location(0) vec4f {
     let p = v.local;
@@ -691,7 +777,8 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             }
             // A fracture is confined to the outer sixth of a cell. Check
             // the joint in full-resolution coordinates before choosing a mip.
-            let mask = u32(v.style.w);
+            let mask = u32(v.style.w) & 15u;
+            let theme = u32(v.style.w) >> 4u;
             if mask != 0u {
                 let band = size.x / 6u;
                 let sides = select(0u,1u,texel.x<band) | select(0u,2u,texel.x>=size.x-band)
@@ -702,7 +789,17 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             // miniatures and the menu demo without a second scale setting.
             let density = world_per_pixel * f32(size.y) / (2.0 * half.y);
             let lod = select(0u,1u,density >= 1.7) + select(0u,1u,density >= 3.4);
-            let tile = textureLoad(yard, source >> vec2u(lod), i32(lod));
+            var tile = textureLoad(yard, source >> vec2u(lod), i32(lod));
+            if theme!=0u {
+                let uv=origin+texel;
+                let art=vec2u(uv.x,theme + uv.y%240u);
+                let face=textureLoad(yard,art >> vec2u(lod),i32(lod));
+                // Only replace pixels changed by the original fracture.
+                // Untorn portions of the cell keep their own painted face.
+                if source.y==uv.y || all(tile==textureLoad(yard,uv >> vec2u(lod),i32(lod))) {
+                    tile=cargo_finish(face,tile,uv);
+                }
+            }
             if style == 11 {
                 // Mask the ready/load tint with the worn rim and transparent
                 // corners of the cargo. Tint accounts for 29/84 of the ghost.

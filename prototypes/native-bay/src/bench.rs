@@ -55,8 +55,10 @@ impl Trial {
                 change: 0.5,
                 build: 0.,
                 peak: 1.,
+                reveal: 1.,
             },
         };
+
         d.draw(
             texture,
             &scene,

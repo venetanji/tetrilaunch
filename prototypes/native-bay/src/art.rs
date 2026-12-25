@@ -371,8 +371,13 @@ impl Art {
                 0
             },
         ];
+        let peak = if matches!(bay, 3 | 6 | 8) {
+            d.reveal
+        } else {
+            d.peak
+        };
         sky.glyph = [
-            u32::from_le_bytes([self.sky.energy, d.hit, d.change, d.peak].map(byte)),
+            u32::from_le_bytes([self.sky.energy, d.hit, d.change, peak].map(byte)),
             u32::from_le_bytes([moon, d.bass, d.mid, d.treble].map(byte)),
         ];
         if view.fx {
@@ -405,6 +410,7 @@ impl Art {
                 b.vent(scene.press_x, view.time);
             }
             let landing = b.guide(scene, view.time, view.fx);
+            let cargo_start = b.0.len();
             b.belt(scene);
             b.cannon(scene);
             for block in &scene.blocks {
@@ -422,6 +428,7 @@ impl Art {
             }
             // Keep the silhouette readable when aiming through settled cargo.
             b.landing_preview(scene, landing);
+            b.cargo_set(cargo_start, bay);
             for &(start, event, angle) in &self.bursts {
                 b.burst(event, view.time - start, angle);
             }
@@ -463,6 +470,7 @@ impl Art {
         } else if view.paused || scene.over {
             b.overlay(scene, view);
         }
+
         let bytes = bytemuck::cast_slice(&b.0);
         if bytes.len() as u64 > self.buffer.size() {
             self.buffer = Self::buffer(gpu.device, b.0.len().next_power_of_two());

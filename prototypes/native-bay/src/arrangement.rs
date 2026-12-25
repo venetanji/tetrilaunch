@@ -193,6 +193,10 @@ impl Arrangement {
         if let Some(at) = self.climax {
             let bars = (beat - at) / self.meter;
             d.peak = (bars * 4.).min(4. - bars).clamp(0., 1.);
+            // A full scene change needs a bar of lead-in. Land on the
+            // first beat of the climax and fade back during the fourth bar.
+            let x = (bars + 1.).min(4. - bars).clamp(0., 1.);
+            d.reveal = x * x * (3. - 2. * x);
         }
         d
     }
@@ -217,6 +221,16 @@ mod tests {
         assert_eq!(song.read(0., 64.).change, 1.);
         assert_eq!(song.read(0., 74.).peak, 1.);
         assert_eq!(song.read(0., 80.).peak, 0.);
+        for (beat, value) in [
+            (60., 0.),
+            (62., 0.5),
+            (64., 1.),
+            (76., 1.),
+            (78., 0.5),
+            (80., 0.),
+        ] {
+            assert_eq!(song.read(0., beat).reveal, value);
+        }
     }
 
     #[test]

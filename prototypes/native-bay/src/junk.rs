@@ -10,7 +10,10 @@ const WIDTH: u32 = 21 * TEXELS;
 const CARGO_HEIGHT: u32 = 32 * TEXELS;
 const GEAR_Y: u32 = CARGO_HEIGHT + TEXELS;
 const SKYLINE_Y: u32 = GEAR_Y + 384;
-const HEIGHT: u32 = SKYLINE_Y + 744;
+const THEMES_Y: u32 = SKYLINE_Y + 744;
+const HEIGHT: u32 = THEMES_Y + 9 * 2 * TEXELS;
+#[path = "cargo_art.rs"]
+mod cargo_art;
 const LEVELS: u32 = 3;
 
 // Left edge in cells, indexed by the native I O T S Z J L order. Both
@@ -71,10 +74,12 @@ fn foreground() -> Vec<u8> {
         CARGO_HEIGHT,
         cargo,
     );
+    let (yard, themes) = yard.split_at_mut(((THEMES_Y - CARGO_HEIGHT) * WIDTH * 4) as usize);
+    cargo_art::paint(themes);
     read_sheet(
         include_bytes!("../assets/scrapyard.png"),
         WIDTH,
-        HEIGHT - CARGO_HEIGHT,
+        THEMES_Y - CARGO_HEIGHT,
         yard,
     );
     let mut luxury = vec![0; 480 * 120 * 4];
@@ -208,6 +213,20 @@ pub(super) fn atlas(
 }
 
 impl Batch {
+    // Keep the original material coordinates. The upper bits select a row
+    // of alternate faces, leaving the four exposed-edge bits intact.
+    pub(super) fn cargo_set(&mut self, first: usize, bay: usize) {
+        if !(2..=10).contains(&bay) {
+            return;
+        }
+        let row = THEMES_Y + (bay as u32 - 2) * 2 * TEXELS;
+        for q in &mut self.0[first..] {
+            if matches!(q.style[0], 5. | 11.) && q.glyph[0] >> 16 < CARGO_HEIGHT / 2 {
+                q.style[3] += (row << 4) as f32;
+            }
+        }
+    }
+
     pub(super) fn yard_skyline(&mut self) {
         self.sprite([640., 390., 1280., 520.], [0, SKYLINE_Y, 1792, 744], 0.);
     }
@@ -436,7 +455,7 @@ fn reduced_sheets_keep_coverage_and_the_tv_rim() {
 fn cutouts_keep_dark_ink_along_transparency() {
     let rgba = sheet().as_chunks::<4>().0;
     let w = WIDTH as usize;
-    for i in GEAR_Y as usize * w..rgba.len() {
+    for i in GEAR_Y as usize * w..THEMES_Y as usize * w {
         let [r, g, b, a] = rgba[i];
         assert!(matches!(a, 0 | 255));
         if a == 0 || r.min(g).min(b) < 100 {
@@ -602,6 +621,113 @@ fn lettering_keeps_both_sides_of_the_contour_for_all_used_glyphs() {
                 "missing glyph {} in face {channel}",
                 code as char
             );
+        }
+    }
+}
+
+#[test]
+fn distinct_cargo_for_each_bay_stays_inside_the_physical_cells() {
+    use std::collections::HashSet;
+    use std::hash::{DefaultHasher, Hasher};
+    let data = sheet();
+    let mut seen = HashSet::new();
+    for bay in 1..=10 {
+        let y0 = if bay == 1 {
+            0
+        } else {
+            THEMES_Y + (bay - 2) * 2 * TEXELS
+        };
+        for shape in 0..7 {
+            let mut face = DefaultHasher::new();
+            let points = cells(shape);
+            let width = points.iter().map(|p| p[0] as u32 + 1).max().unwrap();
+            for j in 0..2 {
+                for i in 0..width {
+                    let mut area = 0;
+                    for y in 0..TEXELS {
+                        let start = ((y0 + j * TEXELS + y) * WIDTH
+                            + (LEFT[shape as usize] + i) * TEXELS)
+                            as usize
+                            * 4;
+                        let row = &data[start..start + TEXELS as usize * 4];
+                        face.write(row);
+                        area += row.as_chunks::<4>().0.iter().filter(|p| p[3] > 127).count();
+                    }
+                    if points.contains(&[i as f32, j as f32]) {
+                        assert!(
+                            area > 6000,
+                            "bay {bay} shape {shape} cell {i},{j} ink {area}"
+                        );
+                    } else if bay > 1 {
+                        assert_eq!(area, 0, "bay {bay} shape {shape} cell {i},{j}");
+                    }
+                }
+            }
+            assert!(
+                seen.insert(face.finish()),
+                "duplicate bay {bay} shape {shape}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_belt_ghost_and_severed_objects_keep_one_set_and_material() {
+    use crate::model::FINISHES;
+    for bay in 1..=10 {
+        let row = if bay == 1 {
+            0
+        } else {
+            THEMES_Y + (bay as u32 - 2) * 2 * TEXELS
+        };
+        for shape in 0..7 {
+            for finish in 0..FINISHES.len() as u8 {
+                let mut b = Batch::default();
+                b.machine([0.; 4], [0, 0, 64, 64], 0.);
+                b.preview(shape, finish, 1, [0., 0.], 17.);
+                b.preview(shape, finish, 1, [0., 0.], 40.);
+                b.0[2].style[0] = 11.;
+                let mut block = Block {
+                    struck: false,
+                    slow: false,
+                    x: 0.,
+                    y: 0.,
+                    angle: 0.,
+                    color: shape,
+                    item: Item::Cargo {
+                        cell: 0,
+                        turn: 1,
+                        finish,
+                        linked: 0,
+                        intact: true,
+                    },
+                };
+                b.cargo(&block);
+                for cell in 0..4 {
+                    block.item = Item::Cargo {
+                        cell,
+                        turn: 1,
+                        finish,
+                        linked: 0,
+                        intact: false,
+                    };
+                    b.cargo(&block);
+                }
+                b.cargo_set(0, bay);
+                assert_eq!(b.0[0].style[3], 0.);
+                assert_eq!(b.0[1].glyph, b.0[2].glyph);
+                assert_eq!(b.0[1].glyph, b.0[3].glyph);
+                for (i, q) in b.0.iter().enumerate().skip(1) {
+                    assert_eq!(q.style[3] as u32 >> 4, row);
+                    assert_eq!((q.glyph[0] >> 16) / (2 * TEXELS), u32::from(finish));
+                    if i >= 4 {
+                        assert_eq!(
+                            q.style[3] as u32 & 15,
+                            u32::from(exposed(shape, (i - 4) as u8, 0))
+                        );
+                    }
+                }
+            }
         }
     }
 }

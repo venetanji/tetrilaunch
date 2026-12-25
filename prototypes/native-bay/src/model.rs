@@ -145,6 +145,7 @@ pub struct Dynamics {
     pub change: f32,
     pub build: f32,
     pub peak: f32,
+    pub reveal: f32,
 }
 
 #[derive(Default, Clone, Copy)]
