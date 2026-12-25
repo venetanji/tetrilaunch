@@ -5,11 +5,9 @@ name: iOS build & TestFlight
 # android.yml, where promotion past the testing track is the irreversible half
 # and stays human.
 #
-# THIS RUNS ONLY ON DEMAND OR A RELEASE TAG, and that is a cost decision as
-# much as a hygiene one: GitHub bills macOS runner minutes at 10x Linux, so a
-# per-push iOS build would drain the Actions quota faster than every other
-# workflow combined. A dispatch is the rehearsal button; a v* tag is a
-# release, mirroring desktop.yml.
+# PRs build the Rust target without the signing environment. A v* tag or
+# manual dispatch builds a signed archive. Only a tag can reach TestFlight.
+# Manual dispatch can still exercise the Capacitor shell with mobile services.
 #
 # AND THE REHEARSAL BUTTON NOW REHEARSES. For its first twenty-odd runs this
 # file said the sentence above and uploaded anyway: the upload step carried no
@@ -66,11 +64,29 @@ name: iOS build & TestFlight
 #                             sign-in still works)
 #
 #   base64 -i dist.p12 | gh secret set IOS_DIST_CERT_P12 --env ios-build
+permissions:
+  contents: read
+
 on:
+  pull_request:
+    branches: [staging]
+    paths:
+      - 'prototypes/native-bay/**'
+      - 'app/public/**'
+      - 'app/ios/**'
+      - 'app/package*.json'
+      - 'app/desktop/package*.json'
+      - 'app/desktop/scripts/check-version.mjs'
+      - '.github/workflows/ios.yml'
   push:
-    tags: ["v*"]
+    # Beta tags are inert. Only an explicit iOS dispatch may use one.
+    tags: ["v*", "!v*-testflight.*"]
   workflow_dispatch:
     inputs:
+      capacitor:
+        description: "Use the legacy Capacitor app with login and purchases"
+        type: boolean
+        default: false
       # A dispatch is a rehearsal unless whoever starts it says otherwise —
       # android.yml's input, word for word, because it is the same decision
       # about the same kind of irreversible act. Nothing automated ticks this;
@@ -91,7 +107,55 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
+  rust-ios:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: prototypes/native-bay
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Verify app version
+        run: node ../../app/desktop/scripts/check-version.mjs
+      - name: Select Xcode and install the project generator
+        run: |
+          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_*.app | sort -V | tail -1)/Contents/Developer"
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          xcodegen --version
+          rustup show active-toolchain
+      - name: Build unsigned arm64 device app
+        run: |
+          ./ios/build.sh device
+          cd "$RUNNER_TEMP/ios-device/products"
+          ditto -c -k --keepParent Tetrilaunch.app "$RUNNER_TEMP/Tetrilaunch-unsigned.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tetrilaunch-ios-unsigned
+          path: ${{ runner.temp }}/Tetrilaunch-unsigned.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build the arm64 simulator app
+        run: ./ios/build.sh simulator
+      - name: Launch on iPhone and wait for a rendered frame
+        timeout-minutes: 8
+        run: ./ios/smoke.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tetrilaunch-ios-smoke
+          path: ${{ runner.temp }}/ios-simulator/smoke
+          if-no-files-found: warn
+          retention-days: 7
+
   testflight:
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
     environment: ios-build
     env:
@@ -100,7 +164,8 @@ jobs:
       # BUILD_APK for the same reason. Both halves are needed: the Actions UI
       # lets a dispatch pin itself to an existing v* tag, so the ref alone
       # cannot tell a release from a rehearsal aimed at one.
-      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
+      CAPACITOR: ${{ github.event_name == 'workflow_dispatch' && inputs.capacitor }}
+      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && ((github.event_name == 'push' && !contains(github.ref, '-testflight.')) || (github.event_name == 'workflow_dispatch' && inputs.publish)) }}
     defaults:
       run:
         working-directory: app
@@ -122,16 +187,16 @@ jobs:
       # Android were left out of the fix, so the three workflows could disagree
       # about what a tag meant while each of them passed.
       #
-      # First, and before `npm ci`: the script is two package.json reads with
-      # node builtins, and macOS minutes bill at 10x. RELEASE_TAG is empty on a
-      # dispatch, which reduces it to the check that the two committed versions
-      # agree — worth having on a rehearsal too.
+      # Validate before importing any credentials. A TestFlight-only tag
+      # must name the exact committed version and use the Rust build.
       - name: Check the version against the tag
         env:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          TESTFLIGHT_BETA: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-testflight.') && !inputs.capacitor }}
         run: npm --prefix desktop run check:version
 
       - name: Install dependencies
+        if: env.CAPACITOR == 'true'
         run: npm ci
 
       # The image's DEFAULT Xcode trails what the App Store accepts: run #6
@@ -143,8 +208,16 @@ jobs:
       - name: Select the newest Xcode
         run: |
           ls -d /Applications/Xcode*.app
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)/Contents/Developer"
+          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_*.app | sort -V | tail -1)/Contents/Developer"
           xcodebuild -version
+
+      - name: Install the Rust project generator
+        if: env.CAPACITOR != 'true'
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen --version
+          rustup show active-toolchain
+          echo "::notice::Rust build uses local pilots without Capacitor login or purchases."
 
       - name: Require signing and store secrets
         env:
@@ -164,6 +237,7 @@ jobs:
               missing=1
             fi
           done
+          if [ "$CAPACITOR" != "true" ]; then exit "$missing"; fi
           # Same rule as android.yml's store-key guard: verify:store proves the
           # SDK survived tree-shaking, not that a key was set. A build without
           # the key ships with purchases silently disabled — and with the
@@ -178,18 +252,22 @@ jobs:
           exit $missing
 
       - name: Typecheck + build web bundle
+        if: env.CAPACITOR == 'true'
         env:
           VITE_REVENUECAT_IOS_KEY: ${{ secrets.VITE_REVENUECAT_IOS_KEY }}
           VITE_GOOGLE_IOS_CLIENT_ID: ${{ secrets.VITE_GOOGLE_IOS_CLIENT_ID }}
         run: npm run build:native
 
       - name: Systems smoke test
+        if: env.CAPACITOR == 'true'
         run: npm run test
 
       - name: Verify the store bundle
+        if: env.CAPACITOR == 'true'
         run: npm run verify:store
 
       - name: Sync the iOS shell
+        if: env.CAPACITOR == 'true'
         run: npx cap sync ios
 
       # A throwaway keychain so the Distribution key never touches the login
@@ -201,16 +279,16 @@ jobs:
         run: |
           KEYCHAIN=$RUNNER_TEMP/build.keychain-db
           KEYCHAIN_PASSWORD=$(uuidgen)
-          echo "$IOS_DIST_CERT_P12" | base64 -d > $RUNNER_TEMP/dist.p12
+          echo "$IOS_DIST_CERT_P12" | base64 -d > "$RUNNER_TEMP/dist.p12"
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security set-keychain-settings -lut 3600 "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import $RUNNER_TEMP/dist.p12 -k "$KEYCHAIN" \
+          security import "$RUNNER_TEMP/dist.p12" -k "$KEYCHAIN" \
             -P "$IOS_DIST_CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: \
             -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
           security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
-          rm $RUNNER_TEMP/dist.p12
+          rm "$RUNNER_TEMP/dist.p12"
 
       - name: Install App Store Connect API key
         env:
@@ -218,12 +296,21 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
         run: |
           mkdir -p ~/private_keys
-          echo "$ASC_API_KEY_P8" | base64 -d > ~/private_keys/AuthKey_$ASC_API_KEY_ID.p8
+          echo "$ASC_API_KEY_P8" | base64 -d > "$HOME/private_keys/AuthKey_$ASC_API_KEY_ID.p8"
 
       # MARKETING_VERSION tracks app/package.json (the same number the web and
       # desktop builds carry); the build number is the run number, which App
       # Store Connect requires to only ever go up.
-      - name: Archive
+      - name: Archive signed Rust application
+        if: env.CAPACITOR != 'true'
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: ../prototypes/native-bay/ios/build.sh archive
+
+      - name: Archive signed Capacitor application
+        if: env.CAPACITOR == 'true'
         env:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
@@ -245,9 +332,9 @@ jobs:
             -scheme Tetrilaunch \
             -configuration Release \
             -destination "generic/platform=iOS" \
-            -archivePath $RUNNER_TEMP/Tetrilaunch.xcarchive \
+            -archivePath "$RUNNER_TEMP/Tetrilaunch.xcarchive" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath ~/private_keys/AuthKey_$ASC_API_KEY_ID.p8 \
+            -authenticationKeyPath "$HOME/private_keys/AuthKey_$ASC_API_KEY_ID.p8" \
             -authenticationKeyID "$ASC_API_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_API_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
@@ -267,7 +354,7 @@ jobs:
           set -euo pipefail
           manifest="$RUNNER_TEMP/Tetrilaunch.xcarchive/Products/Applications/Tetrilaunch.app/PrivacyInfo.xcprivacy"
           if [ ! -f "$manifest" ]; then
-            echo "::error::PrivacyInfo.xcprivacy is not in the archived app. It exists at app/ios/App/App/PrivacyInfo.xcprivacy — check that project.pbxproj still lists it in the Tetrilaunch target's Resources build phase. Uploading without it invites ITMS-91053 (see docs/ios.md)."
+            echo "::error::PrivacyInfo.xcprivacy is not in the archived app. Check the Tetrilaunch target Resources build phase. Uploading without it invites ITMS-91053 (see docs/ios.md)."
             exit 1
           fi
           plutil -p "$manifest"
@@ -290,10 +377,10 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          if [ "$PUBLISH" = "true" ]; then destination=upload; else destination=export; fi
+          if [ "$PUBLISH" = "true" ]; then destination="upload"; else destination="export"; fi
           echo "export destination: $destination"
 
-          cat > $RUNNER_TEMP/export-options.plist <<EOF
+          cat > "$RUNNER_TEMP/export-options.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -319,13 +406,24 @@ jobs:
             -archivePath "$RUNNER_TEMP/Tetrilaunch.xcarchive"
             -exportOptionsPlist "$RUNNER_TEMP/export-options.plist"
             -allowProvisioningUpdates
-            -authenticationKeyPath ~/private_keys/AuthKey_$ASC_API_KEY_ID.p8
+            -authenticationKeyPath "$HOME/private_keys/AuthKey_$ASC_API_KEY_ID.p8"
             -authenticationKeyID "$ASC_API_KEY_ID"
             -authenticationKeyIssuerID "$ASC_API_ISSUER_ID")
           if [ "$destination" = "export" ]; then
             args+=(-exportPath "$RUNNER_TEMP/export")
           fi
           xcodebuild "${args[@]}"
+
+      # A status inquiry cannot roll back an upload. Never retry a delivery
+      # just because an optional read failed after xcodebuild succeeded.
+      - name: Read Apple processing and TestFlight status
+        if: env.PUBLISH == 'true' && contains(github.ref, '-testflight.')
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: node ../prototypes/native-bay/ios/testflight-status.mjs
 
       # A rehearsal leaves the thing it built, the way android.yml's does: the
       # signed ipa is the artifact worth inspecting, and it is also the evidence
