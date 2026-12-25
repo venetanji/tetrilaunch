@@ -40,6 +40,7 @@ impl Counter {
 #[derive(Default)]
 pub(super) struct Counters {
     score: Counter,
+    full_since: Option<f32>,
     scrap: Counter,
     chain: Counter,
     shots: Counter,
@@ -269,6 +270,61 @@ impl Batch {
         }
     }
 
+    fn money_bar(&mut self, s: &Scene, v: &View, c: &mut Counters, accent: u32) {
+        // Track the spendable balance even while the numerals count up.
+        // Keep gold exclusive to a full bar and preserve the last-shot warning.
+        let fill = (s.funds as f32 / s.target as f32).clamp(0., 1.);
+        let full = s.funds >= s.target;
+        let ink = if full || accent == HOT {
+            accent
+        } else if fill < 0.5 {
+            tint(BLUE, COOL, fill * 2.)
+        } else {
+            tint(COOL, 0xd7f76c, (fill - 0.5) * 2.)
+        };
+        self.gauge(45., 473., 23, 11., fill, ink);
+        if !full {
+            c.full_since = None;
+            return;
+        }
+
+        // A single glint at the crossing. Earning another row while above
+        // quota never restarts it, and the badge remains with effects off.
+        let age = v.time - *c.full_since.get_or_insert(v.time);
+        if v.fx && (0. ..0.56).contains(&age) {
+            let x = 45. + 253. * age / 0.56;
+            self.light([x, 473., 56., 24.], GOLD, 0.5);
+            for i in 0..23 {
+                let cx = 50.5 + 11. * i as f32;
+                let shine = (1. - (x - cx).abs() / 33.).max(0.);
+                if shine > 0. {
+                    self.shape([cx, 473., 9., 10.], WHITE, 0.).color[3] = (shine * 220.) as u8;
+                }
+            }
+        }
+        // MAX describes the meter. Bonus rows keep paying without a cap.
+        let width = if s.song_run { 121. } else { 55. };
+        let left = 171.5 - width * 0.5;
+        self.rect(171.5, 474., width, 20., GOLD);
+        self.fit(
+            left + if s.song_run { 6. } else { 11. },
+            466.,
+            33.,
+            16.,
+            NAVY,
+            "MAX",
+        );
+        if s.song_run {
+            self.rect(193., 474., 74., 16., NAVY);
+            self.glyph(
+                [166., 474., 14., 14.],
+                GOLD,
+                [0x18, 0x18, 0x3c, 0xff, 0x7e, 0x3c, 0x66, 0x42],
+            );
+            self.fit(176., 467., 51., 14., GOLD, "BONUS");
+        }
+    }
+
     pub(super) fn instruments(&mut self, s: &Scene, h: &Hud, v: &View, c: &mut Counters) {
         let quota = s.target <= 0 || s.target == i32::MAX;
         let (score, goal) = if quota {
@@ -279,7 +335,7 @@ impl Batch {
         let (visible, pulse) = c.score.update(score, v.time, v.fx);
         let met = score >= goal && goal > 0;
         // Never let the counter tween suggest the opposite verdict.
-        let visible = if s.song_run && (visible >= goal) != met {
+        let visible = if !quota && (visible >= goal) != met {
             score
         } else {
             visible
@@ -362,14 +418,18 @@ impl Batch {
         let digits = score.to_string().len().max(visible.to_string().len()) + unit.len();
         let after = 55. + (digits as f32 * 29.).min(142.);
         self.fit(after, 439., 301. - after, 22., WHITE, &format!("/{goal}"));
-        self.gauge(
-            45.,
-            473.,
-            23,
-            11.,
-            (if s.song_run { score } else { visible }) as f32 / goal.max(1) as f32,
-            accent,
-        );
+        if quota {
+            self.gauge(
+                45.,
+                473.,
+                23,
+                11.,
+                visible as f32 / goal.max(1) as f32,
+                accent,
+            );
+        } else {
+            self.money_bar(s, v, c, accent);
+        }
         let low = (0..=2).contains(&shots) && !s.settling;
         self.resource_icon(
             Resource::Shots,
@@ -793,6 +853,50 @@ mod tests {
         b.workshop(m, shop, c.focus, &view(0., false));
         assert_ne!(icon(&b, 831., 78.), metal);
         assert!(glyphs(&b).contains("SALVAGE60"));
+    }
+
+    #[test]
+    fn money_bar_warms_up_and_marks_only_the_live_bonus() {
+        let mut c = Counters::default();
+        let mut draw = |funds, time, fx, song_run| {
+            let mut b = Batch::default();
+            let s = Scene {
+                funds,
+                song_run,
+                target: 1000,
+                cost: 20,
+                timed: true,
+                launches_left: -1,
+                pieces_left: -1,
+                seconds: 40,
+                ..Scene::default()
+            };
+            b.instruments(&s, &Hud::default(), &view(time, fx), &mut c);
+            let fill =
+                b.0.iter()
+                    .find(|q| {
+                        q.rect == [50.5, 473., 9., 10.] && q.color[..3] != STEEL.to_be_bytes()[1..]
+                    })
+                    .unwrap()
+                    .color;
+            (fill, glyphs(&b))
+        };
+        let far = draw(200, 0., true, true).0;
+        let halfway = draw(500, 1., true, true).0;
+        let (close, pending) = draw(999, 2., true, true);
+        assert_ne!(far, halfway);
+        assert_ne!(halfway, close);
+        assert!(!pending.contains("MAX"));
+        let (full, met) = draw(1000, 2.01, true, true);
+        assert_eq!(full[..3], GOLD.to_be_bytes()[1..]);
+        assert_ne!(close, full);
+        assert!(met.contains("MAXBONUS"), "{met}");
+        assert!(draw(1300, 2.1, false, true).1.contains("MAXBONUS"));
+        let (back, short) = draw(999, 2.11, true, true);
+        assert_eq!(back, close);
+        assert!(!short.contains("MAXBONUS"));
+        assert!(draw(1001, 2.12, true, true).1.contains("MAXBONUS"));
+        assert!(!draw(1100, 4., false, false).1.contains("BONUS"));
     }
 
     #[test]

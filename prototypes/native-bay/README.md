@@ -65,7 +65,7 @@ Run `./target/release/tetrilaunch-bay --song-run --seed 140` to start at the Tie
 
 Each bay uses the full track. The target keeps the old required net funds per second after hazards, relative to eight launches and a stock Reactor. Shift Cut raises that rate. Upgrades and carry still give you a head start.
 
-**Finish the song at or above quota.** Keep shooting for more points and refit scrap, or protect your lead. If a launch or spill takes you below quota, you can still recover. The last beat includes any press payout on that tick. There is no overtime. A top-out or bankruptcy can still end the attempt early. Up to $150 of your final surplus carries forward.
+**Finish the song at or above quota.** The funds bar shifts from blue through mint to lime, then turns gold at quota. MAX marks a full bar. The star marks bonus play. If a launch or spill takes you below quota, the highlight disappears until you recover. Keep shooting for more points and refit scrap, or protect your lead. The last beat includes any press payout on that tick. There is no overtime. A top-out or bankruptcy can still end the attempt early. Up to $150 of your final surplus carries forward.
 
 The combo ladder shows the next row's payout multiplier. Congestion caps that multiplier and raises the flames behind the pile. The scrap display shows your run balance and the amount added in this bay. Gold offcuts pay for refits. The cyan nut represents permanent Workshop salvage.
 
