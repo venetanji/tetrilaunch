@@ -149,7 +149,10 @@ impl Storage {
         }
         c.dirty = false;
         if c.switch.is_some() {
+            // The active controller belongs to the session, outside pilot data.
+            let pad_style = c.pad_style;
             *c = self.enter(c.seed_word, c.practice);
+            c.pad_style = pad_style;
         }
         Ok(())
     }
@@ -198,4 +201,21 @@ fn windows_uses_local_app_data_without_unix_environment() {
         Some(root.join("XDG_DATA_HOME"))
     );
     assert_eq!(data_home(false, |_| Some(PathBuf::from("relative"))), None);
+}
+
+#[test]
+fn switching_pilots_preserves_current_controller_labels() {
+    use crate::campaign::PadStyle;
+    let mut storage = Storage::open(true).unwrap();
+    let mut c = storage.enter(10, false);
+    c.pad_style = Some(PadStyle::PlayStation);
+    c.switch = Some(1);
+    storage.flush(&mut c).unwrap();
+    assert_eq!(c.slot, 1);
+    c.bindings(true);
+    assert_eq!(c.menu.as_ref().unwrap().items[0].label, "Fire   Cross");
+    c.pad_style = None;
+    c.switch = Some(0);
+    storage.flush(&mut c).unwrap();
+    assert!(c.pad_style.is_none());
 }
