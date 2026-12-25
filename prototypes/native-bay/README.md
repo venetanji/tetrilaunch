@@ -29,6 +29,7 @@ Use `--fullscreen` or press **F11** for borderless fullscreen. Windows starts fu
 | Pause, retry, leave or change settings | P or Escape |
 | Fullscreen | F11 |
 | Controller | A to confirm or fire, B to go back, shoulders to rotate, D-pad to navigate or fine-tune, Start to pause |
+| Phone aim | Pull back in the open area above the instruments and release to fire. While holding the pull, tap the right-side arrows with your other thumb to rotate. The guide stops at first contact with the current stack. |
 | Controller aim | Move the landing outline with the left stick. Release to hold the target. The D-pad trims angle and power. Stick pull switches the left stick to slingshot aim |
 | Controller systems | Square / X for Bond Breaker, Triangle / Y to arm Demolition, L2 / LT for Thaw Lance. Each needs an available charge. Cross / A fires the armed shot |
 

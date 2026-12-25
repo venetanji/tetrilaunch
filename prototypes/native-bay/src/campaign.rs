@@ -741,8 +741,9 @@ impl Career {
                 self.capture = Some((id.as_bytes()[5] == b'p', index));
                 if let Some(m) = &mut self.menu {
                     m.info = format!(
-                        "Press the new control for {}. Escape cancels.",
-                        LABELS[index]
+                        "Press the new control for {}. {} cancels.",
+                        LABELS[index],
+                        if crate::MOBILE { "A tap" } else { "Escape" }
                     );
                 }
             }

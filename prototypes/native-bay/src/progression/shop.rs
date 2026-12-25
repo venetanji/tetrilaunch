@@ -297,16 +297,20 @@ fn browse(c: &mut Career, id: usize, actions: bool) {
             || button.action.starts_with("run:extra:")
             || button.action == "run:slot";
         button.bounds = Some(if buy {
-            [1060., 609., 272., 54.]
+            [1060., 609., 272., if crate::MOBILE { 88. } else { 54. }]
         } else {
-            let pos = [764., 609. - row as f32 * 51., 280., 44.];
+            let pos = if crate::MOBILE {
+                [764., 622. - row as f32 * 70., 280., 64.]
+            } else {
+                [764., 609. - row as f32 * 51., 280., 44.]
+            };
             row += 1;
             pos
         });
     }
     m.items.extend(buttons);
     let mut exit = Choice::new(if school { "Flight School" } else { "Back" }, back);
-    exit.bounds = Some([1140., 78., 164., 50.]);
+    exit.bounds = Some([1140., 78., 164., if crate::MOBILE { 80. } else { 50. }]);
     m.items.push(exit);
     let focus = if actions {
         shop.primary(&m)

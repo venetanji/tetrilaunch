@@ -672,7 +672,7 @@ impl Native {
         );
     }
     fn point(&mut self, d: &Display, p: winit::dpi::PhysicalPosition<f64>) {
-        let [x, y] = world_point(d.config.width, d.config.height, p.x as f32, p.y as f32);
+        let [x, y] = self.input_point(d, p);
         let old = self.cursor;
         self.cursor = ((0.0..1280.).contains(&x) && (0.0..720.).contains(&y)).then_some([x, y]);
         if self.error.is_some() || self.c.capture.is_some() || self.showing_clear() {
@@ -711,12 +711,58 @@ impl Native {
             }
         }
     }
-    // A second finger may tap a control while the first owns the slingshot.
-    // Do not feed its position or release to the drag.
-    fn secondary_touch(&mut self, phase: TouchPhase, [x, y]: [f32; 2]) {
+    fn input_point(&self, d: &Display, p: winit::dpi::PhysicalPosition<f64>) -> [f32; 2] {
+        let rail = MOBILE && self.c.menu.is_none() && self.error.is_none() && self.sim.is_some();
+        field_point(
+            field(d.config.width, d.config.height, rail),
+            p.x as f32,
+            p.y as f32,
+        )
+    }
+    // Don't feed touch events through mouse hover. A turn, including
+    // its release after the aiming finger lifts, must never retarget.
+    fn touch(&mut self, id: u64, phase: TouchPhase, [x, y]: [f32; 2]) {
         if phase == TouchPhase::Started {
-            if let Some(action) = art::touch_command(x, y) {
-                self.command(action);
+            if self.skip_clear() || self.error.is_some() {
+                return;
+            }
+            if let Some((pad, _)) = self.c.capture.take() {
+                self.c.bindings(pad);
+                return;
+            }
+            if self.c.menu.is_none() {
+                if let Some(action) = art::touch_command(x, y) {
+                    self.command(action);
+                    return;
+                }
+            }
+            if self.drag.is_none() && (0.0..1280.).contains(&x) && (0.0..720.).contains(&y) {
+                self.cursor = Some([x, y]);
+                self.launch_at = None;
+                self.press(Some(id));
+            }
+            return;
+        }
+        let Some((owner, [a, b])) = self.drag else {
+            return;
+        };
+        if owner != id {
+            return;
+        }
+        if phase != TouchPhase::Moved {
+            self.drag = None;
+        }
+        if phase == TouchPhase::Cancelled {
+            return;
+        }
+        if let Some(s) = self.sim.as_mut() {
+            let power = s.pull(x - a, y - b);
+            if phase == TouchPhase::Ended
+                && power >= 0.3
+                && (0.0..1280.).contains(&x)
+                && (0.0..720.).contains(&y)
+            {
+                self.command(0);
             }
         }
     }
@@ -727,12 +773,6 @@ impl Native {
         let Some([x, y]) = self.cursor else { return };
         if self.c.capture.is_some() || self.error.is_some() {
             return;
-        }
-        if touch.is_some() && self.c.menu.is_none() {
-            if let Some(action) = art::touch_command(x, y) {
-                self.command(action);
-                return;
-            }
         }
         if let Some(m) = &self.c.menu {
             match art::yard_hit(m, self.c.focus, x, y) {
@@ -878,6 +918,9 @@ impl Native {
         let mut scene = self.sim.as_ref().map_or_else(Scene::default, |s| {
             s.desktop_scene((self.carry / STEP) as f32, self.view.pointer, self.loft)
         });
+        if MOBILE && self.view.pointer.is_none() && self.c.menu.is_none() {
+            scene.clip_to_stack();
+        }
         scene.hud = self.c.bay.as_ref().map(|_| self.c.hud());
         if self.c.profile.has("survey") {
             scene.survey = self.sim.as_ref().map(sim::Sim::wind_average);
@@ -1003,32 +1046,7 @@ impl Native {
                 (MouseButton::Middle, true) => self.command(1),
                 _ => (),
             },
-            WindowEvent::Touch(t) if self.drag.is_some_and(|(id, _)| id != t.id) => {
-                let point = world_point(
-                    d.config.width,
-                    d.config.height,
-                    t.location.x as f32,
-                    t.location.y as f32,
-                );
-                self.secondary_touch(t.phase, point);
-            }
-            WindowEvent::Touch(t) => {
-                self.point(d, t.location);
-                match t.phase {
-                    TouchPhase::Started => self.press(Some(t.id)),
-                    TouchPhase::Ended => {
-                        if let (Some((_, [a, b])), Some([x, y]), Some(s)) =
-                            (self.drag.take(), self.cursor, &mut self.sim)
-                        {
-                            if s.pull(x - a, y - b) >= 0.3 {
-                                self.command(0);
-                            }
-                        }
-                    }
-                    TouchPhase::Cancelled => self.drag = None,
-                    _ => (),
-                }
-            }
+            WindowEvent::Touch(t) => self.touch(t.id, t.phase, self.input_point(d, t.location)),
             WindowEvent::RedrawRequested if !self.suspended => {
                 match d.surface.get_current_texture() {
                     Ok(frame) => {
@@ -1305,6 +1323,47 @@ mod tests {
     }
 
     #[test]
+    fn touch_cancels_keyboard_and_gamepad_capture_without_rebinding() {
+        let mut storage = save::Storage::open(true).unwrap();
+        let c = storage.enter(140, false);
+        let mut game = Native::with_devices(c, storage, Default::default(), None);
+        let keys = game.c.settings.keys.clone();
+        let pads = game.c.settings.pads;
+        for pad in [false, true] {
+            game.c.bindings(pad);
+            game.c.action(if pad { "bind:p:0" } else { "bind:k:0" });
+            assert!(game.c.capture.is_some());
+            game.touch(1, TouchPhase::Started, [230., 613.]);
+            assert!(game.c.capture.is_none());
+            assert_eq!(game.c.settings.keys, keys);
+            assert_eq!(game.c.settings.pads, pads);
+        }
+    }
+
+    #[test]
+    fn only_the_aiming_finger_can_launch_and_cancel_never_shoots() {
+        let mut storage = save::Storage::open(true).unwrap();
+        let mut c = storage.enter(140, false);
+        navigate(&mut c, Key::Enter);
+        navigate(&mut c, Key::Enter);
+        let mut game = Native::with_devices(c, storage, Default::default(), None);
+        game.load_bay();
+        for phase in [TouchPhase::Cancelled, TouchPhase::Ended] {
+            game.touch(1, TouchPhase::Started, [390., 175.]);
+            game.touch(1, TouchPhase::Moved, [290., 235.]);
+            game.touch(2, TouchPhase::Started, [1364., 356.]);
+            game.touch(1, phase, [290., 235.]);
+            game.touch(2, TouchPhase::Ended, [1364., 356.]);
+            assert!(game.drag.is_none());
+            assert!(game.view.pointer.is_none());
+            assert_eq!(
+                game.sim.as_ref().unwrap().scene().launches,
+                u32::from(phase == TouchPhase::Ended)
+            );
+        }
+    }
+
+    #[test]
     fn second_finger_rotates_without_redirecting_or_firing_the_drag() {
         let mut storage = save::Storage::open(true).unwrap();
         let mut c = storage.enter(140, false);
@@ -1317,7 +1376,7 @@ mod tests {
         game.drag = drag;
         let before = game.sim.as_ref().unwrap().scene().rotation;
         for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended] {
-            game.secondary_touch(phase, [300., 671.]);
+            game.touch(2, phase, [1364., 522.]);
         }
         assert_eq!(game.drag, drag);
         assert_eq!(game.cursor, Some([100., 110.]));
@@ -1325,7 +1384,7 @@ mod tests {
             game.sim.as_ref().unwrap().scene().rotation,
             (before + 1) % 4
         );
-        game.secondary_touch(TouchPhase::Started, [479., 671.]);
+        game.touch(3, TouchPhase::Started, [1364., 108.]);
         assert!(game.c.paused);
         assert_eq!(game.drag, None);
     }

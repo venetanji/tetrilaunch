@@ -80,17 +80,7 @@ impl Batch {
             self.circle(x, y, CELL * 0.45, 2., ink);
             return;
         }
-        let mid = |axis: usize| {
-            let (lo, hi) = s
-                .loaded_cells
-                .iter()
-                .map(|p| p[axis])
-                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
-                    (lo.min(p), hi.max(p))
-                });
-            (lo + hi) * CELL * 0.5
-        };
-        let pivot = [x - mid(0), y - mid(1)];
+        let pivot = s.preview_pivot([x, y]);
         let first = self.0.len();
         if s.size == 4 {
             self.preview(s.next, s.finish, s.rotation, pivot, CELL);

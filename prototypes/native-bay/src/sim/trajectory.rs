@@ -358,3 +358,86 @@ impl Sim {
         guide
     }
 }
+
+impl Scene {
+    pub(crate) fn preview_pivot(&self, center: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|axis| {
+            let (lo, hi) = self
+                .loaded_cells
+                .iter()
+                .map(|p| p[axis])
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+                    (lo.min(p), hi.max(p))
+                });
+            center[axis] - (lo + hi) * CELL * 0.5
+        })
+    }
+
+    // Sweep the actual loaded cells between dots. A single bounding
+    // rectangle would catch the empty corners of a rotated L or T.
+    // The pile is a snapshot: predict first contact, never a bounce.
+    pub(crate) fn clip_to_stack(&mut self) {
+        use rapier2d::parry::query::{cast_shapes, ShapeCastOptions};
+        if self.blocks.is_empty() || self.loaded_cells.is_empty() && self.active != 1 {
+            return;
+        }
+        let cube = SharedShape::round_cuboid(17., 17., 3.);
+        let bomb = self.active == 1;
+        let load = if bomb {
+            SharedShape::ball(CELL * 0.45)
+        } else {
+            // Leave a subpixel clearance so sliding flush past a slot
+            // edge does not count as striking the top of that column.
+            SharedShape::round_cuboid(17., 17., 2.95)
+        };
+        let cells: &[[f32; 2]] = if bomb {
+            &[[0., 0.]]
+        } else {
+            &self.loaded_cells
+        };
+        let [px, py] = if bomb {
+            [0., 0.]
+        } else {
+            self.preview_pivot([0., 0.])
+        };
+        for i in 1..self.guide.len() {
+            let [x, y] = self.guide[i - 1];
+            let [u, v] = self.guide[i];
+            let delta = vector![u - x, v - y];
+            let mut first = 1.;
+            for &[cx, cy] in cells {
+                let a = x + px + cx * CELL;
+                let b = y + py + cy * CELL;
+                // Cull distant cells before doing any shape casts. Two
+                // half-diagonals cover even the most tilted stack.
+                let reach = CELL * std::f32::consts::SQRT_2;
+                let start = Isometry::translation(a, b);
+                for block in &self.blocks {
+                    if !block.slow
+                        || (block.x - a - delta.x * 0.5).abs() > reach + delta.x.abs() * 0.5
+                        || (block.y - b - delta.y * 0.5).abs() > reach + delta.y.abs() * 0.5
+                    {
+                        continue;
+                    }
+                    let obstacle = Isometry::new(vector![block.x, block.y], block.angle);
+                    if let Ok(Some(hit)) = cast_shapes(
+                        &start,
+                        &delta,
+                        load.as_ref(),
+                        &obstacle,
+                        &Vector::zeros(),
+                        cube.as_ref(),
+                        ShapeCastOptions::with_max_time_of_impact(first),
+                    ) {
+                        first = first.min(hit.time_of_impact);
+                    }
+                }
+            }
+            if first < 1. {
+                self.guide[i] = [x + first * delta.x, y + first * delta.y];
+                self.guide.truncate(i + 1);
+                return;
+            }
+        }
+    }
+}

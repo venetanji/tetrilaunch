@@ -52,28 +52,76 @@ const NAMES: [&str; 10] = [
 const INACTIVE: u32 = 0x73758a;
 const BLUE: u32 = 0x7dcaff;
 fn slot(i: usize) -> [f32; 2] {
-    [88. + (i % 5) as f32 * 106., 580. + (i / 5) as f32 * 47.]
+    let y = if i < 5 {
+        580.
+    } else if crate::MOBILE {
+        644.
+    } else {
+        627.
+    };
+    [88. + (i % 5) as f32 * 106., y]
 }
 pub fn system_at(x: f32, y: f32) -> Option<usize> {
     (0..10).find(|&i| {
         let [cx, cy] = slot(i);
-        (x - cx).abs() < 52. && (y - cy).abs() < 22.
+        (x - cx).abs() < 52. && (y - cy).abs() < if crate::MOBILE && i >= 5 { 38. } else { 22. }
     })
 }
 
-const TOUCH: [(f32, &str, usize); 3] = [
-    (121., "TURN LEFT", 1),
-    (300., "TURN RIGHT", 2),
-    (479., "PAUSE", 11),
+const RAIL_X: f32 = 1280. + crate::RAIL * 0.5;
+const BUTTONS: [(f32, f32, &str, usize); 3] = [
+    (108., 112., "PAUSE", 11),
+    (356., 144., "LEFT", 1),
+    (522., 144., "RIGHT", 2),
 ];
 pub fn touch_command(x: f32, y: f32) -> Option<usize> {
     if let Some(i @ 5..=7) = system_at(x, y) {
         return Some(i + 2);
     }
-    TOUCH
+    BUTTONS
         .iter()
-        .find(|(cx, _, _)| (x - cx).abs() < 87. && (y - 671.).abs() < 21.)
-        .map(|p| p.2)
+        .find(|(cy, h, _, _)| (x - RAIL_X).abs() <= 68. && (y - cy).abs() <= h * 0.5)
+        .map(|b| b.3)
+}
+
+impl Batch {
+    pub(super) fn touch_rail(&mut self) {
+        let x = RAIL_X - crate::RAIL;
+        self.rect(x, 360., crate::RAIL, 720., NAVY);
+        self.rect(x - 82., 360., 4., 720., STEEL);
+        for (y, h, label, command) in BUTTONS {
+            let ink = if command == 11 { LABEL } else { COOL };
+            self.rect(x, y + 5., 136., h, STEEL);
+            self.rect(x, y, 136., h, ink);
+            self.rect(x, y, 130., h - 6., RECESS);
+            if command == 11 {
+                for dx in [-10., 10.] {
+                    self.rect(x + dx, y - 14., 12., 34., ink);
+                }
+            } else {
+                let sign = if command == 1 { -1. } else { 1. };
+                let center = y - 14.;
+                self.rect(x, center, 28., 28., STEEL);
+                self.rect(x, center, 20., 20., NAVY);
+                for i in 0..18 {
+                    let point = |i: i32| {
+                        let a = i as f32 * TAU / 24.;
+                        [x + sign * a.sin() * 36., center - a.cos() * 36.]
+                    };
+                    self.rod(point(i), point(i + 1), 8., ink);
+                }
+                for side in [-1., 1.] {
+                    self.rod(
+                        [x - sign * 36., center - 6.],
+                        [x - sign * 36. + side * 14., center + 10.],
+                        8.,
+                        ink,
+                    );
+                }
+            }
+            self.caption(x, y + h * 0.5 - 23., 112., 20., WHITE, label);
+        }
+    }
 }
 
 fn launches(s: &Scene) -> i32 {
@@ -143,6 +191,7 @@ impl Batch {
         };
         for (i, &tier) in h.rig.iter().enumerate() {
             let [x, y] = slot(i);
+            let tall = crate::MOBILE && i >= 5;
             let stock = match i {
                 5 => Some((s.charges[0], 3)),
                 6 => Some((s.charges[1], 4)),
@@ -165,7 +214,7 @@ impl Batch {
                 x,
                 y,
                 103.,
-                44.,
+                if tall { 72. } else { 44. },
                 if hover {
                     EDGE
                 } else if hot {
@@ -236,10 +285,6 @@ impl Batch {
             }
         }
         if cfg!(any(target_os = "ios", target_os = "android")) {
-            for (x, label, _) in TOUCH {
-                self.rect(x, 671., 174., 42., RECESS);
-                self.fit(x - 70., 663., 140., 16., WHITE, label);
-            }
             return;
         }
         self.rect(300., 666., 532., 25., NAVY);
@@ -1143,8 +1188,14 @@ fn touch_targets_leave_the_pile_free() {
         let [x, y] = slot(5 + i);
         assert_eq!(touch_command(x, y), Some(command));
     }
-    for (x, _, command) in TOUCH {
-        assert_eq!(touch_command(x, 671.), Some(command));
+    for (y, h, _, command) in BUTTONS {
+        for dx in [-60., 0., 60.] {
+            for dy in [-0.45, 0., 0.45] {
+                assert_eq!(touch_command(RAIL_X + dx, y + h * dy), Some(command));
+            }
+        }
+        assert_eq!(touch_command(1279., y), None);
+        assert_eq!(touch_command(479., 671.), None);
     }
     for y in 0..720 {
         assert!(touch_command(595., y as f32).is_none());

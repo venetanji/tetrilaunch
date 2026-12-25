@@ -833,3 +833,35 @@ fn song_countdown_warns_only_while_short_after_first_crossing() {
     }
     assert!(!warning(s.step()));
 }
+
+#[test]
+fn sling_preview_meets_the_first_support_instead_of_the_floor() {
+    let block = |x, y, slow| Block {
+        x,
+        y,
+        slow,
+        angle: 0.,
+        color: 0,
+        struck: false,
+        item: Item::Scrap(0),
+    };
+    let mut scene = Scene {
+        guide: vec![[1080., 400.], [1080., 530.], [1080., 660.], [1080., 680.]],
+        // Offset origin, as for the asymmetric cargo pieces.
+        loaded_cells: vec![[0., 0.], [0., 1.], [1., 0.]],
+        blocks: vec![
+            block(1060., 700., true),
+            block(1060., 620., true),
+            block(1060., 500., false),
+        ],
+        ..Default::default()
+    };
+    scene.clip_to_stack();
+    assert!((scene.guide.last().unwrap()[1] - 560.).abs() < 0.1);
+    assert_eq!(scene.guide.len(), 3);
+    // The empty corner can hang over a block.
+    scene.guide = vec![[1080., 400.], [1080., 680.]];
+    scene.blocks = vec![block(1100., 620., true)];
+    scene.clip_to_stack();
+    assert!((scene.guide.last().unwrap()[1] - 600.).abs() < 0.2);
+}

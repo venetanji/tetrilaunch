@@ -55,18 +55,50 @@ pub struct GpuFrame<'a> {
     pub width: u32,
     pub height: u32,
 }
+const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+const RAIL: f32 = 168.;
+
 fn viewport(width: u32, height: u32) -> [f32; 4] {
-    let (w, h) = (width as f32, height as f32);
-    let s = (w / 1280.).min(h / 720.);
-    let vw = (1280. * s).min(w);
-    let vh = (720. * s).min(h);
-    [(w - vw) * 0.5, (h - vh) * 0.5, vw, vh]
+    field(width, height, false)
 }
 
-// Use exactly the same letterbox as the render pass for menus, aiming and drags.
-fn world_point(width: u32, height: u32, x: f32, y: f32) -> [f32; 2] {
-    let [left, top, w, h] = viewport(width, height);
+// Use the existing right letterbox first. On narrower phones shift the
+// board left, then scale uniformly only when the whole rail won't fit.
+fn field(width: u32, height: u32, rail: bool) -> [f32; 4] {
+    let (w, h) = (width as f32, height as f32);
+    let extra = if rail { RAIL } else { 0. };
+    let s = (w / (1280. + extra)).min(h / 720.);
+    let vw = (1280. * s).min(w);
+    let vh = (720. * s).min(h);
+    let left = ((w - vw) * 0.5).min(w - vw - extra * s).max(0.);
+    [left, (h - vh) * 0.5, vw, vh]
+}
+
+fn field_point([left, top, w, h]: [f32; 4], x: f32, y: f32) -> [f32; 2] {
     [(x - left) * 1280. / w, (y - top) * 720. / h]
+}
+
+fn world_point(width: u32, height: u32, x: f32, y: f32) -> [f32; 2] {
+    field_point(viewport(width, height), x, y)
+}
+
+#[test]
+fn right_rail_never_covers_the_field_or_clips_on_a_phone() {
+    for (w, h) in [
+        (2376, 1080),
+        (1280, 720),
+        (1136, 640),
+        (2048, 1536),
+        (2556, 1179),
+    ] {
+        let bounds @ [x, y, width, height] = field(w, h, true);
+        let scale = width / 1280.;
+        assert!(x >= 0. && x + width + RAIL * scale <= w as f32 + 0.001);
+        assert!((height / 720. - scale).abs() < 0.0001);
+        let [u, v] = field_point(bounds, x + width + RAIL * 0.5 * scale, y + height / 2.);
+        assert!((u - 1364.).abs() < 0.01 && (v - 360.).abs() < 0.01);
+    }
+    assert_eq!(field(2376, 1080, true), [204., 0., 1920., 1080.]);
 }
 
 struct Display {

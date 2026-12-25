@@ -535,7 +535,7 @@ fn refit(c: &mut Career, run: Run) {
         ))
         .info(preview(&level_for_run(&run), &level_for_run(&paid)))
         .item(Choice::new(pay, "run:pay"));
-    menu.items[0].bounds = Some([1017., 619., 398., 60.]);
+    menu.items[0].bounds = Some([1017., 619., 398., if crate::MOBILE { 88. } else { 60. }]);
     let mut cards = Vec::new();
     let count = (0..10).filter(|&i| run.sells(i)).count();
     for i in (0..10).filter(|&i| run.sells(i)) {
@@ -557,14 +557,14 @@ fn refit(c: &mut Career, run: Run) {
         });
         let mut buy = Choice::new(label, format!("run:add:{i}"))
             .disabled(price.is_none_or(|&p| p > paid.scrap));
-        buy.bounds = Some([x + 195., y, 150., 46.]);
+        buy.bounds = Some([x + 195., y, 150., if crate::MOBILE { 72. } else { 46. }]);
         menu.items.push(buy);
         if tier > run.tiers[i] {
             let refund: i32 = REFIT_COST[run.tiers[i] as usize..tier as usize]
                 .iter()
                 .sum();
             let mut undo = Choice::new(format!("Undo +{refund}"), format!("run:undo:{i}"));
-            undo.bounds = Some([x + 56., y, 106., 46.]);
+            undo.bounds = Some([x + 56., y, 106., if crate::MOBILE { 72. } else { 46. }]);
             menu.items.push(undo);
         }
     }

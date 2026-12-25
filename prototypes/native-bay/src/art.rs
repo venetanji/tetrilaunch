@@ -471,6 +471,11 @@ impl Art {
             b.overlay(scene, view);
         }
 
+        let board_end = b.0.len() as u32;
+        let rail = crate::MOBILE && scene.menu.is_none() && scene.hud.is_some();
+        if rail {
+            b.touch_rail();
+        }
         let bytes = bytemuck::cast_slice(&b.0);
         if bytes.len() as u64 > self.buffer.size() {
             self.buffer = Self::buffer(gpu.device, b.0.len().next_power_of_two());
@@ -501,12 +506,19 @@ impl Art {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        let [x, y, w, h] = crate::viewport(gpu.width, gpu.height);
+        let [x, y, w, h] = crate::field(gpu.width, gpu.height, rail);
         pass.set_viewport(x, y, w, h, 0., 1.);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.atlas, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        pass.draw(0..4, 0..b.0.len() as u32);
+        pass.draw(0..4, 0..board_end);
+        if rail {
+            // Same pixel scale as the board. Only the last RAIL units
+            // of this translated viewport contain geometry.
+            let right = (x + crate::RAIL * w / 1280.).min(gpu.width as f32 - w);
+            pass.set_viewport(right, y, w, h, 0., 1.);
+            pass.draw(0..4, board_end..b.0.len() as u32);
+        }
     }
 }
 

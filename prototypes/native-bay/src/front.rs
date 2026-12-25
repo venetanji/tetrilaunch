@@ -117,7 +117,7 @@ impl Lobby {
                 b.front(m, focus, v.fx);
             }
             Layout::Offer => {
-                b.casing(640., 360., 666., 426.);
+                b.casing(640., 360., 666., if crate::MOBILE { 514. } else { 426. });
                 b.fit(403., 192., 430., 16., COOL, "FIRST FLIGHT");
                 b.fit(403., 238., 485., 30., GOLD, "LEARN THE ROPES?");
                 b.paragraph(403.,296.,484.,77.,WHITE,"Learn to aim, clear rows and time the press in Flight School. You can always return from How to Play.");
@@ -239,9 +239,10 @@ impl Batch {
                 );
             }
         }
-        self.rect(1004., 417., 358., 53., 0x825330);
-        self.rect(1004., 417., 354., 49., 0x30202a);
-        self.caption(1004., 417., 302., 18., GOLD, "* FULL GAME");
+        let badge = if crate::MOBILE { 430. } else { 417. };
+        self.rect(1004., badge, 358., 53., 0x825330);
+        self.rect(1004., badge, 354., 49., 0x30202a);
+        self.caption(1004., badge, 302., 18., GOLD, "* FULL GAME");
     }
 
     fn tower(&mut self, m: &Menu, h: &Hub, focus: usize, car: f32, v: &View) {

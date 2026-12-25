@@ -2,7 +2,9 @@
 use super::*;
 use crate::campaign::{Menu, PadStyle};
 
-pub const PAGE: usize = 8;
+pub const PAGE: usize = if crate::MOBILE { 4 } else { 8 };
+const ROW: f32 = 400. / PAGE as f32;
+const FOOT: f32 = if crate::MOBILE { 78. } else { 40. };
 pub enum Hit {
     Row(usize),
     Back,
@@ -38,10 +40,10 @@ pub fn hit(m: &Menu, focus: usize, x: f32, y: f32) -> Option<Hit> {
             .map(Hit::Row);
     }
     if (136.0..=650.).contains(&x) && (174.0..574.).contains(&y) {
-        let i = focus / PAGE * PAGE + ((y - 174.) / 50.) as usize;
+        let i = focus / PAGE * PAGE + ((y - 174.) / ROW) as usize;
         return (i < m.items.len()).then_some(Hit::Row(i));
     }
-    if (587.0..=640.).contains(&y) {
+    if (y - 613.).abs() <= if crate::MOBILE { 39. } else { 27. } {
         return match x {
             130.0..=336.0 if !m.back.is_empty() => Some(Hit::Back),
             397.0..=502.0 if focus >= PAGE => Some(Hit::Page(-1)),
@@ -159,13 +161,13 @@ impl Batch {
         }
         let start = focus / PAGE * PAGE;
         for (i, ch) in menu.items.iter().enumerate().skip(start).take(PAGE) {
-            let y = 199. + 50. * (i - start) as f32;
+            let y = 174. + ROW * (0.5 + (i - start) as f32);
             let on = i == focus;
             self.rect(
                 393.,
                 y,
                 514.,
-                44.,
+                ROW - 6.,
                 if on {
                     GOLD
                 } else if ch.selected {
@@ -174,7 +176,7 @@ impl Batch {
                     STEEL
                 },
             );
-            self.rect(393., y, 510., 40., if on { 0x3c3140 } else { NAVY });
+            self.rect(393., y, 510., ROW - 10., if on { 0x3c3140 } else { NAVY });
             let color = if ch.disabled {
                 DIM
             } else if on {
@@ -188,7 +190,7 @@ impl Batch {
                 146.,
                 y,
                 6.,
-                34.,
+                ROW - 16.,
                 if on {
                     GOLD
                 } else if ch.selected {
@@ -234,7 +236,7 @@ impl Batch {
             );
         }
         if !menu.back.is_empty() {
-            self.rect(230., 613., 190., 40., STEEL);
+            self.rect(230., 613., 190., FOOT, STEEL);
             self.fit(
                 157.,
                 605.,
@@ -246,6 +248,7 @@ impl Batch {
                     match menu.pad {
                         Some(PadStyle::PlayStation) => "Circle",
                         Some(PadStyle::Standard) => "B",
+                        None if crate::MOBILE => "<",
                         None => "ESC",
                     },
                     if home { "EXIT" } else { "BACK" }
@@ -253,8 +256,8 @@ impl Batch {
             );
         }
         if menu.items.len() > PAGE {
-            self.rect(449., 613., 101., 40., STEEL);
-            self.rect(599., 613., 101., 40., STEEL);
+            self.rect(449., 613., 101., FOOT, STEEL);
+            self.rect(599., 613., 101., FOOT, STEEL);
             self.fit(
                 411.,
                 605.,
@@ -427,7 +430,13 @@ impl Batch {
             Some(PadStyle::Standard) => "A",
             None => "ENTER",
         };
-        let text = if menu.is_draft() {
+        let text = if crate::MOBILE && menu.pad.is_none() {
+            if menu.is_draft() {
+                "TAP A CARD TO CHOOSE".to_string()
+            } else {
+                return;
+            }
+        } else if menu.is_draft() {
             format!("LEFT / RIGHT   CHOOSE      {enter}   TOGGLE      DOWN   GO TO LAUNCH")
         } else if menu.items.len() > PAGE {
             format!("UP / DOWN   SELECT      {enter}   CONFIRM      LEFT / RIGHT   PAGE")
@@ -454,10 +463,10 @@ fn pages_keep_hit_targets_and_focus_aligned() {
         ..Default::default()
     };
     for focus in 0..19 {
-        let y = 199. + 50. * (focus % 8) as f32;
+        let y = 174. + ROW * (0.5 + (focus % PAGE) as f32);
         assert!(matches!(hit(&menu,focus,214.,y),Some(Hit::Row(i)) if i==focus));
     }
-    assert!(hit(&menu, 18, 214., 370.).is_none());
+    assert!(hit(&menu, 18, 214., 560.).is_none());
 }
 
 #[test]

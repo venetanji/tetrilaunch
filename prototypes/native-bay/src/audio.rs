@@ -357,6 +357,16 @@ struct Transport {
     played: AtomicU64,
 }
 
+fn queued_frames(queued: std::time::Duration, rate: u32) -> u64 {
+    // CPAL 0.15.3 Oboe compares time since callback creation with
+    // CLOCK_MONOTONIC since boot. Subtracting that as latency pins the
+    // entire song to frame zero. Keep plausible device queue estimates.
+    if queued > std::time::Duration::from_secs(1) {
+        return 0;
+    }
+    (queued.as_secs_f64() * rate as f64).round() as u64
+}
+
 struct Mixer {
     music: Music,
     audible: u64,
@@ -384,7 +394,7 @@ impl Mixer {
                     .playback
                     .duration_since(&stamp.callback)
                     .unwrap_or_default();
-                let ahead = (queued.as_secs_f64() * rate as f64).round() as u64;
+                let ahead = queued_frames(queued, rate);
                 // Publish track and compensated position together. Reset the
                 // monotonic clock at song changes and on a genuine restart.
                 if !paused {
@@ -572,6 +582,14 @@ impl Audio {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn android_uptime_must_not_freeze_the_song_at_frame_zero() {
+        use std::time::Duration;
+        let heard = |ms| 44100_u64.saturating_sub(queued_frames(Duration::from_millis(ms), 44100));
+        assert_eq!(heard(20), 43218);
+        assert_eq!(heard(86_400_000), 44100);
+    }
+
     use super::*;
     #[test]
     fn shipped_effects_decode_overlap_and_expire() {

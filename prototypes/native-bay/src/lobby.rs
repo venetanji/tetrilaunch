@@ -199,11 +199,16 @@ impl Career {
         );
         m.panel(
             Choice::new("HOW TO PLAY", "mission:guide"),
-            [1004., 350., 358., 54.],
+            [1004., 350., 358., if crate::MOBILE { 86. } else { 54. }],
         );
         m.panel(
             Choice::new("SETTINGS", "controls"),
-            [1004., 484., 358., 54.],
+            [
+                1004.,
+                if crate::MOBILE { 510. } else { 484. },
+                358.,
+                if crate::MOBILE { 86. } else { 54. },
+            ],
         );
         self.show(m);
     }
@@ -215,11 +220,19 @@ impl Career {
         m.layout = Layout::Offer;
         m.panel(
             Choice::new("START FLIGHT SCHOOL", "mission:flight:0"),
-            [640., 414., 470., 62.],
+            if crate::MOBILE {
+                [640., 422., 514., 94.]
+            } else {
+                [640., 414., 470., 62.]
+            },
         );
         m.panel(
             Choice::new("SKIP AND PLAY", "skip"),
-            [640., 494., 470., 54.],
+            if crate::MOBILE {
+                [640., 532., 514., 94.]
+            } else {
+                [640., 494., 470., 54.]
+            },
         );
         self.show(m);
     }
@@ -360,7 +373,7 @@ impl Career {
         m.subtitle = title.into();
         m.panel(
             Choice::new(label, action).detail(detail),
-            [895., 211., 214., 54.],
+            [895., 211., 214., if crate::MOBILE { 76. } else { 54. }],
         );
         let ready = p.ready();
         m.info = if ready {
@@ -386,12 +399,28 @@ impl Career {
                 [630., 126., 420., 62.],
             );
         }
-        m.panel(Choice::new("Records", "records"), [900., 126., 54., 54.]);
-        m.panel(Choice::new("Back", "front"), [977., 126., 54., 54.]);
+        m.panel(
+            Choice::new("Records", "records"),
+            [
+                900.,
+                126.,
+                if crate::MOBILE { 72. } else { 54. },
+                if crate::MOBILE { 74. } else { 54. },
+            ],
+        );
+        m.panel(
+            Choice::new("Back", "front"),
+            [
+                977.,
+                126.,
+                if crate::MOBILE { 72. } else { 54. },
+                if crate::MOBILE { 74. } else { 54. },
+            ],
+        );
         m.panel(
             Choice::new("BUY UPGRADES", "run:workshop")
                 .disabled(!licensed && (p.licence < 4 || p.claimed_contracts.is_empty())),
-            [890., 590., 224., 51.],
+            [890., 590., 224., if crate::MOBILE { 70. } else { 51. }],
         );
         // Locked plates still take focus and explain a denied trip.
         for t in 0..=11 {
