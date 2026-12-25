@@ -47,6 +47,22 @@ struct Shape {
     glyph: [u32; 2],
 }
 
+struct Landing {
+    point: [f32; 2],
+    clarity: f32,
+}
+
+// Same 32-bit wrapping arithmetic as render.ts arcJitter. Pausing freezes
+// the sample, and rendering never consumes any of the gameplay RNG.
+fn arc_jitter(index: u32, step: u32, axis: u32) -> f32 {
+    let h = index
+        .wrapping_mul(374_761_393)
+        .wrapping_add(step.wrapping_mul(668_265_263))
+        .wrapping_add(axis.wrapping_mul(2_246_822_519));
+    let h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    (h >> 8) as f32 / 8_388_608. - 1.
+}
+
 #[derive(Default)]
 struct Batch(Vec<Shape>);
 
@@ -296,7 +312,7 @@ impl Art {
             if scene.overloaded && view.fx {
                 b.vent(scene.press_x, view.time);
             }
-            b.guide(scene);
+            let landing = b.guide(scene, view.time, view.fx);
             b.belt(scene);
             b.cannon(scene);
             for block in &scene.blocks {
@@ -313,7 +329,7 @@ impl Art {
                 b.bomb(x, y);
             }
             // Keep the silhouette readable when aiming through settled cargo.
-            b.landing_preview(scene);
+            b.landing_preview(scene, landing);
             for &(start, event, angle) in &self.bursts {
                 b.burst(event, view.time - start, angle);
             }
@@ -593,25 +609,93 @@ impl Batch {
         }
     }
 
-    fn guide(&mut self, s: &Scene) {
-        for &[x, y] in s.guide.iter().skip(1) {
-            self.circle(x, y, 5., 0., NAVY);
-            self.circle(x, y, 3.8, 0., if s.ready { WHITE } else { DIM });
+    // Port of render.ts drawTrajectory. Use the same reload ratio as the
+    // cannon ring so magazine upgrades and pile congestion shift both cues.
+    fn guide(&mut self, s: &Scene, seconds: f32, fx: bool) -> Option<Landing> {
+        let last = s.guide.len().checked_sub(1)?;
+        if last == 0 {
+            return None;
         }
+        let reload = s.reload.clamp(0., 1.);
+        let ramp = |k: f32| (k * reload).exp_m1() / k.exp_m1();
+        let moving = fx && reload < 1.;
+        let clarity = if reload >= 1. { 1. } else { ramp(1.6) };
+        let cue = if moving {
+            // Three blinks per reload, accelerating towards lock.
+            let beat = (TAU * 3. * ramp(2.5)).cos();
+            clarity * (1. - 0.45 * 0.5 * (1. - beat))
+        } else {
+            clarity
+        };
+        if cue < 0.004 {
+            return None;
+        }
+
+        let scatter = if moving { 26. * (1. - clarity) } else { 0. };
+        let step = (seconds * 18.).floor() as u32;
+        for (i, &[x, y]) in s.guide.iter().enumerate().skip(1) {
+            let t = i as f32 / last as f32;
+            let spread = scatter * (0.3 + 0.7 * t);
+            let [x, y] = if spread > 0. {
+                // The simulation already samples one dot per three frames.
+                let index = i as u32 * 3;
+                [
+                    x + arc_jitter(index, step, 0) * spread,
+                    y + arc_jitter(index, step, 1) * spread,
+                ]
+            } else {
+                [x, y]
+            };
+            if i == last {
+                // Pass this exact sample through the cargo draw. The ring
+                // and whole piece converge together without blinking out.
+                return Some(Landing {
+                    point: [x, y],
+                    clarity,
+                });
+            }
+            let opacity = ((0.9 * (1. - t) + 0.15) * cue).min(1.);
+            let radius = 4. * (1. - t) + 2.;
+            let ink = if s.ready { WHITE } else { DIM };
+            if fx {
+                self.light([x, y, 8. * radius, 8. * radius], ink, opacity * 0.35);
+            }
+            let first = self.0.len();
+            self.circle(x, y, radius + 1.2, 0., NAVY);
+            self.circle(x, y, radius, 0., ink);
+            self.fade_from(first, opacity);
+        }
+        None
     }
 
-    fn landing_preview(&mut self, s: &Scene) {
-        if let Some(&[x, y]) = s.guide.last() {
-            if s.hud.is_some()
-                && s.menu.is_none()
-                && !s.over
-                && !s.settling
-                && (!s.loaded_cells.is_empty() || s.active == 1)
-            {
-                self.footprint(s, [x, y]);
+    fn landing_preview(&mut self, s: &Scene, landing: Option<Landing>) {
+        let Some(Landing {
+            point: [x, y],
+            clarity,
+        }) = landing
+        else {
+            return;
+        };
+        let first = self.0.len();
+        if s.hud.is_some()
+            && s.menu.is_none()
+            && !s.over
+            && !s.settling
+            && (!s.loaded_cells.is_empty() || s.active == 1)
+        {
+            self.footprint(s, [x, y]);
+        }
+        self.circle(x, y, 13., 3., NAVY);
+        self.circle(x, y, 11., 2.5, WHITE);
+        self.circle(x, y, 5., 0., NAVY);
+        self.circle(x, y, 3.8, 0., if s.ready { WHITE } else { DIM });
+        self.fade_from(first, clarity);
+    }
+    fn fade_from(&mut self, first: usize, opacity: f32) {
+        if opacity < 1. {
+            for shape in &mut self.0[first..] {
+                shape.color[3] = (shape.color[3] as f32 * opacity).round() as u8;
             }
-            self.circle(x, y, 13., 3., NAVY);
-            self.circle(x, y, 11., 2.5, WHITE);
         }
     }
 
@@ -1122,7 +1206,8 @@ fn manual_aim_draws_a_rotated_ghost_without_a_pointer() {
         scene.hud = Some(Default::default());
         let &[x, y] = scene.guide.last().unwrap();
         let mut batch = Batch::default();
-        batch.landing_preview(&scene);
+        let landing = batch.guide(&scene, 0., true);
+        batch.landing_preview(&scene, landing);
         let ghost = batch
             .0
             .iter()
@@ -1130,5 +1215,74 @@ fn manual_aim_draws_a_rotated_ghost_without_a_pointer() {
             .expect("controller silhouette");
         assert!((ghost.rect[0] - x).hypot(ghost.rect[1] - y) < 0.01);
         sim.rotate();
+    }
+}
+
+#[test]
+fn launch_hides_the_arc_and_next_target_together() {
+    let mut sim = crate::sim::Sim::for_bay(&crate::campaign::Bay::default());
+    sim.fire().unwrap();
+    let mut scene = sim.scene();
+    scene.hud = Some(Default::default());
+    assert_eq!(scene.reload, 0.);
+    assert!(!scene.guide.is_empty());
+    let mut batch = Batch::default();
+    let landing = batch.guide(&scene, 0., true);
+    batch.landing_preview(&scene, landing);
+    assert!(batch.0.is_empty(), "old aim still visible on launch");
+}
+
+#[test]
+fn reload_scatter_matches_the_original_and_moves_the_entire_landing_preview() {
+    let sim = crate::sim::Sim::for_bay(&crate::campaign::Bay::default());
+    let mut s = sim.scene();
+    s.hud = Some(Default::default());
+    s.guide = vec![[220., 180.], [510., 80.], [810., 160.], [1090., 600.]];
+    s.reload = 0.5;
+    s.ready = false;
+    let mut b = Batch::default();
+    let landing = b.guide(&s, 1., true).unwrap();
+    // render.ts arcJitter(9, 18, axis), scaled by the half-reload spread.
+    let [x, y] = landing.point;
+    assert!((x - 1079.0985).hypot(y - 603.7753) < 0.001);
+    assert!((landing.clarity - 0.3100255).abs() < 1e-6);
+    // First dot at 1/3 of the arc, including the original blink envelope.
+    assert_eq!(b.0.iter().find(|s| s.style[0] == 2.).unwrap().color[3], 39);
+    let first = b.0.len();
+    b.landing_preview(&s, Some(landing));
+    let ghost = &b.0[first];
+    let reticle = b.0.last().unwrap();
+    assert_eq!(ghost.color[3], 26);
+    assert_eq!(reticle.color[3], 79);
+    for shape in [ghost, reticle] {
+        assert!((shape.rect[0] - x).hypot(shape.rect[1] - y) < 0.001);
+    }
+    assert_eq!(b.guide(&s, 1.04, true).unwrap().point, [x, y]);
+    assert_ne!(b.guide(&s, 1.06, true).unwrap().point, [x, y]);
+    assert_eq!(s.guide.last(), Some(&[1090., 600.]));
+}
+
+#[test]
+fn landing_opacity_rises_until_lock_and_motion_is_optional() {
+    let mut s = crate::sim::Sim::for_bay(&crate::campaign::Bay::default()).scene();
+    s.hud = Some(Default::default());
+    let target = *s.guide.last().unwrap();
+    for fx in [true, false] {
+        let mut prior = 0;
+        for i in 1..=10 {
+            s.reload = i as f32 / 10.;
+            s.ready = i == 10;
+            let mut b = Batch::default();
+            let landing = b.guide(&s, i as f32 * 0.17, fx).unwrap();
+            if !fx || s.ready {
+                assert_eq!(landing.point, target);
+            }
+            let first = b.0.len();
+            b.landing_preview(&s, Some(landing));
+            let opacity = b.0[first].color[3];
+            assert!(opacity > prior);
+            prior = opacity;
+        }
+        assert_eq!(prior, 84);
     }
 }
