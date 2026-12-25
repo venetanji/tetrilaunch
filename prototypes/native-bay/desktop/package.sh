@@ -30,6 +30,8 @@ build() {
 
 case "$RUNNER_OS" in
 Windows)
+    # Direct installs must launch on machines without the MSVC runtime.
+    export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
     build x86_64-pc-windows-msvc
     mkdir "$out/win-unpacked"
     cp "$(cygpath -u "$exe")" "$out/win-unpacked/Tetrilaunch.exe"
