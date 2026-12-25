@@ -8,17 +8,18 @@ import { execFileSync } from 'node:child_process';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = resolve(root, process.argv.includes('--pages') ? 'app/dist' : 'marketing/dist');
-const marketingFiles = ['index.html', '404.html', 'support.html', 'sw.js', 'retire-pwa.js', '_headers'];
+const sharedArt = ['art/library-logo.png', 'art/shortcut.png'];
+const marketingFiles = ['yard.css', 'art/launch-bay.webp', 'art/social-card.png',
+  'art/launch.webp', 'art/cryo.webp', 'art/gravity.webp', 'index.html', '404.html', 'support.html', 'sw.js', 'retire-pwa.js', '_headers'];
 const publicFiles = [
   'favicon.svg', 'icons/apple-touch-icon.png',
   'fonts/fonts.css', 'fonts/OFL.txt', 'fonts/jetbrains-mono-variable.woff2',
   'fonts/orbitron-variable.woff2', 'fonts/press-start-2p-400.woff2',
   'fonts/rajdhani-500.woff2', 'fonts/rajdhani-600.woff2', 'fonts/rajdhani-700.woff2',
-  'about/aim-arc.png', 'about/launch.png', 'about/stacked-bay.png',
-  'about/workshop.png', 'about/contracts.png', 'about/menu.png', 'about/social-card.png',
 ];
 const policyFiles = ['privacy.html', 'terms.html'];
 // Resolve all inputs before replacing the last successful build.
+for (const file of sharedArt) readFileSync(resolve(root, 'store/steam', file));
 for (const file of marketingFiles) readFileSync(resolve(root, 'marketing', file));
 for (const file of [...publicFiles, ...policyFiles]) readFileSync(resolve(root, 'app/public', file));
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
@@ -28,6 +29,7 @@ function copy(base, file) {
   mkdirSync(dirname(destination), { recursive: true });
   copyFileSync(resolve(root, base, file), destination);
 }
+for (const file of sharedArt) copy('store/steam', file);
 for (const file of marketingFiles) copy('marketing', file);
 for (const file of publicFiles) copy('app/public', file);
 for (const file of policyFiles) {
@@ -45,4 +47,4 @@ for (const file of ['index.html', '404.html', 'support.html', ...policyFiles]) {
 // Preserve the previously shared /about URL without serving the old beta/game CTA.
 copyFileSync(resolve(output, 'index.html'), resolve(output, 'about.html'));
 writeFileSync(resolve(output, 'build.json'), `${JSON.stringify({ artifact: 'marketing', revision }, null, 2)}\n`);
-console.log(`Marketing-only artifact: ${output} (${marketingFiles.length + publicFiles.length + policyFiles.length + 2} files, ${revision})`);
+console.log(`Marketing-only artifact: ${output} (${sharedArt.length + marketingFiles.length + publicFiles.length + policyFiles.length + 2} files, ${revision})`);

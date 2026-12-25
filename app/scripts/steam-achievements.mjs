@@ -30,10 +30,10 @@ const LOCALIZATION = [
 const SETS = ["setid (required; the id of a set that already exists)", "english"];
 const GLOBALS = ["CLEAN_RUN", "ALL_CLEAR", "TRIPLE_CLEAR", "QUAD_CLEAR", "FIRST_CONTRACT", "SYSTEMS_HALF", "SYSTEMS_ALL", "SKYDECK_OPEN", "SKYDECK_WIN", "SECRET_TIER_S", "FULL_CHAIN"];
 const COLORS = {
-  "tier-unlocked": "#00f0ff",
-  "clean-run": "#00ff85", "all-clear": "#00f0ff", triple: "#ff8a00", quad: "#ffe500",
-  contract: "#00f0ff", "systems-half": "#ff8a00", "systems-all": "#ffe500",
-  skydeck: "#00f0ff", "skydeck-win": "#ffe500", secret: "#b026ff", "full-chain": "#00ff85",
+  "tier-unlocked": "#73e1dd",
+  "clean-run": "#9fea95", "all-clear": "#73e1dd", triple: "#ff9549", quad: "#ffca58",
+  contract: "#73e1dd", "systems-half": "#ff9549", "systems-all": "#ffca58",
+  skydeck: "#73e1dd", "skydeck-win": "#ffca58", secret: "#d298ff", "full-chain": "#9fea95",
 };
 
 const catalog = JSON.parse(await readFile(resolve(OUT, "catalog.json"), "utf8"));
@@ -88,7 +88,7 @@ function sweep(rows, color) {
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < 4; col++) bars += rect(57 + col * 29, top + row * pitch, 24, h, color);
   }
-  return bars + path("M184 71h18v93h-18M194 59l8 12 8-12", "#eaeaff", 7);
+  return bars + path("M184 71h18v93h-18M194 59l8 12 8-12", "#fff1cf", 7);
 }
 
 function workshop(all, color) {
@@ -101,36 +101,36 @@ function workshop(all, color) {
 
 function roof(color, win) {
   let result = path("M60 157h136M79 157v-30h98v30M96 127V98h64v29M112 98V70h32v28", color, 9);
-  if (win) result += path("M128 54l8 16 18 3-13 13 3 18-16-9-16 9 3-18-13-13 18-3z", "#eaeaff", 0, "#eaeaff");
-  else result += path("M73 90l-16 16 16 16M57 106h38M183 90l16 16-16 16M199 106h-38", "#eaeaff", 6);
+  if (win) result += path("M128 54l8 16 18 3-13 13 3 18-16-9-16 9 3-18-13-13 18-3z", "#fff1cf", 0, "#fff1cf");
+  else result += path("M73 90l-16 16 16 16M57 106h38M183 90l16 16-16 16M199 106h-38", "#fff1cf", 6);
   return result + path("M48 179h160", color, 6, "none", 0.35);
 }
 
 function glyph(kind, color) {
   switch (kind) {
     case "tier-unlocked": return path("M66 180V64h78v116M66 93h78M66 122h78M66 151h78M56 180h98", color, 8)
-      + path("M178 162V83M158 103l20-20 20 20", "#eaeaff", 10)
+      + path("M178 162V83M158 103l20-20 20 20", "#fff1cf", 10)
       + rect(86, 73, 10, 10, color) + rect(114, 73, 10, 10, color);
     case "clean-run": return path("M62 63h132v54l-19 32-47 29-47-29-19-32z", color, 7, "none", 0.42)
       + path("M82 116l32 32 61-70", color, 16);
     case "all-clear": return path("M94 67H63v31M162 67h31v31M63 146v31h31M193 146v31h-31", color, 11)
       + path("M128 80l11 31 31 11-31 11-11 31-11-31-31-11 31-11z", color, 0, color)
-      + rect(184, 55, 8, 8, "#eaeaff") + rect(62, 181, 8, 8, "#eaeaff");
+      + rect(184, 55, 8, 8, "#fff1cf") + rect(62, 181, 8, 8, "#fff1cf");
     case "triple": return sweep(3, color);
     case "quad": return sweep(4, color);
     case "contract": return path("M78 67h101v121H78zM106 67V52h45v15", color, 9)
-      + path("M99 115l19 19 43-43", "#eaeaff", 10)
+      + path("M99 115l19 19 43-43", "#fff1cf", 10)
       + path("M103 162h51", color, 8);
     case "systems-half": return workshop(false, color);
     case "systems-all": return workshop(true, color);
     case "skydeck": return roof(color, false);
     case "skydeck-win": return roof(color, true);
     case "secret": return path("M103 177h50M113 176l15-66 15 66", color, 9)
-      + rect(120, 89, 16, 16, "#eaeaff")
+      + rect(120, 89, 16, 16, "#fff1cf")
       + path("M101 76L87 94l14 18M155 76l14 18-14 18M82 58L55 94l27 36M174 58l27 36-27 36", color, 8);
     case "full-chain": return path("M96 87l22-22h30l22 22v30l-22 22h-30l-22-22z", color, 10)
       + path("M86 117H67l-22 22v23l22 22h25l22-22v-12M170 117h19l22 22v23l-22 22h-25l-22-22v-12", color, 10)
-      + path("M116 102l11 11 17-21", "#eaeaff", 7);
+      + path("M116 102l11 11 17-21", "#fff1cf", 7);
     default: throw new Error(`Unknown icon ${kind}`);
   }
 }
@@ -142,22 +142,40 @@ function art(item) {
   if (item.tier) {
     let pips = "";
     for (let i = 0; i < 10; i++) pips += rect(40 + i * 12, 211, 7, 8, i < item.tier ? color : "#30304c");
-    footer = pips + number(item.tier, 194, 192, 6, "#eaeaff");
+    footer = pips + number(item.tier, 187, 195, 5, "#fff1cf");
   } else footer = path("M95 213h24M137 213h24", color, 3, "none", 0.7) + rect(125, 210, 6, 6, color);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
     <defs>
-      <radialGradient id="bg" cx="50%" cy="40%" r="70%"><stop stop-color="#18182d"/><stop offset="1" stop-color="#07070f"/></radialGradient>
-      <radialGradient id="wash"><stop stop-color="${color}" stop-opacity=".12"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>
-      <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0v16" fill="none" stroke="#2e2e4a" stroke-width=".7" opacity=".45"/></pattern>
-      <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>
+      <linearGradient id="steel" x2="0" y2="1">
+        <stop stop-color="#a08c90"/><stop offset=".15" stop-color="#50435a"/>
+        <stop offset=".66" stop-color="#342e48"/><stop offset="1" stop-color="#1c192d"/>
+      </linearGradient>
+      <radialGradient id="screen" cx="50%" cy="40%" r="70%">
+        <stop stop-color="#302339"/><stop offset="1" stop-color="#0b0b1a"/>
+      </radialGradient>
+      <pattern id="scan" width="8" height="8" patternUnits="userSpaceOnUse">
+        <path d="M0 0H8" stroke="#917392" stroke-width="2" opacity=".18"/>
+      </pattern>
+      <pattern id="rail" width="20" height="14" patternUnits="userSpaceOnUse">
+        <path d="M-2 14L8 0h10L8 14z" fill="#f29b41"/>
+      </pattern>
+      <g id="bolt">
+        <circle r="9" fill="#151327"/><circle cy="-1" r="6" fill="#a8989b"/>
+        <path d="M-4 3L4-5" stroke="#342838" stroke-width="3"/>
+      </g>
     </defs>
-    ${rect(0, 0, 256, 256, "url(#bg)")}${rect(0, 0, 256, 256, "url(#grid)")}
-    <circle cx="128" cy="117" r="115" fill="url(#wash)"/>
-    ${path("M38 18h180l20 20v180l-20 20H38l-20-20V38z", color, 2, "none", 0.3)}
-    ${path("M19 64V38l19-19h26M192 19h26l19 19v26M19 192v26l19 19h26M192 237h26l19-19v-26", color, 4, "none", 0.8)}
-    ${rect(28, 28, 5, 5, "#70708b")}${rect(223, 28, 5, 5, "#70708b")}
-    <g stroke-linecap="square" stroke-linejoin="miter" opacity=".5" filter="url(#glow)">${shape}</g>
-    <g stroke-linecap="square" stroke-linejoin="miter">${shape}</g>${footer}
+    ${rect(0, 0, 256, 256, "#0b0b17")}
+    ${path("M19 4H237L252 19V237L237 252H19L4 237V19Z", "#6e5050", 3, "url(#steel)")}
+    ${path("M6 35V20L20 6H236L250 20V35", "#d8ad81", 3)}
+    ${path("M47 23H209L232 46V210L209 233H47L24 210V46Z", "#0f0d1c", 9, "url(#screen)")}
+    ${path("M47 23H209L232 46V210L209 233H47L24 210V46Z", "#92614c", 2, "url(#scan)")}
+    ${rect(72, 28, 112, 12, "url(#rail)")}
+    <use href="#bolt" x="22" y="22"/><use href="#bolt" x="234" y="22"/>
+    <use href="#bolt" x="22" y="234"/><use href="#bolt" x="234" y="234"/>
+    <g stroke-linecap="square" stroke-linejoin="miter">
+      <g transform="translate(0 5)" opacity=".36">${shape}</g>
+      ${shape}
+    </g>${footer}
   </svg>`;
 }
 
@@ -196,7 +214,7 @@ function zip(entries) {
 
 const pngEntries = [];
 for (const item of catalog) {
-  const achieved = await sharp(Buffer.from(art(item)), { density: 192 }).resize(256, 256).flatten({ background: "#07070f" }).png().toBuffer();
+  const achieved = await sharp(Buffer.from(art(item)), { density: 192 }).resize(256, 256).flatten({ background: "#100e20" }).png().toBuffer();
   const unachieved = await sharp(achieved).grayscale().toColourspace("srgb").linear(0.7, 0).png().toBuffer();
   pngEntries.push([`${item.apiName}_ACHIEVED.png`, achieved], [`${item.apiName}_UNACHIEVED.png`, unachieved]);
 }
@@ -237,14 +255,14 @@ function text(value, x, y, size, color) {
 const COLUMNS = 4, CELL_WIDTH = 280, CELL_HEIGHT = 180, HEADER = 84;
 const sheetWidth = COLUMNS * CELL_WIDTH, sheetHeight = HEADER + Math.ceil(catalog.length / COLUMNS) * CELL_HEIGHT + 20;
 let sheet = `<svg xmlns="http://www.w3.org/2000/svg" width="${sheetWidth}" height="${sheetHeight}">
-  ${rect(0, 0, sheetWidth, sheetHeight, "#07070f")}
-  ${text("TETRILAUNCH / ACHIEVEMENTS", 22, 17, 2.8, "#eaeaff")}
+  ${rect(0, 0, sheetWidth, sheetHeight, "#100e20")}
+  ${text("TETRILAUNCH / ACHIEVEMENTS", 22, 17, 2.8, "#fff1cf")}
   ${text(`${catalog.length} provisional achievements / color: achieved / gray: unachieved / 256 x 256 upload icons`, 22, 49, 1.5, "#9090b0")}`;
 for (const [i, item] of catalog.entries()) {
   const x = (i % COLUMNS) * CELL_WIDTH + 20, y = HEADER + Math.floor(i / COLUMNS) * CELL_HEIGHT;
   sheet += `<image x="${x}" y="${y}" width="128" height="128" href="data:image/png;base64,${pngEntries[i * 2][1].toString("base64")}"/>`
     + `<image x="${x + 144}" y="${y + 32}" width="64" height="64" href="data:image/png;base64,${pngEntries[i * 2 + 1][1].toString("base64")}"/>`
-    + text(item.name, x, y + 140, 1.25, "#eaeaff")
+    + text(item.name, x, y + 140, 1.25, "#fff1cf")
     + text(`${item.apiName}${item.hidden ? " / HIDDEN" : ""}`, x, y + 157, 1, "#8080ac");
 }
 sheet += "</svg>";

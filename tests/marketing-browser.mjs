@@ -24,7 +24,7 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 self.addEventListener('fetch', event => {
   if (event.request.mode === 'navigate') event.respondWith(caches.match('/index.html'));
 });`;
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2' };
 const server = createServer(async (req, res) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
   res.setHeader('Cache-Control', 'no-store');
@@ -64,7 +64,7 @@ try {
     assert.equal(await page.locator('h1').count(), 1, `${name}: one descriptive H1`);
     assert.equal(await page.locator('canvas, iframe, link[rel="manifest"]').count(), 0, `${name}: marketing only`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${name}: no horizontal overflow`);
-    for (const image of await page.locator('img').all()) {
+    for (const image of await page.locator('img:visible').all()) {
       await image.scrollIntoViewIfNeeded();
       await image.evaluate(image => image.decode());
     }
@@ -74,6 +74,12 @@ try {
     });
     const brokenImages = await page.locator('img').evaluateAll(images => images.filter(image => !image.complete || !image.naturalWidth).map(image => image.src));
     assert.deepEqual(brokenImages, [], `${name}: images load`);
+    for (const id of ['cryo', 'gravity', 'launch']) {
+      await page.locator('label[for="' + id + '"]').click();
+      assert.equal(await page.locator('.monitor img:visible').count(), 1);
+      assert.equal(await page.locator('.monitor img:visible').getAttribute('src'), '/art/' + id + '.webp');
+    }
+    await page.evaluate(() => scrollTo(0, 0));
     await page.screenshot({ path: resolve(shotDir, `${name}.png`), fullPage: true });
   }
   const hrefs = await page.locator('a[href]').evaluateAll(links => links.map(link => link.getAttribute('href')));
@@ -82,8 +88,11 @@ try {
   }
   assert.ok(hrefs.some(href => /privacy/.test(href)), 'Privacy link');
   assert.ok(hrefs.some(href => /support/.test(href)), 'Support link');
-  assert.ok(!hrefs.some(href => /store\.steampowered\.com|apps\.apple\.com|play\.google\.com/.test(href)), 'Unverified stores must not be live links');
-  assert.equal(await page.locator('#stores [aria-disabled="true"]').count(), 2, 'Steam and mobile pending cards are explicitly disabled');
+  const stores = hrefs.filter(href => /store\.steampowered\.com|apps\.apple\.com|play\.google\.com/.test(href));
+  const steam = 'https://store.steampowered.com/app/5270760/';
+  assert.deepEqual(stores, [steam, steam, 'https://apps.apple.com/us/app/tetrilaunch/id6807063851']);
+  assert.equal(await page.locator('main a').first().getAttribute('href'), steam, 'First CTA leads to the Steam listing');
+  assert.equal(await page.locator('#stores [aria-disabled="true"]').count(), 1, 'Android remains in closed testing');
   assert.equal(await page.locator('#stores [aria-disabled="true"] a[href], #stores a[aria-disabled="true"][href]').count(), 0, 'Disabled store cards cannot navigate');
   await page.keyboard.press('Tab');
   assert.ok(await page.evaluate(() => document.activeElement instanceof HTMLAnchorElement || document.activeElement instanceof HTMLButtonElement), 'Keyboard can reach an interactive control');

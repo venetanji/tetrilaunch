@@ -23,9 +23,9 @@ const server = await createServer({
     enforce: 'pre',
     transform(source, id) {
       if (id !== resolve(root, 'src/main.ts')) return;
-      const boot = 'new App(document.getElementById("app")!);';
+      const boot = 'new App(document.getElementById("app")!)';
       assert(source.includes(boot), 'the test must expose the real App boot');
-      return source.replace(boot, `window.__achievementApp = ${boot}`);
+      return source.replace(boot, `(window.__achievementApp = ${boot})`);
     },
   }],
 });

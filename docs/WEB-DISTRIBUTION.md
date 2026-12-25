@@ -40,11 +40,10 @@ available during the transition; do not replace it with a 404 or game fallback.
 
 ## Store destinations and release checklist
 
-On 2026-10-21, the official Steam URL for documented app ID 5270760 redirected to
-the generic Steam homepage rather than a Tetrilaunch listing. No public Apple
-App Store or Google Play listing URL was found in the repository. Pending stores
-must remain honestly labelled, not buttons to guessed or unrelated pages.
-Existing tester destinations are beta access, not public store availability.
+Lead with [Steam wishlists](https://store.steampowered.com/app/5270760/).
+Link the [current mobile edition](https://apps.apple.com/us/app/tetrilaunch/id6807063851)
+below the PC screenshots. Keep Android labelled as closed testing until the public
+listing can be verified. Recheck store availability before deployment.
 
 Before publishing, the owner should:
 
