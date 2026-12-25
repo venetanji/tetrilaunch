@@ -240,8 +240,13 @@ fn play_the_ladder_by_menu_through_all_ten_tier_claims() {
         click(&mut c, "run:claim");
         assert!(!c.profile.ready());
         assert_eq!(c.profile.mark, tier);
+        // Tier 10 plus the final seal is a single trip to the roof.
+        assert_eq!(tower(&c).floor, tier + 1);
+        assert!(c.dismiss_unlock());
+        assert!(!c.dismiss_unlock());
     }
     assert!(c.profile.skydeck_open());
+    assert!(c.profile.skydeck_celebrated);
     assert_eq!(c.profile.record_run(10, 10, true, 0, false), 15);
     assert_eq!(c.profile.record_run(10, 10, true, 0, false), 0);
     for id in ["a", "b", "c"] {
@@ -378,8 +383,10 @@ fn workshop_routes_paid_systems_to_real_drills_and_fits_the_run() {
     click(&mut c, "run:mount:1");
     assert_eq!(c.profile.mounted(), STOCK);
     click(&mut c, "run:mount:1");
-    click(&mut c, "run:workshop");
+    click(&mut c, "run:inspect:12");
+    assert_eq!(c.profile.salvage, 570);
     click(&mut c, "run:extra:1");
+    click(&mut c, "run:inspect:11");
     click(&mut c, "run:extra:0");
     c.action("run:extra:0");
     assert_eq!(c.profile.salvage, 425);
@@ -463,4 +470,137 @@ fn early_material_offer_is_optional_and_never_a_free_upgrade() {
         assert_eq!(c.profile, start);
         assert_eq!(c.run.unwrap().tiers, STOCK);
     }
+}
+
+fn tower(c: &Career) -> &crate::campaign::Hub {
+    let crate::campaign::Layout::Tower(h) = &c.menu.as_ref().unwrap().layout else {
+        panic!("expected the tier hub")
+    };
+    h
+}
+
+#[test]
+fn unlock_begins_on_claim_and_survives_a_restart_as_seen() {
+    let mut c = career();
+    c.profile.tier_run_done = true;
+    c.profile.tier_contracts = 3;
+    c.home();
+    assert!(c.profile.ready());
+    assert!(tower(&c).unlock_phase().is_none());
+    assert!(!c.menu.as_ref().unwrap().unlock_fanfare());
+    click(&mut c, "run:claim");
+    assert_eq!(c.profile.salvage, 0);
+    assert_eq!(c.profile.celebrated_mark, Some(1));
+    assert!(c.dirty);
+    assert_eq!(tower(&c).floor, 2);
+    assert_eq!(tower(&c).unlock_car(false), Some(2.));
+    assert_eq!(tower(&c).unlock_car(true), Some(1.));
+    assert!(c.menu.as_ref().unwrap().unlock_fanfare());
+    let save = serde_json::to_vec(&c.profile).unwrap();
+    click(&mut c, "floor:3");
+    assert!(tower(&c).unlock_phase().is_some());
+    assert!(c.dismiss_unlock());
+    assert!(!c.dismiss_unlock());
+    assert_eq!(tower(&c).unlock_car(true), Some(2.));
+    assert!(c.menu.as_ref().unwrap().unlock_fanfare());
+    assert!(c.run.is_none());
+    c.front();
+    assert!(!c.menu.as_ref().unwrap().unlock_fanfare());
+    let mut reloaded = career();
+    reloaded.profile = serde_json::from_slice(&save).unwrap();
+    reloaded.home();
+    assert!(!reloaded.menu.as_ref().unwrap().unlock_fanfare());
+    assert!(!reloaded.dismiss_unlock());
+}
+
+#[test]
+fn unlock_waits_for_the_last_seal_after_claiming_tier_ten() {
+    let mut c = career();
+    c.profile.mark = 9;
+    c.profile.sealed_marks = (1..=10).filter(|&n| n != 3).collect();
+    c.profile.tier_contracts = 3;
+    c.profile.tier_run_done = true;
+    c.home();
+    click(&mut c, "run:claim");
+    assert_eq!(c.profile.celebrated_mark, Some(10));
+    assert_eq!(tower(&c).floor, 10);
+    assert!(!c.menu.as_ref().unwrap().unlock_fanfare());
+    assert_eq!(c.profile.record_run(3, 10, true, 0, false), 0);
+    assert!(c.profile.skydeck_open());
+    assert!(!c.profile.skydeck_celebrated);
+    c.home();
+    assert_eq!(tower(&c).floor, 11);
+    assert_eq!(tower(&c).unlock_car(false), Some(11.));
+    assert!(c.profile.skydeck_celebrated);
+    assert!(c.menu.as_ref().unwrap().unlock_fanfare());
+    click(&mut c, "floor:11");
+    assert!(!c.dismiss_unlock());
+    assert!(c.menu.as_ref().unwrap().unlock_fanfare());
+    c.front();
+    c.home();
+    assert!(!c.menu.as_ref().unwrap().unlock_fanfare());
+}
+
+#[test]
+fn unlock_legacy_profiles_skip_old_ladder_rides_but_keep_future_claims() {
+    let mut c = career();
+    c.profile = serde_json::from_str(r#"{"mark":6,"licence":10}"#).unwrap();
+    c.home();
+    assert!(!c.menu.as_ref().unwrap().unlock_fanfare());
+    c.profile.tier_contracts = 3;
+    c.profile.tier_run_done = true;
+    assert!(c.profile.claim());
+    c.profile = serde_json::from_slice(&serde_json::to_vec(&c.profile).unwrap()).unwrap();
+    c.home();
+    assert_eq!(tower(&c).floor, 8);
+    assert!(c.menu.as_ref().unwrap().unlock_fanfare());
+    click(&mut c, "floor:4");
+    assert_eq!(tower(&c).floor, 4);
+    assert!(tower(&c).unlock_phase().is_none());
+    assert!(c.menu.as_ref().unwrap().unlock_fanfare());
+}
+
+#[test]
+fn dry_dock_quote_and_undo_remain_reachable_by_direction() {
+    let mut c = career();
+    let mut run = Run::new(140, 10, [1; 10], 500);
+    run.bay = 7;
+    c.run = Some(run);
+    c.progress.phase = Phase::Refit;
+    c.progress.order = [1; 10];
+    refit(&mut c, run);
+    let menu = c.menu.as_ref().unwrap();
+    assert!(matches!(
+        menu.layout,
+        crate::campaign::Layout::Refit {
+            left: 150,
+            cost: 350,
+            ..
+        }
+    ));
+    let mut visited = vec![false; menu.items.len()];
+    let mut stack = vec![0];
+    while let Some(i) = stack.pop() {
+        if std::mem::replace(&mut visited[i], true) {
+            continue;
+        }
+        for (dx, dy) in [(-1., 0.), (1., 0.), (0., 1.), (0., -1.)] {
+            stack.push(menu.neighbour(i, dx, dy));
+        }
+    }
+    for (ch, seen) in menu.items.iter().zip(visited) {
+        assert!(seen, "unreachable {}", ch.action);
+    }
+    click(&mut c, "run:undo:3");
+    let menu = c.menu.as_ref().unwrap();
+    assert!(matches!(
+        menu.layout,
+        crate::campaign::Layout::Refit {
+            left: 185,
+            cost: 315,
+            ..
+        }
+    ));
+    assert_eq!(menu.items[c.focus].action, "run:add:3");
+    assert_eq!(c.run, Some(run));
 }

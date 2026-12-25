@@ -22,8 +22,8 @@ track_list![
     ("bay-6", "RAGGAE CIRCUIT"),
     ("bay-7", "CHIPDISCO"),
     ("bay-8", "NEON CIRCUIT"),
-    ("bay-9", "NEON STATIC"),
     ("bay-10", "NEON PIXEL PULSE"),
+    ("bay-9", "NEON STATIC"),
     ("contract-1", "CHILL BEGINNING"),
     ("contract-2", "2 CHILL"),
     ("contract-3", "THREES"),
@@ -38,6 +38,7 @@ enum Sting {
     Complete,
     Broke,
     Time,
+    Unlock,
 }
 impl Sting {
     fn bytes(self) -> &'static [u8] {
@@ -57,6 +58,7 @@ impl Sting {
             Self::Complete => file!("gameOver2"),
             Self::Broke => file!("brokeSettle"),
             Self::Time => file!("timeFinal"),
+            Self::Unlock => file!("unlockFanfare"),
         }
     }
 }
@@ -75,7 +77,9 @@ impl Score {
         let track = v
             .session
             .map_or(v.practice_track, |session| usize::from(session.run.bay - 1));
-        let sting = if s.over {
+        let sting = if s.menu.as_ref().is_some_and(|m| m.unlock_fanfare()) {
+            Some(Sting::Unlock)
+        } else if s.over {
             Some(if !s.won {
                 Sting::Lost
             } else if s.menu.as_ref().and_then(|m| m.flight) == Some(10)
@@ -176,7 +180,7 @@ struct Voice {
 }
 pub(super) struct Music {
     library: Arc<Library>,
-    bank: [Option<Clip>; 6],
+    bank: [Option<Clip>; 7],
     score: Score,
     song: Option<Song>,
     gain: f32,
@@ -190,7 +194,7 @@ pub(super) struct Music {
 impl Music {
     pub fn new(library: Arc<Library>, rate: u32) -> Self {
         use Sting::*;
-        let bank = [Clear, Refit, Lost, Complete, Broke, Time].map(|id| {
+        let bank = [Clear, Refit, Lost, Complete, Broke, Time, Unlock].map(|id| {
             Clip::decode(id.bytes())
                 .map_err(|err| eprintln!("Stinger {id:?}: {err}"))
                 .ok()
@@ -426,6 +430,10 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             let (clock, n) = library.clocks[id].get().unwrap();
+            if let 8 | 9 = id {
+                let seconds = if id == 8 { 104.73 } else { 179.73 };
+                assert!((*n as f64 / 48000. - seconds).abs() < 0.1);
+            }
             assert!(clock.read(id, Some(*n - 1), 48000, *n).phase.is_finite());
             assert!(clock.energy.iter().any(|e| *e > 0.9));
             for _ in 0..24000 {

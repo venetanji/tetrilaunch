@@ -65,6 +65,10 @@ pub struct Profile {
     pub best_bay: u8,
     pub drill_seen: [bool; 10],
     pub seal_break_seen: bool,
+    // store.ts migrates old profiles to the current mark. A missing mark
+    // therefore means no outstanding ladder ride, even for a veteran pilot.
+    pub celebrated_mark: Option<u8>,
+    pub skydeck_celebrated: bool,
 }
 
 impl Default for Profile {
@@ -85,6 +89,8 @@ impl Default for Profile {
             best_bay: 0,
             drill_seen: [false; 10],
             seal_break_seen: false,
+            celebrated_mark: None,
+            skydeck_celebrated: false,
         }
     }
 }
@@ -147,7 +153,7 @@ impl Profile {
             .map(|t| [0, 20, 55, 110][usize::from((*t).min(3))])
             .sum()
     }
-    pub fn gate(&self, i: usize) -> Option<String> {
+    pub(super) fn install_gate(&self, i: usize) -> Option<String> {
         if i >= 10 || (self.licence < 10 && (self.licence < 4 || i != REACTOR)) {
             return Some("Finish the school basics".into());
         }
@@ -159,6 +165,12 @@ impl Profile {
         }
         if self.cost() + [20, 35][self.loadout[i] as usize] > self.budget() {
             return Some("Exceeds this tier's build budget.".into());
+        }
+        None
+    }
+    pub fn gate(&self, i: usize) -> Option<String> {
+        if let Some(reason) = self.install_gate(i) {
+            return Some(reason);
         }
         if self.salvage < PRICES[i] {
             return Some(format!("Earn {} more salvage.", PRICES[i] - self.salvage));
@@ -205,6 +217,7 @@ impl Profile {
         if !self.ready() {
             return false;
         }
+        self.celebrated_mark = Some(self.mark);
         self.mark += 1;
         self.tier_run_done = false;
         self.tier_contracts = 0;

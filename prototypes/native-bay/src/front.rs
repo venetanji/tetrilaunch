@@ -128,13 +128,18 @@ impl Lobby {
             Layout::Tower(h) => {
                 let goal = h.floor.min(11) as f32;
                 let step = dt * 14.;
-                self.car = if v.fx {
+                self.car = if let Some(car) = h.unlock_car(v.fx) {
+                    car
+                } else if v.fx {
                     self.car + (goal - self.car).clamp(-step, step)
                 } else {
                     goal
                 };
                 b.tower(m, h, focus, self.car, v);
+                b.unlock_ride(h, v.fx);
             }
+            Layout::Workshop(shop) => b.workshop(m, shop, focus, v),
+            Layout::Refit { cards, left, cost } => b.refit_yard(m, focus, cards, *left, *cost),
             Layout::List => unreachable!(),
         }
         true
@@ -142,11 +147,11 @@ impl Lobby {
 }
 
 impl Batch {
-    fn caption(&mut self, x: f32, y: f32, width: f32, size: f32, c: u32, s: &str) {
+    pub(super) fn caption(&mut self, x: f32, y: f32, width: f32, size: f32, c: u32, s: &str) {
         let w = (size * 0.70).min(width / s.len().max(1) as f32);
         self.condensed(x - w * s.len() as f32 / 2., y - size / 2., w, size, c, s);
     }
-    fn lobby_button(
+    pub(super) fn lobby_button(
         &mut self,
         [x, y, w, h]: [f32; 4],
         label: &str,
@@ -394,63 +399,92 @@ impl Batch {
         self.rect(276., car_y, 6., 6., car_ink);
 
         let claim = m.items.get(1).is_some_and(|c| c.action == "run:claim");
+        let unlock = h.unlock_phase();
         self.rect(
             630.,
             126.,
             420.,
             62.,
-            if claim && focus == 1 { GOLD } else { EDGE },
+            if unlock.is_some() || (claim && focus == 1) {
+                GOLD
+            } else {
+                EDGE
+            },
         );
         self.rect(630., 126., 414., 56., PANEL);
-        self.fit(
-            436.,
-            106.,
-            286.,
-            17.,
-            if claim { GOLD } else { COOL },
-            &m.info,
-        );
-        let objective = if let Some((floor, _)) = refused {
-            if floor == 11 {
-                "Clear 10 tiers and seal each".into()
-            } else if h.licence < 10 {
-                "Finish Flight School".into()
+        if let Some((elapsed, rise)) = unlock {
+            let name = if h.floor == 11 {
+                "SKYDECK".to_string()
             } else {
-                format!("Clear Tier {} first", floor - 1)
+                format!("TIER {}", h.floor)
+            };
+            let arrived = !v.fx || elapsed >= rise;
+            if v.fx && arrived {
+                self.light(
+                    [630., 126., 540., 110.],
+                    GOLD,
+                    0.36 * (1. - (elapsed - rise) / 1500.).max(0.),
+                );
             }
-        } else if h.cleared {
-            format!("{} of 10 seals", h.seals.iter().filter(|s| **s).count())
-        } else {
-            format!(
-                "{}   Contracts {}/3",
-                if h.run_done {
-                    "Run clear"
-                } else {
-                    "Clear a run"
-                },
-                h.contracts
-            )
-        };
-        self.fit(436., 134., 290., 13., LABEL, &objective);
-        self.circle(
-            742.,
-            126.,
-            9.,
-            0.,
-            if h.run_done || h.cleared { COOL } else { STEEL },
-        );
-        for k in 0..3 {
-            self.rect(
-                767. + 22. * k as f32,
+            self.caption(
+                630.,
                 126.,
-                15.,
-                15.,
-                if k < h.contracts || h.cleared {
-                    GOLD
-                } else {
-                    STEEL
-                },
+                384.,
+                25.,
+                if arrived { GOLD } else { COOL },
+                &format!("{name} UNLOCKED"),
             );
+        } else {
+            self.fit(
+                436.,
+                106.,
+                286.,
+                17.,
+                if claim { GOLD } else { COOL },
+                &m.info,
+            );
+            let objective = if let Some((floor, _)) = refused {
+                if floor == 11 {
+                    "Clear 10 tiers and seal each".into()
+                } else if h.licence < 10 {
+                    "Finish Flight School".into()
+                } else {
+                    format!("Clear Tier {} first", floor - 1)
+                }
+            } else if h.cleared {
+                format!("{} of 10 seals", h.seals.iter().filter(|s| **s).count())
+            } else {
+                format!(
+                    "{}   Contracts {}/3",
+                    if h.run_done {
+                        "Run clear"
+                    } else {
+                        "Clear a run"
+                    },
+                    h.contracts
+                )
+            };
+            self.fit(436., 134., 290., 13., LABEL, &objective);
+            self.circle(
+                742.,
+                126.,
+                9.,
+                0.,
+                if h.run_done || h.cleared { COOL } else { STEEL },
+            );
+            for k in 0..3 {
+                self.rect(
+                    767. + 22. * k as f32,
+                    126.,
+                    15.,
+                    15.,
+                    if k < h.contracts || h.cleared {
+                        GOLD
+                    } else {
+                        STEEL
+                    },
+                );
+            }
         }
         self.rect(716., 211., 592., 81., EDGE);
         self.rect(716., 211., 588., 77., NAVY);

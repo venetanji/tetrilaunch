@@ -85,9 +85,26 @@ fn stick_pull(smooth: &mut [f32; 2], stick: [f32; 2], assist: bool) -> Option<[f
     Some([smooth[0] * distance, -smooth[1] * distance])
 }
 fn navigate(c: &mut Career, k: Key) {
+    if matches!(k, Key::Space | Key::Enter | Key::NumpadEnter) && c.dismiss_unlock() {
+        return;
+    }
     let Some(menu) = &c.menu else { return };
     let len = menu.items.len();
     let page = art::PAGE;
+    if let campaign::Layout::Workshop(s) = &menu.layout {
+        let next = match k {
+            Key::Escape if c.focus >= s.plates.len() && c.focus < len - 1 => Some(s.selected),
+            Key::Tab => Some((c.focus + 1) % len),
+            Key::Home => Some(0),
+            Key::End => Some(len - 1),
+            Key::PageUp | Key::PageDown => return,
+            _ => None,
+        };
+        if let Some(index) = next {
+            progression::workshop_focus(c, index);
+            return;
+        }
+    }
     if !matches!(menu.layout, campaign::Layout::List) {
         let dir = match k {
             Key::ArrowLeft | Key::KeyA => Some((-1., 0.)),
@@ -97,7 +114,8 @@ fn navigate(c: &mut Career, k: Key) {
             _ => None,
         };
         if let Some((dx, dy)) = dir {
-            c.focus = menu.neighbour(c.focus, dx, dy);
+            let next = menu.neighbour(c.focus, dx, dy);
+            progression::workshop_focus(c, next);
             return;
         }
     }
@@ -660,7 +678,12 @@ impl Native {
             match art::yard_hit(m, self.c.focus, x, y) {
                 Some(Hit::Row(i)) => {
                     self.c.focus = i;
-                    navigate(&mut self.c, Key::Enter);
+                    if m.items[i].action.starts_with("floor:") {
+                        let action = m.items[i].action.clone();
+                        self.c.action(&action);
+                    } else {
+                        navigate(&mut self.c, Key::Enter);
+                    }
                 }
                 Some(Hit::Back) => navigate(&mut self.c, Key::Escape),
                 Some(Hit::Page(dir)) => navigate(
@@ -962,6 +985,84 @@ impl Native {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn workshop_inspect_cancel_purchase_and_shortfall_use_separate_targets() {
+        let mut c = Career::default();
+        c.profile.licence = 10;
+        c.profile.salvage = 85;
+        c.tier = 1;
+        c.action("run:workshop");
+        let before = c.profile.clone();
+        select(&mut c, "run:inspect:12");
+        let action = |c: &Career| c.menu.as_ref().unwrap().items[c.focus].action.clone();
+        assert_eq!(action(&c), "run:extra:1");
+        navigate(&mut c, Key::Escape);
+        assert_eq!(action(&c), "run:inspect:12");
+        navigate(&mut c, Key::ArrowLeft);
+        assert_eq!(action(&c), "run:inspect:11");
+        navigate(&mut c, Key::ArrowRight);
+        navigate(&mut c, Key::Enter);
+        assert_eq!(before, c.profile);
+        navigate(&mut c, Key::Enter);
+        assert_eq!(c.profile.salvage, 0);
+        assert!(c.profile.has("scrap-cache"));
+        select(&mut c, "run:inspect:11");
+        assert_eq!(action(&c), "run:short:11");
+        navigate(&mut c, Key::Enter);
+        assert_eq!(c.menu.as_ref().unwrap().title, "Salvage needed");
+        navigate(&mut c, Key::Escape);
+        assert_eq!(action(&c), "run:inspect:11");
+        assert!(!c.profile.has("survey"));
+        select(&mut c, "run:system:8");
+        assert!(!c
+            .menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .any(|ch| ch.action.starts_with("run:short:")));
+    }
+
+    #[test]
+    fn workshop_buttons_fit_even_with_full_rack_or_every_system_stowed() {
+        let mut c = Career::default();
+        c.profile.licence = 10;
+        c.profile.mark = 9;
+        c.profile.salvage = 120;
+        for slots in 4..=10 {
+            c.profile.slots = slots;
+            for owned in 1..=10 {
+                for mounted in 0..=owned.min(slots) {
+                    c.profile.loadout =
+                        std::array::from_fn(|i| u8::from((i + 6) % 10 < owned as usize));
+                    c.profile.stowed = std::array::from_fn(|i| {
+                        c.profile.loadout[i] > 0 && (i + 6) % 10 >= mounted as usize
+                    });
+                    assert!(c.profile.valid());
+                    c.action("run:workshop");
+                    let menu = c.menu.as_ref().unwrap();
+                    let campaign::Layout::Workshop(shop) = &menu.layout else {
+                        panic!()
+                    };
+                    assert_eq!(shop.plates.len(), 12 + usize::from(slots < 10));
+                    for (i, ch) in menu.items.iter().enumerate() {
+                        let [x, y, w, h] = ch.bounds.unwrap();
+                        for dx in [-w / 2., w / 2.] {
+                            for dy in [-h / 2., h / 2.] {
+                                assert!(
+                                    (0.0..1280.).contains(&(x + dx))
+                                        && (0.0..720.).contains(&(y + dy))
+                                );
+                                assert!(
+                                    matches!(art::yard_hit(menu,i,x+dx,y+dy),Some(Hit::Row(j)) if j==i)
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     use super::*;
 
     fn select(c: &mut Career, action: &str) {

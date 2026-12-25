@@ -1,12 +1,77 @@
 use super::*;
-use crate::sim::CELL;
+use crate::{campaign::Hub, sim::CELL};
 
 pub(super) const CLEAR_DURATION: f32 = 1.2;
 fn ease(t: f32) -> f32 {
     1. - (1. - t.clamp(0., 1.)).powi(3)
 }
 
+// app.css tower-rise-land, tower-arrive and tower-window-surge. Values
+// before the pass and after the fade contribute nothing to the resting UI.
+fn pulse(ms: f32, peak: f32, duration: f32) -> f32 {
+    if ms < peak {
+        ease(ms / peak)
+    } else {
+        1. - ease((ms - peak) / (duration - peak))
+    }
+}
+
 impl Batch {
+    pub(super) fn unlock_ride(&mut self, h: &Hub, fx: bool) {
+        if !fx {
+            return;
+        }
+        let Some((ms, rise)) = h.unlock_phase() else {
+            return;
+        };
+        if let Some(car) = h.unlock_car(true) {
+            self.tower_lights(h.floor, car, ms, rise);
+        }
+    }
+
+    fn tower_lights(&mut self, floor: u8, car: f32, ms: f32, rise: f32) {
+        let y = 602. - 44. * car;
+        let landed = ms - rise;
+        let flare = pulse(landed, 180., 1500.);
+        let charging = (ms / rise).clamp(0., 1.).powi(2);
+        let lamp = charging * 0.40 * (1. - ease(landed / 1500.)) + flare * 0.60;
+        self.light([276., y, 90., 96.], COOL, lamp);
+        if lamp > 0. {
+            self.shape([276., y, 14., 30.], WHITE, 0.).color[3] = (lamp * 205.) as u8;
+        }
+
+        // The three windows of each completed tier flare in succession.
+        // New floors have no stamps. Only the border ignites on arrival.
+        for n in 1..floor {
+            let pass = (rise * f32::from(n - 1) / f32::from(floor - 1)).round();
+            let row = 602. - 44. * f32::from(n);
+            for k in 0..3 {
+                let amount = pulse(ms - pass - k as f32 * 60., 168., 560.);
+                if amount <= 0. {
+                    continue;
+                }
+                let x = 361. + 11. * k as f32;
+                let size = 7. * (1. + 0.75 * amount);
+                self.light([x, row, 38., 34.], GOLD, amount * 0.88);
+                self.rect(x, row, size, size, GOLD);
+                self.shape([x, row, 6., 6.], WHITE, 0.).color[3] = (amount * 255.) as u8;
+            }
+        }
+
+        let glow = pulse(landed, 150., 1500.);
+        if glow > 0. {
+            let y = 602. - 44. * f32::from(floor);
+            let ink = if floor == 11 { GOLD } else { COOL };
+            for side in [-1., 1.] {
+                let edge = y + 20. * side;
+                self.light([330., edge, 214., 38.], ink, 0.85 * glow);
+                self.shape([330., edge, 140., 3.], WHITE, 0.).color[3] = (glow * 255.) as u8;
+                self.shape([330. + 69. * side, y, 2., 42.], WHITE, 0.).color[3] =
+                    (glow * 255.) as u8;
+            }
+        }
+    }
+
     // The guide follows the middle of the silhouette. The texture uses the
     // physical centre of mass, which differs on the asymmetric pieces.
     pub(super) fn footprint(&mut self, s: &Scene, [x, y]: [f32; 2]) {
@@ -188,6 +253,23 @@ impl Batch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unlock_flashes_only_stamped_windows_then_settles() {
+        let mut b = Batch::default();
+        b.tower_lights(2, 1., -10., 1090.);
+        assert!(b.0.is_empty());
+        b.tower_lights(2, 1.1, 168., 1090.);
+        assert!(b.0.iter().any(|s| s.rect == [361., 558., 12.25, 12.25]));
+        assert!(b.0.iter().all(|s| s.rect[1] == 558. || s.rect[0] == 276.));
+        b.0.clear();
+        b.tower_lights(2, 2., 1240., 1090.);
+        assert!(b.0.iter().any(|s| s.rect == [330., 494., 140., 3.]));
+        assert!(!b.0.iter().any(|s| s.rect[0] == 361.));
+        b.0.clear();
+        b.tower_lights(2, 2., 2590., 1090.);
+        assert!(b.0.is_empty());
+    }
+
     #[test]
     fn wings_settle_on_the_same_badge_with_effects_off() {
         for flight in 1..=10 {

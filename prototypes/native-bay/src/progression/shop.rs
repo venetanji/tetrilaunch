@@ -58,17 +58,124 @@ pub(super) fn recommend_workshop(p: &Profile) -> bool {
     recommended(p).is_some()
 }
 
+// Like workshopPlateOrder and workshopRack, only the rack is browsable.
+// The second pane is a quote. Selecting merchandise never spends salvage.
+const SLOT: usize = 10;
+const OPTION: usize = 11;
+#[derive(Debug, Clone)]
+pub struct Plate {
+    pub id: usize,
+    pub rung: u8,
+    pub price: Option<i32>,
+    pub opens: Option<u8>,
+    pub group: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct Workshop {
+    pub plates: Vec<Plate>,
+    pub selected: usize,
+    pub rack: String,
+    pub budget: String,
+    pub funds: i32,
+    pub note: String,
+    pub spaces: Vec<[f32; 2]>,
+}
+
+impl Workshop {
+    pub fn neighbour(&self, menu: &Menu, focus: usize, dx: f32, dy: f32) -> usize {
+        let end = menu.items.len() - 1;
+        let n = self.plates.len();
+        if focus == end {
+            return self.selected;
+        }
+        let [x, y, _, _] = menu.items[focus].bounds.unwrap();
+        let candidate = menu.items[..end]
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| (*i < n) == (focus < n) && !c.disabled)
+            .filter_map(|(i, c)| {
+                let [a, b, _, _] = c.bounds?;
+                let forward = (a - x) * dx + (b - y) * dy;
+                let side = ((a - x) * dy - (b - y) * dx).abs();
+                (forward > 0. && (dx == 0. || side < 1.)).then_some((i, forward + side * 0.18))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = candidate {
+            return i;
+        }
+        if focus < n && dx > 0. {
+            return self.primary(menu);
+        }
+        if focus >= n && dx < 0. {
+            return self.selected;
+        }
+        if dy < 0. {
+            end
+        } else {
+            focus
+        }
+    }
+    fn primary(&self, m: &Menu) -> usize {
+        (self.plates.len()..m.items.len() - 1)
+            .find(|&i| !m.items[i].disabled)
+            .unwrap_or(self.selected)
+    }
+}
+
 fn inventory(p: &Profile) -> String {
     format!(
-        "Salvage {}   Rack {}/{}   Budget {}/{}",
-        p.salvage,
-        p.count(),
-        p.slots,
-        p.cost(),
-        p.budget()
+        "Tier {}   {} runs   Best bay {}",
+        p.tier(),
+        p.runs,
+        p.best_bay
     )
 }
 pub fn workshop(c: &mut Career) {
+    let p = &c.profile;
+    let id = if p.licence < 10 {
+        REACTOR
+    } else {
+        recommended(p).unwrap_or(REACTOR)
+    };
+    browse(c, id, false)
+}
+
+fn merchandise(p: &Profile, id: usize, group: &'static str) -> (Plate, Choice) {
+    let (name, detail, rung, price, opens) = match id {
+        SLOT => (
+            "Rack slot",
+            "Mount one more system at a time. Stowing frees a slot but keeps its build points committed.",
+            0,
+            p.slot_price(),
+            None,
+        ),
+        OPTION.. =>{
+            let (key,name,price,detail)=EXTRAS[id-OPTION];
+            let owned=p.has(key);
+            (name,detail,u8::from(owned),(!owned).then_some(price),None)
+        }
+        _ => (
+            SYSTEMS[id], SYSTEM_DETAIL[id], p.loadout[id],
+            (p.loadout[id] < 2).then_some(PRICES[id]),
+            (p.tier() < OPEN_AT[id]).then_some(OPEN_AT[id]),
+        ),
+    };
+    let verb = if id < SLOT { "system" } else { "inspect" };
+    (
+        Plate {
+            id,
+            rung,
+            price,
+            opens,
+            group,
+        },
+        Choice::new(name, format!("run:{verb}:{id}")).detail(detail),
+    )
+}
+
+fn browse(c: &mut Career, id: usize, actions: bool) {
+    use crate::campaign::Layout;
     let p = &c.profile;
     let school = p.licence < 10;
     if p.licence < 4 {
@@ -76,127 +183,176 @@ pub fn workshop(c: &mut Career) {
         return;
     }
     let back = if school { "mission:school" } else { "home" };
-    let recommendation = recommended(p);
-    let info = if school {
-        "Spend the school Contract's salvage to uprate the Reactor. Return to Flight School for the remaining lessons.".to_owned()
-    } else if let Some(i) = recommendation {
-        let name = SYSTEMS.get(i).unwrap_or(&"another rack slot");
-        format!("Recommended purchase - {name}. Buy up to rung II here. Reach III at refit stops during a run.")
-    } else {
-        "Select a system to install, uprate or stow it. Purchases are permanent. Reach rung III at refit stops during a run.".to_owned()
+    let mut m = Menu::new("Workshop").subtitle(inventory(p)).back(back);
+    let aboard: i32 = p.mounted().iter().map(|&r| [0, 20, 55][r as usize]).sum();
+    let mut shop = Workshop {
+        plates: vec![],
+        selected: 0,
+        rack: format!("{} / {} slots    {aboard} pts aboard", p.count(), p.slots),
+        budget: format!("Build budget   {} / {}", p.cost(), p.budget()),
+        funds: p.salvage,
+        note: String::new(),
+        spaces: vec![],
     };
-    let mut menu = Menu::new("Workshop")
-        .back(back)
-        .subtitle(inventory(p))
-        .info(info);
-    let mut ordered = SHELF;
-    // workshopPlateOrder draws owned systems in rack order, then sale rank.
-    ordered.sort_by_key(|&i| {
-        if p.loadout[i] == 0 {
-            (2, 0)
-        } else {
-            (u8::from(p.stowed[i]), i)
-        }
-    });
-    for i in ordered {
-        if school && i != REACTOR {
-            continue;
-        }
-        let name = SYSTEMS[i];
-        let count = p.loadout[i];
-        let state = if count == 0 {
-            format!("{} salvage", PRICES[i])
-        } else if p.stowed[i] {
-            format!("{count} shed")
-        } else {
-            format!("{count} on")
-        };
-        menu.items.push(
-            Choice::new(format!("{name}   {state}"), format!("run:system:{i}"))
-                .selected(recommendation == Some(i))
-                .detail(SYSTEM_DETAIL[i]),
-        );
+    let mut rack: Vec<_> = (0..10)
+        .filter(|&i| p.loadout[i] > 0 && !p.stowed[i])
+        .map(Some)
+        .collect();
+    rack.resize(p.slots as usize, None);
+    if p.slot_price().is_some() {
+        rack.push(Some(SLOT));
     }
-    if !school {
-        if let Some(price) = p.slot_price() {
-            let slot=Choice::new(format!("Rack slot +1   {price} salvage"),"run:slot")
-                .selected(recommendation==Some(SYSTEMS.len()))
-                .disabled(p.salvage<price)
-                .detail("Mount one more owned system. Items in the shed still count against the build budget.");
-            menu.items.push(slot);
-        }
-        let mut options = [0, 1];
-        options.sort_by_key(|&i| !p.has(EXTRAS[i].0));
-        for i in options {
-            let (id, name, price, detail) = &EXTRAS[i];
-            let owned = p.has(id);
-            let tag = if owned {
-                "Owned".into()
-            } else {
-                format!("{price} salvage")
+    let shed = (0..10).filter(|&i| p.stowed[i]).map(Some).collect();
+    let shelf = SHELF
+        .into_iter()
+        .filter(|&i| p.loadout[i] == 0)
+        .map(Some)
+        .collect();
+    let mut options = [0, 1];
+    options.sort_by_key(|&i| !p.has(EXTRAS[i].0));
+    let groups = if school {
+        vec![("SCHOOL", vec![Some(REACTOR)])]
+    } else {
+        vec![
+            ("RACK", rack),
+            ("SHED", shed),
+            ("SHELF", shelf),
+            ("OPTIONS", options.map(|i| Some(i + OPTION)).to_vec()),
+        ]
+    };
+    // The rack always includes empty sockets. Fit up to six rows without
+    // scrolling, even with ten slots and all systems in the shed.
+    let rows: usize = groups
+        .iter()
+        .map(|(_, cells)| cells.len().div_ceil(6))
+        .sum();
+    let stride = (414. / rows as f32).min(91.);
+    let mut y = 269.;
+    for (group, cells) in groups {
+        for (k, cell) in cells.iter().enumerate() {
+            let x = 183. + (k % 6) as f32 * 68.;
+            let cy = y + (k / 6) as f32 * stride;
+            let Some(item) = *cell else {
+                shop.spaces.push([x, cy]);
+                continue;
             };
-            menu.items.push(
-                Choice::new(format!("{name}   {tag}"), format!("run:extra:{i}"))
-                    .detail(*detail)
-                    .disabled(owned || p.salvage < *price),
-            );
+            let (plate, mut choice) = merchandise(p, item, group);
+            choice.bounds = Some([x, cy, 61., 61.]);
+            if item == id {
+                shop.selected = m.items.len();
+            }
+            m.items.push(choice);
+            shop.plates.push(plate);
+        }
+        y += cells.len().div_ceil(6) as f32 * stride;
+    }
+    let plate = &shop.plates[shop.selected];
+    let mut buttons = if plate.id < SLOT {
+        let mut buttons = system_actions(c, plate.id);
+        if let Some(b) = buttons.first().filter(|b| b.action.starts_with("run:buy:")) {
+            shop.note = b.detail.clone();
+        } else {
+            shop.note = "Permanent upgrades complete. Fit T3 with scrap at a refit stop.".into();
+        }
+        if school && plate.rung == 2 {
+            buttons.clear();
+        }
+        buttons
+    } else if let Some(price) = plate.price {
+        let action = if plate.id == SLOT {
+            "run:slot".to_owned()
+        } else {
+            format!("run:extra:{}", plate.id - OPTION)
+        };
+        shop.note = if p.salvage < price {
+            format!("Earn {} more salvage.", price - p.salvage)
+        } else {
+            format!(
+                "One-time purchase. {} salvage will remain.",
+                p.salvage - price
+            )
+        };
+        vec![Choice::new(format!("Buy   {price} salvage"), action).disabled(p.salvage < price)]
+    } else {
+        shop.note = "Owned. Applies automatically to future runs.".into();
+        vec![]
+    };
+    // The original shortfall card is separate from the buy action. A
+    // locked tier or full build budget must never look like a cash shortfall.
+    let cash_only = plate.id >= SLOT || p.install_gate(plate.id).is_none();
+    if let (Some(cost), Some(b)) = (
+        plate.price.filter(|&price| cash_only && price > p.salvage),
+        buttons.first_mut(),
+    ) {
+        b.action = format!("run:short:{}", plate.id);
+        b.label = format!("Need {} more salvage", cost - p.salvage);
+        b.disabled = false;
+    }
+    // Left column for mounting/drills, right for buying.
+    // Keep a dedicated, predictable activation target on the right.
+    let mut row = 0;
+    for button in &mut buttons {
+        let buy = button.action.starts_with("run:short:")
+            || button.action.starts_with("run:buy:")
+            || button.action.starts_with("run:extra:")
+            || button.action == "run:slot";
+        button.bounds = Some(if buy {
+            [1060., 609., 272., 54.]
+        } else {
+            let pos = [764., 609. - row as f32 * 51., 280., 44.];
+            row += 1;
+            pos
+        });
+    }
+    m.items.extend(buttons);
+    let mut exit = Choice::new(if school { "Flight School" } else { "Back" }, back);
+    exit.bounds = Some([1140., 78., 164., 50.]);
+    m.items.push(exit);
+    let focus = if actions {
+        shop.primary(&m)
+    } else {
+        shop.selected
+    };
+    m.layout = Layout::Workshop(Box::new(shop));
+    c.show(m);
+    c.focus = focus;
+}
+
+pub fn workshop_focus(c: &mut Career, index: usize) {
+    let Some(m) = &c.menu else { return };
+    if let crate::campaign::Layout::Workshop(s) = &m.layout {
+        if let Some(p) = s.plates.get(index).filter(|_| index != s.selected) {
+            return browse(c, p.id, false);
         }
     }
-    menu.items.push(Choice::new(
-        if school { "Flight School" } else { "Back" },
-        back,
-    ));
-    c.show(menu);
+    c.focus = index;
 }
-fn system(c: &mut Career, i: usize) {
+fn system_actions(c: &Career, i: usize) -> Vec<Choice> {
     let p = &c.profile;
     let tier = p.loadout[i];
     let school = p.licence < 10;
-    let location = if tier == 0 {
-        "For sale"
-    } else if p.stowed[i] {
-        "In the shed"
-    } else {
-        "Mounted"
-    };
-    let mut menu = Menu::new(SYSTEMS[i])
-        .subtitle(inventory(p))
-        .back("run:workshop")
-        .info(format!(
-            "{location}   Rung {tier} / 2. {}",
-            SYSTEM_DETAIL[i]
-        ));
+    let mut buttons = Vec::new();
     if tier < 2 {
         let gate = p.gate(i);
         let verb = if tier == 0 { "Install" } else { "Uprate" };
         let price = PRICES[i];
-        menu.items.push(
-            Choice::new(format!("{verb}   {price} salvage"), format!("run:buy:{i}"))
-                .disabled(gate.is_some())
-                .detail(gate.unwrap_or_else(|| {
-                    if tier == 0 && p.count() >= p.slots {
-                        "Rack full. This purchase goes into the shed.".into()
-                    } else {
-                        format!(
-                            "Spend {price} salvage. You will have {} left.",
-                            p.salvage - price
-                        )
-                    }
-                })),
+        buttons.push(
+            Choice::new(
+                format!("{verb} T{}   {price} salvage", tier + 1),
+                format!("run:buy:{i}"),
+            )
+            .disabled(gate.is_some())
+            .detail(gate.unwrap_or_else(|| {
+                if tier == 0 && p.count() >= p.slots {
+                    "Rack full. This purchase goes into the shed.".into()
+                } else {
+                    format!(
+                        "Spend {price} salvage. You will have {} left.",
+                        p.salvage - price
+                    )
+                }
+            })),
         );
-    }
-    if tier < 2 && p.salvage < PRICES[i] {
-        let missing = PRICES[i] - p.salvage;
-        if school || p.tier_contracts < 3 {
-            menu.items.push(Choice::new("Earn salvage in Contracts","mission:contracts")
-                .detail(format!("You need {missing} more salvage. Clear a new Contract on Tier {} for {MILESTONE}.",p.tier())));
-        }
-        if !school && !p.tier_run_done && c.tier == p.tier() {
-            menu.items.push(
-                Choice::new("Start Deep Run", "run:deep")
-                    .detail(format!("Clear Tier {} for {MILESTONE} salvage.", p.tier())),
-            );
-        }
     }
     if tier > 0 && !school {
         let full = p.stowed[i] && p.count() >= p.slots;
@@ -208,17 +364,37 @@ fn system(c: &mut Career, i: usize) {
         } else {
             "Keep ownership and free a rack slot."
         };
-        menu.items.push(
+        buttons.push(
             Choice::new(label, format!("run:mount:{i}"))
                 .disabled(full)
                 .detail(detail),
         );
-        menu.items
-            .push(Choice::new("Practice drill", format!("run:drill:{i}")));
+        buttons.push(Choice::new("Practice drill", format!("run:drill:{i}")));
     }
-    menu.items
-        .push(Choice::new("Back to Workshop", "run:workshop"));
-    c.show(menu);
+    buttons
+}
+// Only offer routes that can still pay this tier's milestones.
+fn shortfall(c: &mut Career, id: usize) {
+    let p = &c.profile;
+    let (plate, choice) = merchandise(p, id, "");
+    let Some(price) = plate.price.filter(|&n| n > p.salvage) else {
+        return;
+    };
+    let mut m=Menu::new("Salvage needed").back(format!("run:return:{id}"))
+        .subtitle(format!("{}    {} / {price} salvage",choice.label,p.salvage))
+        .info(format!("Earn {} more salvage. A new Contract stamp or your first Deep Run win on Tier {} pays {MILESTONE}.",price-p.salvage,p.tier()))
+        .item(Choice::new("Back to Workshop",format!("run:return:{id}")));
+    if p.licence < 10 || p.tier_contracts < 3 {
+        m.items
+            .push(Choice::new("Earn in Contracts", "mission:contracts"));
+    }
+    if p.licence >= 10 && !p.tier_run_done && c.tier == p.tier() {
+        m.items.push(Choice::new("Start Deep Run", "run:deep"));
+    }
+    if m.items.len() == 1 {
+        m.info=format!("Earn {} more salvage. Return to your current tier in the elevator to check the remaining milestones.",price-p.salvage);
+    }
+    c.show(m);
 }
 fn buy(c: &mut Career, i: usize) {
     let first = c.profile.loadout[i] == 0;
@@ -252,7 +428,7 @@ fn buy(c: &mut Career, i: usize) {
                     .item(Choice::new("Return to Flight School", "mission:school")),
             );
         } else {
-            system(c, i)
+            browse(c, i, false)
         }
     }
 }
@@ -260,6 +436,8 @@ fn buy(c: &mut Career, i: usize) {
 pub(super) fn action(c: &mut Career, verb: &str, i: usize) -> bool {
     match verb {
         "workshop" => workshop(c),
+        "short" if i < OPTION + EXTRAS.len() => shortfall(c, i),
+        "return" if i < OPTION + EXTRAS.len() => browse(c, i, false),
         "tiers" => c.home(),
         "claim" => {
             if c.profile.claim() {
@@ -285,16 +463,19 @@ pub(super) fn action(c: &mut Career, verb: &str, i: usize) -> bool {
                 c.profile.salvage -= price;
                 c.profile.unlocks.push(id.into());
                 c.save();
-                workshop(c);
+                browse(c, OPTION + i, false);
             }
         }
-        "system" if i < 10 && (c.profile.licence >= 10 || i == REACTOR) => system(c, i),
+        "system" if i < 10 && (c.profile.licence >= 10 || i == REACTOR) => browse(c, i, true),
+        "inspect" if (SLOT..OPTION + EXTRAS.len()).contains(&i) && c.profile.licence >= 10 => {
+            browse(c, i, true)
+        }
         "buy" if i < 10 => buy(c, i),
         "drill" if i < 10 && c.profile.licence >= 10 && c.profile.loadout[i] > 0 => c.drill(IDS[i]),
         "mount" if i < 10 => {
             if c.profile.mount(i) {
                 c.save();
-                system(c, i)
+                browse(c, i, false)
             }
         }
         _ => return false,

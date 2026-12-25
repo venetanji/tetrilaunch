@@ -8,10 +8,10 @@ Use `--fullscreen` or press **F11** for borderless fullscreen. Windows starts fu
 
 ## Playing a career
 
-* In **Deep Run**, earn the quota in ten successive bays. Choose hazards between sales, refit mounted systems with scrap after bays 3, 6 and 9 when an upgrade is available, and face Final Inspection in bay 10. Up to $150 above quota carries forward. A win without a retry earns a seal.
+* In **Deep Run**, earn the quota in ten successive bays. Choose hazards between sales, visit the **Yard & Dry Dock** after bays 3, 6 and 9 when an upgrade is available, and face Final Inspection in bay 10. Stage refits or undo them for free. Undocking spends the quoted scrap and installs the order for the rest of the run. Up to $150 above quota carries forward. A win without a retry earns a seal.
 * The first hazard choice after Bay 1 offers **Rebar Contract** in Tier 1 and **Cryo Contract** in Tier 3. Pick the card to put that material on the belt starting in Bay 2. Both tiers still offer a non-material alternative.
 * The **daily Contract board** offers limited shots, timing jobs and finite inventories. Complete all three on a page to reveal the next. A retry keeps the ticket and can deal its inventory in a different order. The board changes at midnight UTC.
-* Claim a tier after clearing its run and stamping three contracts. The **Workshop** spends salvage across ten systems and rack slots. A stowed system still uses build budget. The **Field guide** links to drills as they open.
+* Claim a tier after clearing its run and stamping three contracts. When you claim, the lift climbs to the new floor with a fanfare. Confirm to skip the climb. In the **Workshop**, move between the rack, shed, shelf and options to compare costs. Confirm once to focus the purchase, then again to spend salvage. Back returns to browsing. A stowed system still uses build budget. The **Field guide** links to drills as they open.
 * **Skydeck** opens after completing the ladder and sealing all ten tiers. Its daily run has cumulative inspections and a single attempt. **Tier S** allows custom setups and keeps separate scores.
 * Three native pilot slots share controls and audio settings. Career progress, achievements and local records live in `$XDG_DATA_HOME/tetrilaunch-native/career.json` or `~/.local/share/tetrilaunch-native/career.json`. On Windows the default is `%LOCALAPPDATA%\tetrilaunch-native\career.json`. This build leaves desktop and cloud saves alone. It saves career outcomes and settings between sessions. Closing a live bay discards the attempt.
 
@@ -49,11 +49,11 @@ The ten bays use their own tracks and locations. The press and console have worn
 | 3 · Freight Yard | Oasis in Paradise | A striped sun behind the cable cars and blowing sand |
 | 4 · Assembly Line | Level Four on the Floor | Ceiling lights chasing the downbeat above the gantry |
 | 5 · Foundry | Level 5 | A molten pour and two eruptions alternating in 5/4 |
-| 6 · Cryo Bay | Raggae Circuit | Aurora curtains reflected in the ice lake |
+| 6 · Cryo Bay | Raggae Circuit | Palace lights answering each other on the reggae offbeat, with green, gold and red reflected in the ice |
 | 7 · Reactor Deck | Chipdisco | A luminous filament between alternating vents |
 | 8 · Orbital Ramp | Neon Circuit | A sunrise sweeping the curved horizon behind the shuttle |
-| 9 · Gravity Well | Neon Static | Spiral arms and orbiting wreckage around the black hole |
-| 10 · Compactor Core | Neon Pixel Pulse | A rotating furnace glow and pulses on the teeth |
+| 9 · Gravity Well | Neon Pixel Pulse | Pulses travelling up the polar jet of the black hole |
+| 10 · Compactor Core | Neon Static | Heat racing over the crown of the press as the furnace flares |
 
 The three contract slots use Chill Beginning, 2 Chill and Threes. The menu uses Pixel Dreams. They reuse the scenery of bays 2–4 and 1 respectively.
 
@@ -105,7 +105,7 @@ For native Auto-Cloud use the [existing root and OS overrides](../../docs/STEAM-
 
 ## Build from this checkout
 
-Use a current Rust toolchain. The Linux build was tested with Rust 1.100.1. Build inside `prototypes/native-bay`. The 43 source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and the ALSA and udev development files (Debian packages `build-essential pkg-config libasound2-dev libudev-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
+Use a current Rust toolchain. The Linux build was tested with Rust 1.100.1. Build inside `prototypes/native-bay`. The source MP3s under `app/public/audio` are read only at compile time. Linux needs a C linker, pkg-config and the ALSA and udev development files (Debian packages `build-essential pkg-config libasound2-dev libudev-dev`). Windows needs Visual Studio C++ Build Tools and Windows SDK with the x64 MSVC Rust host.
 
 ```sh
 cargo fmt --check

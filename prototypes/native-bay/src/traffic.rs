@@ -1,10 +1,12 @@
 // Distant traffic shares the yard's two-unit pixels. Travel follows elapsed
 // play time so a new song can change the lights without moving a load.
 use super::{Batch, Beat, EDGE, NAVY, PANEL, STEEL};
+use std::f32::consts::TAU;
 
 const BRASS: u32 = 0x9d633e;
 const AMBER: u32 = 0xe99d50;
 const ICE: u32 = 0x69a9bd;
+const AURORA: [u32; 3] = [0x49f5b2, 0xffcc58, 0xff7762];
 
 fn pixel(v: f32) -> f32 {
     (v * 0.5).round() * 2.
@@ -12,10 +14,12 @@ fn pixel(v: f32) -> f32 {
 
 impl Batch {
     pub(super) fn traffic(&mut self, bay: usize, seconds: f32, beat: Beat) {
-        let pulse = if beat.available {
-            (16. * beat.phase).cos().max(0.).powi(4) * beat.energy
-        } else {
+        let pulse = if !beat.available {
             0.
+        } else if bay == 6 {
+            (beat.bar * TAU).sin().powi(2) * (0.48 + 0.52 * beat.energy)
+        } else {
+            (16. * beat.phase).cos().max(0.).powi(4) * beat.energy
         };
         match bay {
             2 => self.barge(seconds, pulse),
@@ -37,7 +41,7 @@ impl Batch {
         if !beat.available {
             return;
         }
-        let bars = beat.phase * (4. / std::f32::consts::TAU);
+        let bars = beat.phase * (4. / TAU);
         let beat_n = bars * 4.;
         let ink = match bay {
             2 | 6 | 9 => 0x85d5ef,
@@ -61,8 +65,12 @@ impl Batch {
                 self.shape([x, y, w, h], ink, 0.).color[3] = (a * 205.) as u8;
             }
         }
-        if bay != 1 {
-            return;
+        match bay {
+            6 => return self.palace_lights(beat),
+            9 => return self.polar_jet(beat),
+            10 => return self.crown_lights(beat),
+            1 => (),
+            _ => return,
         }
 
         // The crane's four bulbs chase up the girder. The stack behind
@@ -84,6 +92,75 @@ impl Batch {
             let r = pixel(5. + t * 14.);
             self.shape([x, y, r, r * 0.63], ink, 0.).color[3] =
                 ((1. - t).powi(2) * (25. + beat.energy * 45.)) as u8;
+        }
+    }
+
+    // Raggae Circuit's grid is double time. At the two offbeats of the
+    // slower groove the left and right spires catch the aurora in turn.
+    // Beat.bar follows the device cursor, even if the display misses a frame.
+    fn palace_lights(&mut self, beat: Beat) {
+        let [blue, flare, peak] = beat.weights;
+        let swing = (beat.bar * TAU).sin();
+        let reach = 52. + 16. * blue + 24. * flare + 42. * peak;
+        for side in [-1., 1.] {
+            let lift = (0.5 - side * 0.5 * swing).powi(2);
+            let light = lift * (0.42 + 0.32 * beat.energy);
+            let ink = if side < 0. { AURORA[0] } else { AURORA[2] };
+            // Fixed tips in locations.png, measured in world pixels.
+            for (dx, y, color) in [(116., 176., AURORA[1]), (178., 246., ink)] {
+                let x = 640. + side * dx;
+                self.light([x, y, reach * 1.25, reach * 2.], color, light);
+                self.light([x, y + 28., 20., 90.], color, light * 0.76);
+            }
+        }
+        // A held note on the central spire fills the space between answers.
+        self.light(
+            [640., 50., 124., 138.],
+            0x92faff,
+            0.12 + 0.22 * blue + 0.15 * peak,
+        );
+    }
+
+    // Small knots of plasma follow the north jet. Fade at both ends so
+    // wrapping a bar never cuts a moving light in half.
+    fn polar_jet(&mut self, beat: Beat) {
+        let [cool, hot, peak] = beat.weights;
+        for i in 0..4 {
+            let t = (beat.bar + i as f32 * 0.25).fract();
+            let y = pixel(244. - 220. * t);
+            let x = pixel(640. - 0.09 * (344. - y));
+            let size = 20. + 36. * (1. - t) + 24. * peak;
+            let alpha = (4. * t * (1. - t)).powi(2) * (0.26 + 0.33 * beat.energy);
+            self.light(
+                [x, y, size, size * 1.7],
+                0x91a6ff,
+                alpha * (0.42 + 0.45 * cool),
+            );
+            self.light(
+                [x, y, size * 0.6, size],
+                0xffbb61,
+                alpha * (0.32 + 0.56 * hot),
+            );
+        }
+    }
+
+    // Heat travels over the arch above the teeth. Move the bright patch
+    // between the flanges without lighting the whole screen on each hit.
+    fn crown_lights(&mut self, beat: Beat) {
+        let [cool, hot, peak] = beat.weights;
+        let chase = (beat.phase * 4.).sin();
+        for i in -4..=4 {
+            let d = i as f32 * 0.25;
+            let x = 640. + 230. * d;
+            let y = pixel(182. + 116. * d * d);
+            let rim = (1. - (d - chase).abs() * 1.4).max(0.);
+            let reach = 50. + peak * 52. + hot * 22.;
+            self.light(
+                [x, y, reach, reach],
+                0xff8738,
+                (0.1 + 0.5 * rim) * (0.64 + 0.36 * beat.energy),
+            );
+            self.light([x, y - 14., 22., 94.], 0x89ccff, cool * (0.14 + 0.45 * rim));
         }
     }
 
@@ -237,12 +314,13 @@ impl Batch {
                 0.55 * (1. - age),
             );
         }
-        for dx in [-24., 12., 48.] {
+        for (dx, color) in [-24., 12., 48.].into_iter().zip(AURORA) {
             self.rect(x + dx, y - 12., 28., 36., PANEL);
             self.rect(x + dx, y - 12., 22., 28., 0x346075);
             self.salvage(x + dx, y - 10., 20., 1, 0.);
             self.rect(x + dx - 8., y - 16., 2., 16., ICE);
             self.rect(x + dx, y - 30., 16., 4., ICE);
+            self.light([x + dx, y - 30., 44., 52.], color, pulse * 0.82);
         }
         self.rect(x - 56., y - 6., 26., 18., NAVY);
         self.rect(x - 58., y - 10., 20., 4., ICE);
@@ -443,4 +521,85 @@ fn launch_yard_lights_follow_song_position_without_a_free_running_timer() {
     assert_eq!(first, lights(0., true));
     assert_ne!(first, lights(std::f32::consts::TAU / 16., true));
     assert_eq!(first, lights(std::f32::consts::TAU, true));
+}
+
+#[test]
+fn palace_sides_answer_on_alternate_offbeats() {
+    let light = |bar: f32| {
+        let mut batch = Batch::default();
+        batch.song_lights(
+            6,
+            Beat {
+                available: true,
+                bar,
+                energy: 1.,
+                ..Default::default()
+            },
+        );
+        let mut sides = [0u32; 2];
+        for s in batch.0 {
+            if s.rect[1] >= 160. && s.style[0] == 3. {
+                sides[usize::from(s.rect[0] > 640.)] += u32::from(s.color[3]);
+            }
+        }
+        sides
+    };
+    let first = light(0.25);
+    let second = light(0.75);
+    assert!(first[0] > first[1] && second[1] > second[0]);
+    assert!(first[0] > light(0.)[0] && second[1] > light(0.5)[1]);
+    assert_eq!(light(0.), light(1.));
+}
+
+#[test]
+fn later_bays_change_lighting_with_each_section_without_moving_traffic() {
+    for bay in [6, 9, 10] {
+        let lamps = |weights, available| {
+            let mut b = Batch::default();
+            b.song_lights(
+                bay,
+                Beat {
+                    available,
+                    weights,
+                    bar: 0.25,
+                    phase: 0.9,
+                    energy: 0.8,
+                },
+            );
+            assert!(b.0.len() <= 32);
+            assert!(b
+                .0
+                .iter()
+                .all(|s| s.rect[1] < 360. && s.rect[2] > 0. && s.rect[3] > 0.));
+            b.0.into_iter()
+                .map(|s| (s.rect, s.color))
+                .collect::<Vec<_>>()
+        };
+        let silhouettes = |bar| {
+            let mut b = Batch::default();
+            b.traffic(
+                bay,
+                7.,
+                Beat {
+                    available: true,
+                    bar,
+                    phase: TAU * bar / 4.,
+                    energy: 0.8,
+                    ..Default::default()
+                },
+            );
+            b.0.into_iter()
+                .filter(|s| s.style[0] != 3.)
+                .map(|s| s.rect)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(silhouettes(0.), silhouettes(0.25));
+        assert!(lamps([0., 0., 1.], false).is_empty());
+        let mut seen = vec![];
+        for weights in [[0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]] {
+            let cues = lamps(weights, true);
+            assert!(!seen.contains(&cues), "bay {bay} section {weights:?}");
+            seen.push(cues);
+        }
+    }
 }

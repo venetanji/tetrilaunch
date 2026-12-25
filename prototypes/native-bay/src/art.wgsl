@@ -178,7 +178,7 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             // Search the sky from the dock's two actual towers. On the
             // chorus the beams cross and the hotel windows light in floors.
             let height = max(0.,0.46-y);
-            let sweep = 0.65*sin(beat+sections.x*1.4)+sections.y*0.74;
+            let sweep = 0.65*sin(beat+sections.x*1.4)+sections.y*0.74-sections.z*0.51;
             let ray = abs(abs(x-0.5)-0.178+height*sweep);
             let beam = 1.-smoothstep(0.,0.004+height*0.115,ray);
             let lamps = smoothstep(0.07,0.4,paint.r-paint.b);
@@ -196,11 +196,11 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             // Long desert sunset. A setting disc and cloud gaps pass
             // behind the silhouette instead of painting over the train.
             let sky = (1.-smoothstep(0.26,0.56,y))*smoothstep(0.24,0.57,paint.b);
-            let center = vec2f(265.+138.*sin(t*0.061),142.+65.*sections.y-29.*sections.z);
+            let center = vec2f(265.+138.*sin(t*0.061)+112.*sections.x,142.+65.*sections.y-29.*sections.z);
             let r = length(p-center);
             let band = sin(p.y*0.32+0.6*sin(t*0.41)+a);
             let disc = (1.-smoothstep(59.,62.,r))*smoothstep(-0.94,-0.13,band+0.8-y*3.);
-            let dust = abs(y-0.51-0.032*sin(x*12.-t*0.64)-b*0.038);
+            let dust = abs(y-0.51+0.12*sections.y-0.032*sin(x*12.-t*0.64)-b*0.038);
             let drift = 0.5+0.5*sin(x*14.-t*1.2+5.*sin(y*19.-t));
             fx += vec3f(1.,0.65,0.24)*sky*(disc*0.43+(0.25+0.12*down)/(1.+r*r*0.000044));
             fx += vec3f(1.,0.56,0.15)*(1.-smoothstep(0.,0.23,dust))*(0.08+drift*0.24);
@@ -211,7 +211,7 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             let d = abs(x-0.5);
             let lane = (0.49-y)/(0.055+d);
             let roof = 1.-smoothstep(0.15,0.45,y);
-            let runs = fract((y+0.83*d)*5.+bar);
+            let runs = fract((y+0.83*d)*(5.+3.*sections.z)+bar);
             let chasing = (1.-smoothstep(0.,0.085,abs(runs-0.5)))*roof;
             let weld = abs(lane-0.95-0.72*cos(beat*2.+sections.z));
             let beams = (1.-smoothstep(0.,0.065+0.10*sections.x,weld))*min(1.,d*8.);
@@ -225,21 +225,60 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             let stack = select(0.128,0.894,x>0.5);
             let eruption = fract(bar+select(0.,0.6,x>0.5));
             let h = 0.29-y;
+            // Five-beat call and response. A lava curtain builds behind
+            // each stack, then the central pour catches both surges.
+            let rise = 0.21+0.075*sections.x+0.15*sections.z;
+            let pour = abs(x-0.556+0.005*sin(y*92.-t*8.));
+            let molten = (1.-smoothstep(0.004,0.031+0.015*sections.y,pour))
+                *smoothstep(0.48,0.54,y)*(1.-smoothstep(0.73,0.86,y));
+            fx += vec3f(1.,0.53,0.09)*molten*(0.16+0.27*sections.y+0.14*flow);
             let plume = abs(x-stack-h*(0.29+0.12*b))*(1.6+eruption);
-            let hot = 1.-smoothstep(0.,0.07+max(0.,h)*0.44,plume);
-            fx += vec3f(1.,0.36,0.05)*hot*max(0.,1.-abs(h-eruption*0.29)*6.)*(1.-eruption)*0.65;
+            let hot = 1.-smoothstep(0.,0.07+max(0.,h)*(0.44+0.42*sections.y),plume);
+            fx += vec3f(1.,0.36,0.05)*hot*max(0.,1.-abs(h-eruption*rise)*6.)*(1.-eruption)*0.65;
             fx += vec3f(1.,0.54,0.16)*lava*(0.15+0.42*flow+0.26*down);
         }
         case 6u: {
-            // Curtains bend above the palace and mirror across the lake.
-            let h = select(y,1.21-y,sea);
-            let fold = 0.155+0.072*a+0.046*sin(13.*x+beat*2.+sections.z);
-            let base = h - fold;
-            let filaments = 0.66+0.23*sin(x*175.+a*8.)+0.11*sin(311.*x+beat*3.);
-            let ice = mix(vec3f(0.09,1.,0.74),vec3f(0.52,0.21,1.),0.5+0.38*b);
-            let veil = (1.-smoothstep(-0.02,0.045,base))*smoothstep(-0.21,0.,base);
-            fx += ice*filaments*(0.49*veil+0.38*ribbon(base*720.,48.))*select(1.,0.44,sea);
-            fx += vec3f(0.34,0.88,1.)*pow(max(0.,cos(49.*y-4.*beat)),14.)*light*light*0.35;
+            // Raggae Circuit runs at twice the laid-back groove. Swing a
+            // pair of curtains on alternate offbeats, over the icy spires.
+            // Mirror the same folds in short, broken strokes on the lake.
+            let swing = sin(bar*6.283185);
+            let side = smoothstep(0.25,0.75,x);
+            let answer = 0.5 + (0.5-side)*swing;
+            let lift = answer*answer;
+            let ice = vec3f(0.13,0.84,1.);
+            let gold = vec3f(1.,0.70,0.08);
+            let coral = vec3f(1.,0.10,0.18);
+            let mint = vec3f(0.04,1.,0.36);
+            let pool = mix(mint,coral,side);
+            if y<0.48 || sea {
+                let ripple = sin(y*411.+2.*beat+sin(y*185.));
+                let h = select(y,(0.944-y)*1.67+0.014*ripple,sea);
+                let drift = x+0.026*swing+0.066*sections.y*sin(beat);
+                let fold = 0.179+0.060*sin(drift*7.+beat)+0.035*sin(15.*drift-2.*beat);
+                // From a low rippling arc to a vaulted canopy, then two
+                // crossing ribbons. Open all three on the final chorus.
+                let arch = abs(x-0.5);
+                let rim = fold+sections.x*(0.39*arch-0.12)-0.033*lift;
+                let split = 0.068+0.073*sections.z+sections.y*0.147*sin(8.*drift+beat);
+                let strand = 0.67+0.23*sin(175.*drift+8.*a)+0.10*sin(311.*drift+beat*3.);
+                let curtain = ribbon((h-rim)*720.,112.+sections.x*92.);
+                let lead = ribbon((h-rim-split)*720.,68.);
+                let high = ribbon((h-rim+split*0.75)*720.,46.);
+                let hue = mix(pool,ice,0.15+0.66*sections.x);
+                let mirror = select(1.,0.28+0.18*ripple,sea);
+                // Leave a gap for the palace silhouette, widest at its foot.
+                let sky = smoothstep(-0.01,0.045,arch-max(0.,h-0.055)*0.51);
+                let mask = select(sky,1.-smoothstep(0.902,0.947,y),sea);
+                let shine = (hue*curtain*(0.92+0.58*lift)
+                    + gold*lead*(0.52+0.36*sections.y+0.57*lift)
+                    + mix(ice,coral,1.-side)*high*(0.29+0.68*sections.z));
+                fx += shine*strand*mask*mirror;
+            }
+            // Alternating glints travel down the blue facets of the towers.
+            let facets = smoothstep(0.07,0.35,paint.b-paint.r);
+            let ridge = pow(max(0.,cos(45.*y-4.*beat)),10.);
+            let palace = 1.-smoothstep(0.15,0.35,abs(x-0.5));
+            fx += mix(ice,gold,lift)*facets*palace*(0.10+0.23*lift+0.32*ridge);
         }
         case 7u: {
             // Two stacks vent alternately over waves of fluorescent runoff.
@@ -247,13 +286,15 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             let shaft = abs(abs(x-0.5+0.32*h*sin(20.*y+t))-0.138);
             let gas = (1.-smoothstep(0.,0.025+0.56*h,shaft))*smoothstep(0.,0.08,h);
             let breath = 0.5+0.5*sin(y*32.+beat*4.+select(0.,3.14159,x>0.5));
-            let mist = abs(y-0.62-0.06*b-0.035*sin(t*0.8+16.*x));
+            let mist = abs(y-0.62+0.22*sections.y-0.06*b-0.035*sin(t*0.8+16.*x));
             // A filament bridges the two inner stacks. The ends stay on
             // the electrodes as the bow changes with the bass.
             let span = clamp((x-0.43)/0.14,0.,1.);
             let arch = 4.*span*(1.-span);
-            let current = 0.24+arch*(0.12+0.064*b+0.03*sin(70.*x+beat*8.)+0.011*sin(237.*x-t*4.));
+            let current = 0.24+arch*(0.12-0.19*sections.x+0.064*b+0.03*sin(70.*x+beat*8.)+0.011*sin(237.*x-t*4.));
             let arc = ribbon((y-current)*720.,63.)*min(1.,arch*8.);
+            let return_arc = ribbon((y-0.48+current)*720.,54.)*min(1.,arch*8.);
+            fx += vec3f(0.12,0.65,1.)*return_arc*sections.z*0.82;
             fx += vec3f(0.38,1.,0.81)*arc*(0.32+0.43*down+0.22*energy);
             let green = max(0.,paint.g-paint.r);
             fx += vec3f(0.49,1.,0.08)*(gas*(0.12+breath*0.39)+green*(0.18+0.5*breath));
@@ -263,31 +304,49 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             // Sunrise follows the curved limb of the planet. The rising
             // light moves from the hangar towards the launch tower.
             let limb = y-0.32-(x-0.5)*(x-0.5)*0.40;
-            let sun = vec2f((x-0.31-0.16*sin(beat+sections.y))*1.78,limb);
+            let sun = vec2f((x-0.31-0.34*sections.x-0.16*sin(beat+sections.y))*1.78,limb);
             let halo = 1./(1.+dot(sun,sun)*160.);
-            let flare = ribbon(limb*720.,72.)*(0.22+0.52*halo);
+            let flare = ribbon(limb*720.,72.+68.*sections.y)*(0.22+0.52*halo);
+            let satellite = length((uv-vec2f(0.84,0.122))*vec2f(1.78,1.));
+            fx += vec3f(0.39,0.64,1.)*ribbon((satellite-0.12)*720.,48.)*sections.z*0.64;
             fx += vec3f(1.,0.47,0.32)*(flare+halo*(0.52+0.24*down));
             let glint = pow(max(0.,cos(13.*x-3.*y-beat*2.)),24.);
             fx += vec3f(0.46,0.83,1.)*glint*light*light*0.58;
         }
         case 9u: {
-            // Tilt the disk with the painted debris. Two arcs pass behind
-            // the dark center and sweep the far edge at different speeds.
+            // Neon Pixel Pulse: a dark event horizon, a hot accretion
+            // disk, and a polar outflow perpendicular to the tilted plane.
             let q = (uv-vec2f(0.50,0.478))*vec2f(1.78,1.);
             let plane = vec2f(q.x, (q.y+0.16*q.x)*4.45);
             let r = length(plane);
             let dir = plane/max(r,0.001);
             let spin = dot(dir,vec2f(cos(beat*2.),sin(beat*2.)));
-            let disk = ribbon((r-0.43-0.09*spin)*720.,117.);
             let ring = length(q);
             let gate = smoothstep(0.117,0.147,ring);
-            fx += vec3f(1.,0.54,0.12)*disk*(0.12+0.49*spin*spin)*gate;
+            let violet = vec3f(0.50,0.23,1.);
+            let blue = vec3f(0.17,0.78,1.);
+            let amber = vec3f(1.,0.49,0.08);
+            let hue = mix(violet,blue,sections.x);
+            let bass = 0.5+0.5*cos(bar*25.132741);
+            let drive = 0.45 + 0.35*energy + 0.20*sections.z;
+            let disk = ribbon((r-0.43-0.09*spin-0.19*sections.y)*720.,117.);
+            fx += amber*disk*(0.12+0.49*spin*spin)*gate;
             let orbit = q/max(0.001,ring);
-            let twist = beat*2. + ring*12.;
+            let twist = beat*2.+ring*(12.+7.*sections.z);
             let arm = dot(orbit,vec2f(sin(twist),cos(twist)));
             let spiral = pow(arm*arm,5.)*(1.-smoothstep(0.18,0.56,ring))*gate;
-            fx += vec3f(0.52,0.25,1.)*spiral*(0.4+0.23*energy);
-            fx += vec3f(0.66,0.21,1.)*ribbon((ring-0.14-0.31*bar)*720.,93.)*(1.-bar)*0.63;
+            fx += hue*spiral*(0.29+0.46*drive);
+            // Send one broad wave per bar and let its echo answer two beats
+            // later. Both start behind the black center and fade before wrap.
+            let echo = fract(bar+0.5);
+            let wave = ribbon((ring-0.09-0.57*bar)*720.,92.)*(1.-bar);
+            let response = ribbon((ring-0.09-0.51*echo)*720.,66.)*(1.-echo);
+            fx += gate*drive*(hue*wave+amber*response*(0.25+0.8*sections.y));
+            let axis = abs(q.x-0.16*q.y);
+            let width = 0.011 + ring*(0.056 + 0.093*sections.z);
+            let jet = gate*(1.-smoothstep(0.,width,axis));
+            fx += blue*jet*drive*(0.37+0.51*sections.x+0.28*bass);
+            fx += amber*gate*ribbon((ring-0.153-0.017*bass)*720.,32.)*drive;
         }
         default: {
             // Compactor Core. Teeth heat from the inside out, with
@@ -300,12 +359,20 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             let teeth = smoothstep(0.10,0.45,paint.g)*smoothstep(0.38,0.73,paint.r);
             let shock = ribbon((radius-0.08-0.52*bar)*720.,122.)*(1.-bar);
             let spoke = max(0.,2.*jaws*jaws-1.);
+            // Neon Static opens the iris as the song changes section.
+            // The charge contracts to the core and feeds the next pulse.
+            let aperture = 0.178+0.112*sections.x+0.057*sections.z;
+            let charge = 0.5+0.5*cos(bar*12.56637);
+            let iris = ribbon((radius-aperture-0.032*charge)*720.,58.);
+            let heat = mix(vec3f(1.,0.49,0.12),vec3f(0.25,0.68,1.),sections.x);
+            let flare = ribbon((radius-0.54+0.47*bar)*720.,64.)*bar*(1.-bar)*4.;
+            fx += heat*(iris*(0.22+0.39*jaws*jaws)+flare*(0.15+0.42*sections.z));
             let corona = pow(spoke,4.)*smoothstep(0.1,0.18,radius)*(1.-smoothstep(0.32,0.59,radius));
-            fx += vec3f(1.,0.24,0.03)*corona*(0.15+0.42*light+0.14*energy);
+            fx += vec3f(1.,0.24,0.03)*corona*(0.15+0.42*light+0.14*energy+0.28*sections.z);
             let chase = 0.5+0.5*cos(26.4*radius+bar*6.283185);
             fx += vec3f(1.,0.42,0.09)*light*pow(chase,3.)*0.63;
             fx += vec3f(1.,0.16,0.04)*(0.32+0.36*down+0.18*sections.y)/(1.+radius*radius*21.);
-            fx += vec3f(1.,0.49,0.06)*(teeth*(0.13+0.48*jaws*jaws)+shock*0.47);
+            fx += vec3f(1.,0.49,0.06)*(teeth*(0.13+0.48*jaws*jaws)+shock*(0.37+0.40*sections.y));
         }
     }
     // New sections shift the atmosphere without lifting the dark floor.

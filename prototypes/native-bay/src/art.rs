@@ -4,6 +4,8 @@ mod celebration;
 mod front;
 #[path = "instruments.rs"]
 mod instruments;
+#[path = "workshop.rs"]
+mod workshop;
 #[path = "yard.rs"]
 mod yard;
 pub use instruments::system_at;

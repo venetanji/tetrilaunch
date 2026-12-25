@@ -9,7 +9,8 @@ pub use level::{
 };
 use level::{hazard_offers, FINAL_DETAIL, HAZARD_DETAIL};
 pub use profile::{Profile, SYSTEMS};
-use profile::{BONDS, REACTOR, SYSTEM_DETAIL, THAW};
+use profile::{BONDS, REACTOR, THAW};
+pub use shop::{workshop_focus, Workshop};
 
 const REFIT_COST: [i32; 3] = [20, 35, 55];
 
@@ -487,41 +488,70 @@ fn preview(before: &Level, after: &Level) -> String {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct RefitCard {
+    pub id: usize,
+    pub owned: u8,
+    pub tier: u8,
+    pub buy: usize,
+}
+
 fn refit(c: &mut Career, run: Run) {
     let order = c.progress.order;
     let paid = run.quote(order).unwrap_or(run);
     let cost = run.scrap - paid.scrap;
-    let detail = if cost == 0 {
-        "Skip the stop and keep your scrap."
+    let pay = if cost == 0 {
+        "Undock".to_string()
     } else {
-        "Buy this order for the rest of this run."
+        format!("Install for {cost} scrap and undock")
     };
     let mut menu = Menu::new("Refit yard")
         .subtitle(format!(
-            "Bay {}   Scrap {}   Staged {cost}   Left {}",
-            run.bay, run.scrap, paid.scrap
+            "TIER {}    REFIT AFTER BAY {}",
+            run.mark,
+            run.bay - 1
         ))
         .info(preview(&level_for_run(&run), &level_for_run(&paid)))
-        .item(Choice::new("Confirm refit", "run:pay").detail(detail));
-    for (i, name) in SYSTEMS.iter().enumerate().filter(|(i, _)| run.sells(*i)) {
+        .item(Choice::new(pay, "run:pay"));
+    menu.items[0].bounds = Some([1017., 619., 398., 60.]);
+    let mut cards = Vec::new();
+    let count = (0..10).filter(|&i| run.sells(i)).count();
+    for i in (0..10).filter(|&i| run.sells(i)) {
         let tier = paid.tiers[i];
         let price = REFIT_COST.get(tier as usize);
-        let label = price.map_or("Max".to_owned(), |n| format!("+{n}"));
-        let staged = order[i] > 0;
-        menu.items.push(
-            Choice::new(format!("{name}  {tier}  {label}"), format!("run:add:{i}"))
-                .disabled(price.is_none_or(|&p| p > paid.scrap))
-                .selected(staged)
-                .detail(SYSTEM_DETAIL[i]),
-        );
-        if staged {
-            menu.items.push(
-                Choice::new(format!("Clear {name}"), format!("run:undo:{i}"))
-                    .detail("Remove this system's staged rungs."),
-            );
+        let label = price.map_or("MAX".to_owned(), |n| format!("T{}   {n} scrap", tier + 1));
+        let k = cards.len();
+        let x = if count == 1 {
+            640.
+        } else {
+            349. + (k % 2) as f32 * 582.
+        };
+        let y = 350. + (k / 2) as f32 * 85. - (count.div_ceil(2) - 1) as f32 * 42.5;
+        cards.push(RefitCard {
+            id: i,
+            owned: run.tiers[i],
+            tier,
+            buy: menu.items.len(),
+        });
+        let mut buy = Choice::new(label, format!("run:add:{i}"))
+            .disabled(price.is_none_or(|&p| p > paid.scrap));
+        buy.bounds = Some([x + 195., y, 150., 46.]);
+        menu.items.push(buy);
+        if tier > run.tiers[i] {
+            let refund: i32 = REFIT_COST[run.tiers[i] as usize..tier as usize]
+                .iter()
+                .sum();
+            let mut undo = Choice::new(format!("Undo +{refund}"), format!("run:undo:{i}"));
+            undo.bounds = Some([x + 56., y, 106., 46.]);
+            menu.items.push(undo);
         }
     }
-    c.show(menu)
+    menu.layout = crate::campaign::Layout::Refit {
+        cards,
+        left: paid.scrap,
+        cost,
+    };
+    c.show(menu);
 }
 fn draft(c: &mut Career, run: Run) {
     let inspection = run.inspection_due();
@@ -681,7 +711,18 @@ pub fn action(c: &mut Career, action: &str) -> bool {
             }
             if run.quote(order).is_some() {
                 c.progress.order = order;
-                refit(c, run)
+                refit(c, run);
+                // After removing a line the Undo button is gone. Keep
+                // confirm on the same system, away from the payment button.
+                if verb == "undo" {
+                    if let Some(button) = c.menu.as_ref().and_then(|m| {
+                        m.items
+                            .iter()
+                            .position(|item| item.action == format!("run:add:{i}"))
+                    }) {
+                        c.focus = button;
+                    }
+                }
             }
         }
         "pay" if phase == Phase::Refit => {

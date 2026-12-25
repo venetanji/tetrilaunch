@@ -2,6 +2,7 @@
 // live with their actions so mouse, stick and keyboard see the same layout.
 use super::{Career, Choice, Menu};
 use crate::{missions, progression};
+use std::time::{Duration, Instant};
 
 #[derive(Default, Clone, Debug)]
 pub enum Layout {
@@ -10,12 +11,19 @@ pub enum Layout {
     Front,
     Offer,
     Tower(Hub),
+    Workshop(Box<crate::progression::Workshop>),
+    Refit {
+        cards: Vec<progression::RefitCard>,
+        left: i32,
+        cost: i32,
+    },
 }
 
 #[derive(Clone, Debug)]
 pub struct Hub {
     pub floor: u8,
-    pub denied: Option<(u8, std::time::Instant)>,
+    pub denied: Option<(u8, Instant)>,
+    ride: Option<Ride>,
     pub top: u8,
     pub licence: u8,
     pub seals: [bool; 10],
@@ -27,7 +35,87 @@ pub struct Hub {
     pub salvage: i32,
 }
 
+// screens.ts towerCelebrationMs and main.ts UNLOCK_MUSIC_TAIL_MS. Keep a
+// single monotonic start across redraws and floor selections, independent
+// of the simulation clock, FPS, audio device and effects setting.
+const HOLD: u64 = 450;
+const ARRIVAL: u64 = 1500;
+const FANFARE_TAIL: u64 = 6000;
+
+#[derive(Clone, Copy, Debug)]
+struct Ride {
+    start: Instant,
+    to: u8,
+    dismissed: bool,
+}
+
+impl Ride {
+    fn rise_ms(self) -> u64 {
+        900 + 190 * u64::from(self.to - 1)
+    }
+
+    fn duration(self) -> Duration {
+        Duration::from_millis(HOLD + self.rise_ms() + ARRIVAL)
+    }
+
+    fn active(self) -> bool {
+        !self.dismissed && self.start.elapsed() < self.duration()
+    }
+
+    fn audible(self) -> bool {
+        self.start.elapsed() < self.duration() + Duration::from_millis(FANFARE_TAIL)
+    }
+}
+
+impl Hub {
+    /// Milliseconds since the climb began (negative during the hold),
+    /// followed by the duration of the moving part of the trip.
+    pub(crate) fn unlock_phase(&self) -> Option<(f32, f32)> {
+        let r = self.ride.filter(|r| r.active())?;
+        Some((
+            r.start.elapsed().as_secs_f32() * 1000. - HOLD as f32,
+            r.rise_ms() as f32,
+        ))
+    }
+
+    pub(crate) fn unlock_car(&self, fx: bool) -> Option<f32> {
+        let r = self.ride.filter(|r| r.to == self.floor)?;
+        let end = f32::from(r.to);
+        // A skipped ride parks immediately. Normal navigation to any other
+        // floor still uses the lobby's ordinary travel animation.
+        let Some((ms, rise)) = self.unlock_phase().filter(|_| fx) else {
+            return Some(end);
+        };
+        Some(1. + (end - 1.) * rise_progress(ms / rise))
+    }
+}
+
+// CSS cubic-bezier(0.45, 0, 0.15, 1) from tower-rise. Its parameter is
+// not elapsed time. Invert the monotone x curve before evaluating y.
+fn rise_progress(t: f32) -> f32 {
+    if t <= 0. || t >= 1. {
+        return t.clamp(0., 1.);
+    }
+    let (mut lo, mut hi) = (0., 1.);
+    for _ in 0..16 {
+        let u = (lo + hi) * 0.5;
+        let v = 1. - u;
+        let x = 3. * u * v * (0.45 * v + 0.15 * u) + u * u * u;
+        if x < t {
+            lo = u
+        } else {
+            hi = u
+        }
+    }
+    let u = (lo + hi) * 0.5;
+    u * u * (3. - 2. * u)
+}
+
 impl Menu {
+    pub(crate) fn unlock_fanfare(&self) -> bool {
+        matches!(&self.layout, Layout::Tower(h) if h.ride.is_some_and(Ride::audible))
+    }
+
     fn panel(&mut self, choice: Choice, bounds: [f32; 4]) {
         self.items.push(Choice {
             bounds: Some(bounds),
@@ -39,6 +127,9 @@ impl Menu {
         let Some([x, y, w, h]) = self.items.get(focus).and_then(|c| c.bounds) else {
             return focus;
         };
+        if let Layout::Workshop(shop) = &self.layout {
+            return shop.neighbour(self, focus, dx, dy);
+        }
         if let Layout::Tower(h) = &self.layout {
             let selected = self
                 .items
@@ -144,6 +235,57 @@ impl Career {
         };
         self.hub(floor);
     }
+    // A confirm during the ride only parks the car. It cannot start the
+    // focused run as a side effect. After expiry no input is intercepted.
+    pub(crate) fn dismiss_unlock(&mut self) -> bool {
+        let Some(Layout::Tower(h)) = self.menu.as_mut().map(|m| &mut m.layout) else {
+            return false;
+        };
+        let Some(ride) = h.ride.as_mut().filter(|r| r.active()) else {
+            return false;
+        };
+        ride.dismissed = true;
+        true
+    }
+
+    fn hub_ride(&mut self, floor: u8) -> (u8, Option<Ride>) {
+        let p = &mut self.profile;
+        if !self.practice && p.licence >= 10 && floor != 12 {
+            let advanced = p.celebrated_mark.is_some_and(|m| m < p.mark);
+            let roof = p.skydeck_open() && !p.skydeck_celebrated;
+            if advanced || roof {
+                // Mark both seen before the first frame. Completing tier 10
+                // with seals outstanding changes the mark but opens no floor.
+                p.celebrated_mark = Some(p.mark);
+                p.skydeck_celebrated |= roof;
+                let to = if roof { 11 } else { p.tier() };
+                let trip = roof || p.mark < 10;
+                self.save();
+                if trip {
+                    return (
+                        to,
+                        Some(Ride {
+                            start: Instant::now(),
+                            to,
+                            dismissed: false,
+                        }),
+                    );
+                }
+                return (floor, None);
+            }
+        }
+        // Picking a flyable floor ends the visual ride but does not restart
+        // or stop the fanfare. A refused trip never reaches this branch.
+        let old = match self.menu.as_ref().map(|m| &m.layout) {
+            Some(Layout::Tower(h)) => h.ride.filter(|r| r.audible()).map(|r| Ride {
+                dismissed: true,
+                ..r
+            }),
+            _ => None,
+        };
+        (floor, old)
+    }
+
     pub fn hub(&mut self, floor: u8) {
         if floor > 11 && !(floor == 12 && self.tier_s) {
             return;
@@ -165,6 +307,8 @@ impl Career {
             }
             return;
         }
+        let (floor, ride) = self.hub_ride(floor);
+        let p = &self.profile;
         if (1..=10).contains(&floor) {
             self.tier = floor;
         }
@@ -172,6 +316,7 @@ impl Career {
         m.layout = Layout::Tower(Hub {
             floor,
             denied: None,
+            ride,
             top,
             licence: p.licence,
             seals: std::array::from_fn(|i| p.sealed_marks.contains(&(i as u8 + 1))),
@@ -268,5 +413,35 @@ impl Career {
         }
         self.show(m);
         self.focus = if ready { 1 } else { 0 };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlock_clock_reaches_every_floor_and_times_out_without_input() {
+        let mut last = 0.;
+        for tick in 0..=1000 {
+            let progress = rise_progress(tick as f32 / 1000.);
+            assert!(progress >= last);
+            last = progress;
+        }
+        assert_eq!(last, 1.);
+        for to in 2..=11 {
+            let mut r = Ride {
+                to,
+                start: Instant::now(),
+                dismissed: false,
+            };
+            let total = Duration::from_millis(3040 + 190 * u64::from(to - 2));
+            assert_eq!(r.duration(), total);
+            assert!(r.active() && r.audible());
+            r.start = Instant::now() - total;
+            assert!(!r.active() && r.audible());
+            r.start -= Duration::from_millis(6000);
+            assert!(!r.active() && !r.audible());
+        }
     }
 }
