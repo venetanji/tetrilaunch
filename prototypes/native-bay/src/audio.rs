@@ -103,7 +103,9 @@ impl Clock {
         let position = (frame / length) as f64 * beats.round()
             + local
             + (beats.round() - beats) * t * t * (3. - 2. * t);
+        let meter = if track == 4 { 5. } else { 4. };
         Beat {
+            bar: (position / meter).rem_euclid(1.) as f32,
             phase: (position.rem_euclid(16.) * std::f64::consts::TAU / 16.) as f32,
             energy: a + (b - a) * x.fract() as f32,
             weights: song_sky(track, local),
@@ -534,6 +536,19 @@ mod tests {
         audio.update(false, false, &events);
         assert_eq!(audio.transport.cues.load(Relaxed).count_ones(), 3);
     }
+    #[test]
+    fn rails_and_sky_use_the_recorded_meter_across_sixteen_beats() {
+        let clock = Clock { energy: vec![0.5] };
+        for (track, meter) in [(0, 4.), (4, 5.)] {
+            let (bpm, offset, _) = timing::grid(track);
+            for beat in [0.5, 4.5, 5.5, 16.5, 20.5] {
+                let frame = ((beat * 60. / bpm + offset) * 48000.).round() as u64;
+                let sample = clock.read(track, Some(frame), 48000, 48000 * 180);
+                assert!((sample.bar - (beat / meter).fract() as f32).abs() < 0.0001);
+            }
+        }
+    }
+
     #[test]
     fn song_sections_follow_playback_including_the_short_break() {
         let clock = Clock { energy: vec![0.5] };

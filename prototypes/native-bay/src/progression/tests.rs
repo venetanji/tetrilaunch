@@ -34,31 +34,42 @@ fn every_bay_uses_the_original_quota_and_stock_row_price() {
 }
 
 #[test]
-fn original_deals_keep_two_slots_and_the_mark_four_partner() {
+fn later_tiers_keep_the_original_seeded_deals() {
     // Each pair of hexadecimal digits is the original hand after a bay.
-    // The high notch tie is intentional. Mark 4 prefers Time over Cost.
-    let axes = [0, 3, 3, 1, 0, 0, 0, 0, 0, 0, 0];
     for (seed, mark, expected) in [
-        (0, 2, "1213232323132313"),
-        (0, 4, "1225353525252425"),
         (0, 6, "2557474656453667"),
         (0, 10, "239a132989281468"),
-        (140, 2, "1212231212231313"),
-        (140, 4, "3425151425141425"),
         (140, 6, "1457271457342657"),
         (140, 10, "255a15286a49346a"),
-        (u32::MAX, 2, "2312232313122312"),
-        (u32::MAX, 4, "3425343425124525"),
         (u32::MAX, 6, "4556452657234767"),
         (u32::MAX, 10, "285735385923265a"),
     ] {
         let actual: String = (1..=8)
-            .flat_map(|bay| hazard_offers(seed, mark, bay, axes))
+            .flat_map(|bay| hazard_offers(seed, mark, bay))
             .map(|id| char::from_digit(id as u32, 16).unwrap())
             .collect();
         assert_eq!(actual, expected, "seed {seed}, tier {mark}");
     }
-    assert_eq!(hazard_offers(140, 4, 2, [0; 11]), [4, 5]);
+}
+
+#[test]
+fn early_deals_never_offer_locked_hazards() {
+    for (mark, pool) in [
+        (1, &[1, 2, 6][..]),
+        (2, &[1, 2, 3, 6][..]),
+        (3, &[1, 2, 3, 4, 5, 6][..]),
+        (4, &[1, 2, 3, 4, 5, 6][..]),
+        (5, &[1, 2, 3, 4, 5, 6][..]),
+    ] {
+        assert_eq!(hazard_axes(mark).collect::<Vec<_>>(), pool);
+        for seed in 0..128 {
+            for bay in 1..=8 {
+                let [a, b] = hazard_offers(seed, mark, bay);
+                assert!(a < b && pool.contains(&a) && pool.contains(&b));
+                assert_eq!(a >= 5, mark >= 4 && matches!(bay, 2 | 5 | 8));
+            }
+        }
+    }
 }
 
 #[test]
@@ -420,4 +431,36 @@ fn one_bay_practice_replays_the_same_setup_and_leaves_the_ladder_unchanged() {
     assert_eq!(c.profile, before);
     click(&mut c, "run:restart");
     assert_eq!(c.bay.unwrap().level, l);
+}
+
+#[test]
+fn early_material_offer_is_optional_and_never_a_free_upgrade() {
+    for (tier, axis, material) in [(1, 6, 1), (3, 5, 3)] {
+        for seed in 0..256 {
+            let [partner, offer] = hazard_offers(seed, tier, 1);
+            assert!((1..=4).contains(&partner));
+            assert_eq!(offer, axis);
+        }
+        let mut c = career();
+        c.profile.mark = tier - 1;
+        c.tier = tier;
+        c.home();
+        click(&mut c, "run:deep");
+        let start = c.profile.clone();
+        assert_eq!(c.bay.as_ref().unwrap().level.material_mix, [0.; 8]);
+        clear(&mut c);
+        click(&mut c, "run:continue");
+        let run = c.run.unwrap();
+        let plain = run.project(&[run.hand()[0]]);
+        assert_eq!(level_for_run(&plain).material_mix, [0.; 8]);
+        click(&mut c, &format!("run:pick:{axis}"));
+        click(&mut c, "run:launch");
+        let l = &c.bay.as_ref().unwrap().level;
+        assert_eq!(l.id, 2);
+        let mut expected = [0.; 8];
+        expected[material] = 0.07;
+        assert_eq!(l.material_mix, expected);
+        assert_eq!(c.profile, start);
+        assert_eq!(c.run.unwrap().tiers, STOCK);
+    }
 }

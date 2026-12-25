@@ -40,6 +40,7 @@ impl Trial {
         let time = self.n as f32 / 120.;
         let beats = time * 140. / 60.;
         let beat = Beat {
+            bar: (beats / 4.).fract(),
             phase: beats * std::f32::consts::TAU / 16.,
             // Include the two-sky overlap at the first drop in the timing.
             weights: audio::fire_inside_sky(60. + beats as f64),

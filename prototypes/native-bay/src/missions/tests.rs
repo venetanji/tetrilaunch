@@ -233,3 +233,80 @@ fn tier_s_inspection_and_hazards_only_follow_their_own_tier() {
     assert_eq!(run.hazards, [0; 11]);
     assert!(c.profile.claimed_contracts.is_empty());
 }
+
+#[test]
+fn early_material_drills_launch_from_the_guide_without_rewards() {
+    for (name, tier, material) in [("mat-rebar", 1, 1), ("mat-cryo", 3, 3)] {
+        let mut c = Career::default();
+        let id = format!("mission:practice-drill:{name}");
+        if tier > 1 {
+            c.profile.mark = tier - 2;
+            assert!(!action(&mut c, &id));
+        }
+        c.profile.mark = tier - 1;
+        let before = c.profile.clone();
+        let topic = TOPICS.iter().position(|t| t.id == name).unwrap();
+        c.front();
+        choose(&mut c, "mission:guide");
+        choose(&mut c, "mission:chapter:2");
+        choose(&mut c, &format!("mission:topic:{topic}"));
+        choose(&mut c, &id);
+        let b = c.bay.as_ref().unwrap();
+        assert_eq!(b.mode, "drill");
+        let mut sim = Sim::for_bay(b);
+        for _ in 0..12 {
+            if sim.scene().finish == material {
+                break;
+            }
+            sim.aim_cursor(1120., 660., 1.);
+            sim.fire().unwrap();
+            for _ in 0..400 {
+                sim.step();
+                if sim.ready() {
+                    break;
+                }
+            }
+        }
+        assert_eq!(sim.scene().finish, material);
+        sim.fire().unwrap();
+        sim.step();
+        let intact = sim.scene().blocks.into_iter().filter(|b| {
+            matches!(b.item, crate::model::Item::Cargo { finish, intact: true, .. } if finish == material)
+        }).count();
+        assert_eq!(intact, 4);
+        c.finish(Report {
+            won: true,
+            full_chain: true,
+            lines: 4,
+            ..Default::default()
+        });
+        assert_eq!(c.profile, before);
+        assert!(!c.dirty && c.awards.is_empty() && c.records.is_empty());
+    }
+}
+
+#[test]
+fn lowering_sandbox_tier_preserves_rebar_but_removes_cryo() {
+    let mut c = Career::default();
+    c.tier_s = true;
+    c.home();
+    choose(&mut c, "floor:12");
+    choose(&mut c, "mission:sandbox");
+    choose(&mut c, "mission:target");
+    choose(&mut c, "mission:set-target:3");
+    choose(&mut c, "mission:tier");
+    choose(&mut c, "mission:set-tier:3");
+    choose(&mut c, "mission:axes");
+    choose(&mut c, "mission:axis:5");
+    choose(&mut c, "mission:axis:6");
+    c.action("mission:sandbox");
+    choose(&mut c, "mission:tier");
+    choose(&mut c, "mission:set-tier:1");
+    choose(&mut c, "mission:axes");
+    for id in [0, 3, 4, 5, 7, 8, 9, 10] {
+        assert!(!action(&mut c, &format!("mission:axis:{id}")));
+    }
+    c.action("mission:sandbox");
+    choose(&mut c, "mission:launch");
+    assert_eq!(c.run.unwrap().hazards, [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
+}

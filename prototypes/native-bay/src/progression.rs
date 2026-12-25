@@ -4,7 +4,9 @@ mod level;
 mod profile;
 mod shop;
 use crate::campaign::{Bay, Career, Choice, Level, Menu, Report};
-pub use level::{apply_upgrades, base_level, level_for_run, FINALS, HAZARDS};
+pub use level::{
+    apply_upgrades, base_level, hazard_axes, level_for_run, FINALS, HAZARDS, HAZARD_TIERS,
+};
 use level::{hazard_offers, FINAL_DETAIL, HAZARD_DETAIL};
 pub use profile::{Profile, SYSTEMS};
 use profile::{BONDS, REACTOR, SYSTEM_DETAIL, THAW};
@@ -128,7 +130,7 @@ impl Run {
             let a = (self.mark as usize - 1) * 2;
             [a, a + 1]
         } else {
-            hazard_offers(self.seed, self.mark, self.bay - 1, self.hazards)
+            hazard_offers(self.seed, self.mark, self.bay - 1)
         }
     }
     fn quota(&self) -> usize {

@@ -9,6 +9,7 @@ Use `--fullscreen` or press **F11** for borderless fullscreen. The window starts
 ## Playing a career
 
 * In **Deep Run**, earn the quota in ten successive bays. Choose hazards between sales, refit mounted systems with scrap after bays 3, 6 and 9 when an upgrade is available, and face Final Inspection in bay 10. Up to $150 above quota carries forward. A win without a retry earns a seal.
+* The first hazard choice after Bay 1 offers **Rebar Contract** in Tier 1 and **Cryo Contract** in Tier 3. Pick the card to put that material on the belt starting in Bay 2. Both tiers still offer a cash, clock or machinery hazard alongside it.
 * The **daily Contract board** offers limited shots, timing jobs and finite inventories. Complete all three on a page to reveal the next. A retry keeps the ticket and can deal its inventory in a different order. The board changes at midnight UTC.
 * Claim a tier after clearing its run and stamping three contracts. The **Workshop** spends salvage across ten systems and rack slots. A stowed system still uses build budget. The **Field guide** links to drills as they open.
 * **Skydeck** opens after completing the ladder and sealing all ten tiers. Its daily run has cumulative inspections and a single attempt. **Tier S** allows custom setups and keeps separate scores.
@@ -39,20 +40,20 @@ Only **volatile** cargo bears the red flame diamond. It can detonate on a suffic
 
 ## Locations and music
 
-The ten bays use their own tracks and locations.
+The ten bays use their own tracks and locations. The press and console have worn enamel panels with recessed lamps. The lamps and the small marks along the bay boundary follow the playback clock. Effects can be turned off without losing pressure warnings or the boundary.
 
 | Bay | Track | Look for |
 | --- | --- | --- |
 | 1 · Launch Bay | Fire inside | The sunset turning into an eclipse |
-| 2 · Cargo Dock | Ecstasy of the Senses | A scrap barge drifting past a gold hotel in the rain |
-| 3 · Freight Yard | Oasis in Paradise | Cable cars crossing the towers |
-| 4 · Assembly Line | Level Four on the Floor | A moving gantry above the neon works |
-| 5 · Foundry | Level 5 | A ladle over molten metal |
-| 6 · Cryo Bay | Raggae Circuit | Discarded appliances below the ice palace |
-| 7 · Reactor Deck | Chipdisco | A drone above the glowing waste |
-| 8 · Orbital Ramp | Neon Circuit | A shuttle crossing the launch site |
-| 9 · Gravity Well | Neon Static | Wreckage circling the black hole |
-| 10 · Compactor Core | Neon Pixel Pulse | A crusher in the golden furnace |
+| 2 · Cargo Dock | Ecstasy of the Senses | Searchlights and rippling hotel reflections behind the barge |
+| 3 · Freight Yard | Oasis in Paradise | A striped sun behind the cable cars and blowing sand |
+| 4 · Assembly Line | Level Four on the Floor | Ceiling lights chasing the downbeat above the gantry |
+| 5 · Foundry | Level 5 | A molten pour and two eruptions alternating in 5/4 |
+| 6 · Cryo Bay | Raggae Circuit | Aurora curtains reflected in the ice lake |
+| 7 · Reactor Deck | Chipdisco | A luminous filament between alternating vents |
+| 8 · Orbital Ramp | Neon Circuit | A sunrise sweeping the curved horizon behind the shuttle |
+| 9 · Gravity Well | Neon Static | Spiral arms and orbiting wreckage around the black hole |
+| 10 · Compactor Core | Neon Pixel Pulse | A rotating furnace glow and pulses on the teeth |
 
 The three contract slots use Chill Beginning, 2 Chill and Threes. The menu uses Pixel Dreams. They reuse the scenery of bays 2–4 and 1 respectively.
 

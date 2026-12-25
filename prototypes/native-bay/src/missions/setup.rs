@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     campaign::{Career, Choice, Level, Menu},
-    progression::{level_for_run, play_run, Run, FINALS, HAZARDS, SYSTEMS},
+    progression::{hazard_axes, level_for_run, play_run, Run, FINALS, HAZARDS, SYSTEMS},
     rules::Random,
 };
 
@@ -100,9 +100,6 @@ impl Default for Setup {
 }
 
 impl Setup {
-    fn axes(self) -> usize {
-        (usize::from(self.tier) + 1).min(10)
-    }
     fn finals(self) -> std::ops::Range<usize> {
         let start = usize::from(self.tier - 1) * 2;
         start..start + 2
@@ -115,8 +112,11 @@ impl Setup {
         if VARIANTS[self.variant].1 > tier {
             self.variant = 0
         }
-        let n = self.axes();
-        self.hazards[n + 1..].fill(0);
+        let previous = self.hazards;
+        self.hazards = [0; 11];
+        for id in hazard_axes(tier) {
+            self.hazards[id] = previous[id];
+        }
     }
     fn run(self) -> Run {
         let mut r = Run::new(self.seed, self.tier, self.rig, 0);
@@ -280,7 +280,7 @@ fn options(c: &mut Career, key: &str) {
         }
         "axes" => (
             "Hazards",
-            (1..=s.axes())
+            hazard_axes(s.tier)
                 .map(|i| {
                     Choice::new(
                         format!("{}    {}", HAZARDS[i], s.hazards[i]),
@@ -363,7 +363,7 @@ pub(super) fn action(c: &mut Career, key: &str, arg: &str) -> bool {
             s.rig = [if key == "max" { 3 } else { 0 }; 10];
             submenu = Some("rig")
         }
-        "axis" if (1..=s.axes()).contains(&i) => {
+        "axis" if hazard_axes(s.tier).any(|id| id == i) => {
             s.hazards[i] = (s.hazards[i] + 1) % 4;
             submenu = Some("axes")
         }

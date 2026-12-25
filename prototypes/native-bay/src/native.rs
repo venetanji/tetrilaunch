@@ -1245,7 +1245,7 @@ mod tests {
             assert_eq!(c.run.unwrap().bay, bay);
             // Fixed replay, one attempt per bay. Entries select the first
             // launch time, rotations and target jitter for the pile reader.
-            fly(&mut c, [20, 0, 4, 16, 6, 13, 1, 5, 4, 5][bay as usize - 1]);
+            fly(&mut c, [20, 9, 9, 16, 12, 3, 1, 5, 4, 8][bay as usize - 1]);
             storage.flush(&mut c).unwrap();
             eprintln!("bay {bay} {:?}", c.report);
             assert!(c.report.unwrap().won);
@@ -1267,30 +1267,10 @@ mod tests {
                 }
                 select(&mut c, "run:pay");
             }
-            let card = c
-                .menu
-                .as_ref()
-                .unwrap()
-                .items
-                .iter()
-                .find(|i| {
-                    i.action
-                        == format!(
-                            "run:pick:{}",
-                            if bay <= 4 {
-                                1
-                            } else if bay < 9 {
-                                2
-                            } else {
-                                0
-                            }
-                        )
-                        && !i.disabled
-                })
-                .unwrap()
-                .action
-                .clone();
-            select(&mut c, &card);
+            // Take Rebar Contract on its introductory hand, then a numeric
+            // alternative until accepting Rush Order at Final Inspection.
+            let axis = [6, 2, 2, 1, 2, 2, 1, 1, 0][bay as usize - 1];
+            select(&mut c, &format!("run:pick:{axis}"));
             select(&mut c, "run:launch");
         }
         assert_eq!(c.profile.sealed_marks, vec![1]);

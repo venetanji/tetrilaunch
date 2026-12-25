@@ -61,7 +61,7 @@ impl Demo {
         let start = b.0.len();
         b.0.push(b.0[0]);
         b.yard_skyline();
-        b.rails(&s);
+        b.rails(&s, v.fx, v.beat);
         b.compactor(&s, true, v.beat);
         b.guide(&s, self.time, true);
         b.cannon(&s);

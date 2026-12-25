@@ -147,7 +147,7 @@ fn stamp(bits: vec2u, uv: vec2u) -> bool {
 
 // The background strip holds the nine locations after Launch Bay. Keep
 // sampling on the native pixel grid, including in water and illuminated fog.
-fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec3f) -> vec3f {
+fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec3f, bar: f32) -> vec3f {
     let uv = p / vec2f(1280.,720.);
     let x = uv.x;
     let y = uv.y;
@@ -167,76 +167,145 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
     let light = max(paint.r,max(paint.g,paint.b));
     let a = sin(x*5.5 + beat) + 0.45*sin(x*9.5 - beat*2.);
     let b = sin(x*3.6 - beat) + 0.28*cos(x*10. + beat*3.);
-    let wave = 0.30 + a*(0.038 + energy*0.044);
-    let ridge = ribbon((y-wave)*720.,56.) + 0.7*ribbon((y-0.27-b*0.055)*720.,39.);
-    let glow = 0.45 + 0.55*energy;
-    var accent = vec3f(0.31,0.86,0.96);
+    // Keep the rhythm of the recording even at tempo changes. The bar
+    // comes from the playback cursor, including five beats in the Foundry.
+    let down = pow(max(0.,1.-bar),4.);
+    let kick = pow(max(0.,cos(16.*beat)),4.);
+    let glow = 0.70 + 0.30*energy;
     var fx = vec3f(0.);
     switch bay {
         case 2u: {
-            // Hotel searchlights open over the dock on the chorus.
-            let spread = 0.14+0.15*sin(beat)+sections.y*0.25;
-            let shaft = abs(abs(x-0.5)-(0.16+(0.65-y)*spread));
-            let beam = 1.-smoothstep(0.,0.008+0.035*max(0.,0.66-y),shaft);
-            fx += vec3f(0.72,0.88,1.)*beam*max(0.,0.65-y)*0.54;
-            if sea { fx += vec3f(0.9,0.7,0.27)*light*0.27*(0.5+0.5*sin(y*680.+t*3.)); }
-        }
-        case 3u: {
-            // Backlit sand sweeps along the railway in two banks.
-            accent = vec3f(1.,0.65,0.34);
-            let dust = abs(y-0.48-0.06*sin(x*8.-t*0.64)-b*0.08);
-            let drift = 0.5+0.5*sin(x*14.-t*1.2+5.*sin(y*19.-t));
-            fx += accent*(1.-smoothstep(0.,0.31,dust))*(0.10+drift*0.27);
-        }
-        case 4u: {
-            // Twin laser planes cross the assembly hall on long beats.
-            accent = vec3f(0.98,0.21,0.65);
-            let arm = abs(x-0.5);
-            let plane = y - 0.085 - arm*(0.9+0.54*cos(beat));
-            fx += vec3f(0.14,0.84,1.)*ribbon(plane*720.,74.)*0.57;
-            fx += accent*pow(max(0.,cos(y*40.-beat*6.)),20.)*light*0.39;
-        }
-        case 5u, 10u: {
-            accent = vec3f(1.,0.41,0.12);
-            if bay==5u {
-                // Flow follows only the molten yellow metal.
-                let lava = smoothstep(0.53,0.97,paint.r)*smoothstep(0.15,0.78,paint.g);
-                fx += accent*lava*(0.29+0.22*sin(87.*y-8.*t+sin(x*107.)));
-            } else {
-                let radius = length((uv-vec2f(0.50,0.59))*vec2f(1.78,1.));
-                let breath = 1.-smoothstep(0.,0.53+0.13*sin(beat*2.),radius);
-                fx += vec3f(1.,0.11,0.04)*breath*breath*(0.48+0.42*sin(beat*2.));
-                fx += accent * ribbon((radius-0.1-0.43*fract(beat/6.283185))*-540.,42.) * breath*0.32;
+            // Search the sky from the dock's two actual towers. On the
+            // chorus the beams cross and the hotel windows light in floors.
+            let height = max(0.,0.46-y);
+            let sweep = 0.65*sin(beat+sections.x*1.4)+sections.y*0.74;
+            let ray = abs(abs(x-0.5)-0.178+height*sweep);
+            let beam = 1.-smoothstep(0.,0.004+height*0.115,ray);
+            let lamps = smoothstep(0.07,0.4,paint.r-paint.b);
+            let floor_wave = 0.5+0.5*cos(floor(y*39.)*0.57+beat*4.);
+            fx += vec3f(0.35,0.76,1.)*beam*min(1.,height*21.)*0.43;
+            fx += vec3f(1.,0.69,0.19)*lamps*(0.1+floor_wave*floor_wave*0.52);
+            let moon = length(p-vec2f(994.,77.));
+            fx += vec3f(0.29,0.63,1.)*(0.18+0.23*down)/(1.+moon*moon*0.00056);
+            if sea {
+                let streak = max(0.,1.-abs(x-0.5+0.05*sin(y*142.+t*3.))*4.);
+                fx += vec3f(1.,0.68,0.27)*streak*(0.1+0.12*down)*(1.+sin(y*680.+t*3.));
             }
         }
+        case 3u: {
+            // Long desert sunset. A setting disc and cloud gaps pass
+            // behind the silhouette instead of painting over the train.
+            let sky = (1.-smoothstep(0.26,0.56,y))*smoothstep(0.24,0.57,paint.b);
+            let center = vec2f(265.+138.*sin(t*0.061),142.+65.*sections.y-29.*sections.z);
+            let r = length(p-center);
+            let band = sin(p.y*0.32+0.6*sin(t*0.41)+a);
+            let disc = (1.-smoothstep(59.,62.,r))*smoothstep(-0.94,-0.13,band+0.8-y*3.);
+            let dust = abs(y-0.51-0.032*sin(x*12.-t*0.64)-b*0.038);
+            let drift = 0.5+0.5*sin(x*14.-t*1.2+5.*sin(y*19.-t));
+            fx += vec3f(1.,0.65,0.24)*sky*(disc*0.43+(0.25+0.12*down)/(1.+r*r*0.000044));
+            fx += vec3f(1.,0.56,0.15)*(1.-smoothstep(0.,0.23,dust))*(0.08+drift*0.24);
+        }
+        case 4u: {
+            // Four-on-the-floor. Trapezoid lights chase down the ceiling
+            // and a pair of welding fans open out from the assembly arms.
+            let d = abs(x-0.5);
+            let lane = (0.49-y)/(0.055+d);
+            let roof = 1.-smoothstep(0.15,0.45,y);
+            let runs = fract((y+0.83*d)*5.+bar);
+            let chasing = (1.-smoothstep(0.,0.085,abs(runs-0.5)))*roof;
+            let weld = abs(lane-0.95-0.72*cos(beat*2.+sections.z));
+            let beams = (1.-smoothstep(0.,0.065+0.10*sections.x,weld))*min(1.,d*8.);
+            fx += vec3f(0.06,0.79,1.)*(beams*0.43+chasing*0.45);
+            fx += vec3f(1.,0.12,0.49)*light*light*(0.08+0.3*kick+0.2*sections.y);
+        }
+        case 5u: {
+            // The fifth beat hands the pour back to the left volcano.
+            let lava = smoothstep(0.52,0.88,paint.r)*smoothstep(0.08,0.68,paint.g);
+            let flow = 0.5+0.5*sin(103.*y-8.*t+sin(x*107.));
+            let stack = select(0.128,0.894,x>0.5);
+            let eruption = fract(bar+select(0.,0.6,x>0.5));
+            let h = 0.29-y;
+            let plume = abs(x-stack-h*(0.29+0.12*b))*(1.6+eruption);
+            let hot = 1.-smoothstep(0.,0.07+max(0.,h)*0.44,plume);
+            fx += vec3f(1.,0.36,0.05)*hot*max(0.,1.-abs(h-eruption*0.29)*6.)*(1.-eruption)*0.65;
+            fx += vec3f(1.,0.54,0.16)*lava*(0.15+0.42*flow+0.26*down);
+        }
         case 6u: {
-            // Aurora over the glacier. Falling snow is drawn below.
-            accent = vec3f(0.25,1.,0.84);
-            let curtain = ribbon((y-wave+0.13)*720.,145.);
-            fx += mix(accent,vec3f(0.56,0.34,1.),0.5+0.5*b*0.7)*curtain*(0.38+0.18*sin(x*175.+a*8.));
+            // Curtains bend above the palace and mirror across the lake.
+            let h = select(y,1.21-y,sea);
+            let fold = 0.155+0.072*a+0.046*sin(13.*x+beat*2.+sections.z);
+            let base = h - fold;
+            let filaments = 0.66+0.23*sin(x*175.+a*8.)+0.11*sin(311.*x+beat*3.);
+            let ice = mix(vec3f(0.09,1.,0.74),vec3f(0.52,0.21,1.),0.5+0.38*b);
+            let veil = (1.-smoothstep(-0.02,0.045,base))*smoothstep(-0.21,0.,base);
+            fx += ice*filaments*(0.49*veil+0.38*ribbon(base*720.,48.))*select(1.,0.44,sea);
+            fx += vec3f(0.34,0.88,1.)*pow(max(0.,cos(49.*y-4.*beat)),14.)*light*light*0.35;
         }
         case 7u: {
-            accent = vec3f(0.68,1.,0.21);
-            let mist = abs(y-0.71-0.10*b-0.07*sin(t*0.8+16.*x));
-            fx += accent*(1.-smoothstep(0.,0.23,mist))*0.25;
-            fx += accent*max(0.,paint.g-paint.r)*(0.5+0.5*cos(26.*y+t*2.))*0.66;
+            // Two stacks vent alternately over waves of fluorescent runoff.
+            let h = max(0.,0.24-y);
+            let shaft = abs(abs(x-0.5+0.32*h*sin(20.*y+t))-0.138);
+            let gas = (1.-smoothstep(0.,0.025+0.56*h,shaft))*smoothstep(0.,0.08,h);
+            let breath = 0.5+0.5*sin(y*32.+beat*4.+select(0.,3.14159,x>0.5));
+            let mist = abs(y-0.62-0.06*b-0.035*sin(t*0.8+16.*x));
+            // A filament bridges the two inner stacks. The ends stay on
+            // the electrodes as the bow changes with the bass.
+            let span = clamp((x-0.43)/0.14,0.,1.);
+            let arch = 4.*span*(1.-span);
+            let current = 0.24+arch*(0.12+0.064*b+0.03*sin(70.*x+beat*8.)+0.011*sin(237.*x-t*4.));
+            let arc = ribbon((y-current)*720.,63.)*min(1.,arch*8.);
+            fx += vec3f(0.38,1.,0.81)*arc*(0.32+0.43*down+0.22*energy);
+            let green = max(0.,paint.g-paint.r);
+            fx += vec3f(0.49,1.,0.08)*(gas*(0.12+breath*0.39)+green*(0.18+0.5*breath));
+            fx += vec3f(0.06,0.72,0.57)*(1.-smoothstep(0.,0.12,mist))*0.36;
         }
         case 8u: {
-            // Raking glints travel across the chrome spires.
-            accent = vec3f(0.94,0.48,0.86);
+            // Sunrise follows the curved limb of the planet. The rising
+            // light moves from the hangar towards the launch tower.
+            let limb = y-0.32-(x-0.5)*(x-0.5)*0.40;
+            let sun = vec2f((x-0.31-0.16*sin(beat+sections.y))*1.78,limb);
+            let halo = 1./(1.+dot(sun,sun)*160.);
+            let flare = ribbon(limb*720.,72.)*(0.22+0.52*halo);
+            fx += vec3f(1.,0.47,0.32)*(flare+halo*(0.52+0.24*down));
             let glint = pow(max(0.,cos(13.*x-3.*y-beat*2.)),24.);
-            fx += vec3f(0.67,0.83,1.)*glint*light*light*0.61;
+            fx += vec3f(0.46,0.83,1.)*glint*light*light*0.58;
+        }
+        case 9u: {
+            // Tilt the disk with the painted debris. Two arcs pass behind
+            // the dark center and sweep the far edge at different speeds.
+            let q = (uv-vec2f(0.50,0.478))*vec2f(1.78,1.);
+            let plane = vec2f(q.x, (q.y+0.16*q.x)*4.45);
+            let r = length(plane);
+            let dir = plane/max(r,0.001);
+            let spin = dot(dir,vec2f(cos(beat*2.),sin(beat*2.)));
+            let disk = ribbon((r-0.43-0.09*spin)*720.,117.);
+            let ring = length(q);
+            let gate = smoothstep(0.117,0.147,ring);
+            fx += vec3f(1.,0.54,0.12)*disk*(0.12+0.49*spin*spin)*gate;
+            let orbit = q/max(0.001,ring);
+            let twist = beat*2. + ring*12.;
+            let arm = dot(orbit,vec2f(sin(twist),cos(twist)));
+            let spiral = pow(arm*arm,5.)*(1.-smoothstep(0.18,0.56,ring))*gate;
+            fx += vec3f(0.52,0.25,1.)*spiral*(0.4+0.23*energy);
+            fx += vec3f(0.66,0.21,1.)*ribbon((ring-0.14-0.31*bar)*720.,93.)*(1.-bar)*0.63;
         }
         default: {
-            // Two arcs of light orbit the gravity well at different rates.
-            accent = vec3f(0.73,0.29,1.);
-            let q = uv-vec2f(0.50,0.48);
-            let z = vec2f(q.x*1.78,q.y+0.29*q.x);
-            let dir = z / max(length(z),0.001);
-            let core = length(z*vec2f(1.,3.4));
-            let arc = dot(dir,vec2f(sin(beat*2.),cos(beat*2.)));
-            fx += vec3f(1.,0.58,0.18)*ribbon((core-0.4)*170.,27.)*arc*arc*0.65;
-            fx += accent*ribbon((length(z)-0.31-0.04*a)*630.,40.)*max(0.,-arc)*0.63;
+            // Compactor Core. Teeth heat from the inside out, with
+            // counter-rotating sectors around the molten hub.
+            let q = (uv-vec2f(0.50,0.59))*vec2f(1.78,1.);
+            let radius = length(q);
+            let dir = q/max(0.001,radius);
+            let theta = dot(dir,vec2f(cos(beat),sin(beat)));
+            let jaws = 2.*theta*theta-1.;
+            let teeth = smoothstep(0.10,0.45,paint.g)*smoothstep(0.38,0.73,paint.r);
+            let shock = ribbon((radius-0.08-0.52*bar)*720.,122.)*(1.-bar);
+            let spoke = max(0.,2.*jaws*jaws-1.);
+            let corona = pow(spoke,4.)*smoothstep(0.1,0.18,radius)*(1.-smoothstep(0.32,0.59,radius));
+            fx += vec3f(1.,0.24,0.03)*corona*(0.15+0.42*light+0.14*energy);
+            let chase = 0.5+0.5*cos(26.4*radius+bar*6.283185);
+            fx += vec3f(1.,0.42,0.09)*light*pow(chase,3.)*0.63;
+            fx += vec3f(1.,0.16,0.04)*(0.32+0.36*down+0.18*sections.y)/(1.+radius*radius*21.);
+            fx += vec3f(1.,0.49,0.06)*(teeth*(0.13+0.48*jaws*jaws)+shock*0.47);
         }
     }
     // New sections shift the atmosphere without lifting the dark floor.
@@ -244,8 +313,80 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
     let grade = wash + vec3f(max(0.,1.-dot(sections,vec3f(1.))));
     let shade = 0.57 + 0.08*energy - 0.13*smoothstep(0.35,0.91,y);
     let ground = vec3f(0.021,0.025,0.076) + paint*grade*shade;
-    fx += accent * ridge*0.32;
+    // Give the sky room to move but keep silhouettes behind the pile dim.
+    fx *= 1.-0.56*smoothstep(0.42,0.92,y)*smoothstep(0.48,0.78,x);
     return min(vec3f(0.79),ground+fx*glow*motion);
+}
+
+// Sample wear in the plate's own coordinates so chips stay on the press
+// throughout its stroke. The grain is independent of simulation randomness.
+fn grain(q: vec2f) -> f32 {
+    let a = fract(vec3f(q.xyx) * vec3f(0.1031,0.1030,0.0973));
+    let b = a + dot(a, a.yzx + 33.33);
+    return fract((b.x+b.y)*b.z);
+}
+
+fn rail(p: vec2f, size: vec2f, side: f32, signal: vec3f, drive: vec2f) -> vec3f {
+    let press = side < 0.5;
+    let pos = floor(p) + 0.5;
+    let u = pos.x/size.x;
+    let x = select(u, 1.-u, side==2.);
+    let y = pos.y;
+    let seed = pos + vec2f(157.*side,81.*side);
+    let grit = grain(seed);
+    let scuff = grain(floor(seed/vec2f(2.,4.)));
+    let nick = grain(floor((seed + vec2f(0., 0.27*pos.x))/vec2f(6.,2.)));
+    let depth = min(pos.x, size.x-pos.x);
+    let black = vec3f(0.045,0.045,0.102);
+    let iron = vec3f(0.26,0.235,0.30);
+    let steel = vec3f(0.58,0.53,0.54);
+    let t = y/size.y;
+    let z = select(t,1.-t,side==2.);
+    let wear = scuff*0.46 + grit*0.26 + nick*0.28;
+    var c = iron * (0.43+0.58*wear);
+    let rail_width = select(1.5,3.5,press);
+    // Inset enamel panels of unequal lengths, separated by couplers.
+    let middle = z > 0.35 && z < 0.68;
+    let slant = select(0.84,0.66,press) * select(1.,-1.,side==2.);
+    let spacing = select(17.,25.,press);
+    let d = fract((y + slant*pos.x + select(0.,10.,z>0.63) + side*5.) / spacing);
+    let stripe = d < select(0.48,0.38,z>0.7);
+    let panel = z<0.245 || (z>0.315 && z<0.404) || (z>0.66 && z<0.92);
+    if panel && stripe {
+        let paint = mix(vec3f(0.73,0.34,0.098),vec3f(1.,0.745,0.265),(1.-smoothstep(0.,0.36,d)));
+        c = mix(iron,paint,smoothstep(0.24,0.36,wear));
+        if d < 0.05 && wear>0.47 { c = vec3f(1.,0.855,0.43); }
+    }
+    if !panel {
+        let ribs = fract((y + side*4.) / select(5.,7.,press));
+        c = select(black,iron*0.84,ribs < 0.36);
+        if middle && abs(x-0.5)<0.31 {
+            // Recessed bargraph. Adjacent cells light successively, never
+            // shifting the collision edge or covering the readouts.
+            let slot = floor((z-0.41)*38.);
+            let notch = fract((z-0.41)*38.);
+            let peak = 1. - abs(2.*fract(drive.x+side*0.11)-1.);
+            let lit = smoothstep(slot-1.,slot+1.,drive.y*(3.+9.*peak));
+            c = black;
+            if notch > 0.21 && notch < 0.83 && abs(x-0.5)<0.22 {
+                c += signal*(0.21+lit*0.72);
+            }
+        }
+    }
+    if depth < rail_width { c = select(iron*0.71,steel*0.78,x<0.5); }
+    if depth < 1. { c = black; }
+    let seam = min(min(abs(z-0.27),abs(z-0.415)),min(abs(z-0.63),abs(z-0.951))) * size.y;
+    if seam < select(4.,7.,press) {
+        let r = max(abs(pos.x-size.x*0.5),seam);
+        c = select(iron, black, seam > select(3.,5.,press));
+        if r < select(2.8,4.6,press) { c = black; }
+        if r < select(1.7,2.8,press) { c = select(steel,iron,r<1.); }
+    }
+    if wear>0.83 { c = steel; }
+    if nick<0.09 && grit<0.45 { c *= 0.38; }
+    let glint = max(0.,1.-abs(fract(z+drive.x+side*0.17)-0.5)*10.);
+    c += drive.y*glint*glint*select(vec3f(0.13,0.12,0.13),signal*0.44,depth<rail_width);
+    return c * (0.86+0.17*grit);
 }
 
 @fragment
@@ -266,7 +407,7 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             if bay<=1u {
                 c = dusk(sky, v.style.w, level, weights);
             } else {
-                c = location(bay, sky, bitcast<f32>(v.glyph.y),v.style.w,level,weights);
+                c = location(bay, sky, bitcast<f32>(v.glyph.y),v.style.w,level,weights,v.ink.b);
             }
         }
         case 2: {
@@ -316,6 +457,9 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             }
             c = tile.rgb;
             a *= tile.a;
+        }
+        case 12: {
+            c = rail(p+half,half*2.,v.style.w,c,bitcast<vec2f>(v.glyph));
         }
         case 6: {
             let edge = abs(p) - half + 2.0;

@@ -171,17 +171,17 @@ pub const TOPICS: &[Topic] = &[
     Topic {
         id: "mat-cryo",
         chapter: 2,
-        tier: 4,
+        tier: crate::progression::HAZARD_TIERS[5],
         name: "Cryo",
-        summary: "Frozen shipments arrive. Press one cold and it shatters.",
+        summary: "Choose Cryo Contract after bay 1 of Tier 3. Press a frozen cell and it shatters.",
         body: "Ice arrives unstruck, the row will not sell until something hits it hard, and its own landing never counts. Cryo costs a second shipment - or one Thaw Lance charge, which takes the cube the press is about to reach. Pressed cold, it shatters the row.",
     },
     Topic {
         id: "mat-rebar",
         chapter: 2,
-        tier: 5,
+        tier: crate::progression::HAZARD_TIERS[6],
         name: "Rebar",
-        summary: "Bar stock resists the press. Split it with a Bond Breaker.",
+        summary: "Choose Rebar Contract after bay 1 of Tier 1. These shipments resist the press.",
         body: "Aim the whole object flat. Rebar resists impact and slows the press while it stands in the way. A Bond Breaker splits the bars and frees the press.",
     },
     Topic {
@@ -267,10 +267,10 @@ pub const TOPICS: &[Topic] = &[
     Topic {
         id: "materials-axis",
         chapter: 3,
-        tier: 4,
+        tier: 1,
         name: "Material axes",
-        summary: "Six of the axes put a MATERIAL on the belt instead of raising a number.",
-        body: "From tier 4 the draft deals content, a notch ships 7% of a material instead of raising a number, up to 32% stacked. The belt caps at one in 3 - every material is followed by 2 plain ones - so notches past that decide which, not how many. An ordinary hand deals at most one material. The bay before each refit deals materials only.",
+        summary: "Pick a material hazard to add special shipments for the rest of the Deep Run.",
+        body: "The first choice after bay 1 includes rebar in Tier 1 and cryo in Tier 3. Slag opens at Tier 6, volatile at 7, tar at 8 and magnetic at 9. The first pick adds 7% to the belt. Further picks raise that share up to 32%. Two plain shipments follow each special one. From Tier 4, both cards after bays 2, 5 and 8 are materials.",
     },
     Topic {
         id: "final",

@@ -133,6 +133,8 @@ pub struct Scene {
 }
 #[derive(Default, Clone, Copy)]
 pub struct Beat {
+    /// Fraction of the current musical bar, including the Foundry's 5/4.
+    pub bar: f32,
     pub phase: f32,
     pub energy: f32,
     pub weights: [f32; 3],

@@ -79,8 +79,8 @@ pub const HAZARD_DETAIL: [&str; 11] = [
     "Cut the clock in every remaining bay, down to 45 seconds.",
     "Raise the wind cap and gust strength.",
     "Speed up the press 8% and lose one open column.",
-    "Thaw cryo with a hard impact or Thaw Lance. A cold cell shatters under pressure.",
-    "Rebar resists impact and the press. Bond Breaker splits it.",
+    "Adds cryo to the belt. Strike frozen cells with another shipment to thaw them before the press hits.",
+    "Adds rebar to the belt. It stays whole under pressure. Aim flat to fill a row.",
     "Slag occupies a slot but cannot complete a row.",
     "Volatile cargo alone bears the flame. A hard landing takes nearby cells and costs funds.",
     "Tar welds to nearby cargo. Bond Breaker leaves the welds intact.",
@@ -171,27 +171,37 @@ pub fn apply_upgrades(l: &mut Level, rig: [u8; 10]) {
     }
 }
 
-pub fn hazard_offers(seed: u32, mark: u8, cleared: u8, notches: [u8; 11]) -> [usize; 2] {
-    // The retired quota axis still applies to saved runs but is never dealt.
-    let last = (usize::from(mark) + 1).clamp(2, 10);
-    let forced = last >= 5 && matches!(cleared, 2 | 5 | 8);
-    let mut pool: Vec<_> = ((if forced { 5 } else { 1 })..=last).collect();
+// Keep stable hazard IDs for profiles, the HUD and the sandbox. The new
+// unlock order is not a prefix of HAZARDS. Zero is the retired quota axis.
+pub const HAZARD_TIERS: [u8; 11] = [0, 1, 1, 2, 3, 3, 1, 6, 7, 8, 9];
+
+pub fn hazard_axes(tier: u8) -> impl Iterator<Item = usize> {
+    (1..HAZARDS.len()).filter(move |&id| HAZARD_TIERS[id] <= tier)
+}
+
+pub fn hazard_offers(seed: u32, mark: u8, cleared: u8) -> [usize; 2] {
+    // Preserve the early tiers' numeric alternative at every stop. From
+    // Tier 4 on, the three material hands always have at least two choices.
+    let forced = mark >= 4 && matches!(cleared, 2 | 5 | 8);
+    let mark = mark.clamp(1, 10);
+    let mut pool: Vec<_> = hazard_axes(mark).filter(|&id| !forced || id >= 5).collect();
     let salt = if forced { 0x9e3779b9 } else { 0x85ebca6b };
     let mut rng = Random(seed ^ u32::from(cleared).wrapping_mul(salt));
     for i in (1..pool.len()).rev() {
         let j = (rng.next() * (i + 1) as f64) as usize;
         pool.swap(i, j);
     }
+    // Introduce rebar and cryo as choices, with the first shuffled numeric
+    // card as the alternative. Only taking the hazard changes the belt.
+    if cleared == 1 && matches!(mark, 1 | 3) {
+        let material = if mark == 1 { 6 } else { 5 };
+        return [*pool.iter().find(|&&id| id < 5).unwrap(), material];
+    }
     let first = pool[0];
-    let second = if forced && pool.len() == 1 {
-        // A single unlocked material needs the hardest active numeric partner.
-        (1..=4).max_by_key(|&i| notches[i]).unwrap()
-    } else {
-        *pool[1..]
-            .iter()
-            .find(|&&id| forced || first < 5 || id < 5)
-            .unwrap()
-    };
+    let second = *pool[1..]
+        .iter()
+        .find(|&&id| forced || first < 5 || id < 5)
+        .unwrap();
     [first.min(second), first.max(second)]
 }
 fn price(mark: u8, notches: u8, mut next: i32) -> i32 {

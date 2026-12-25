@@ -89,4 +89,27 @@ mod tests {
         let mut belt = MaterialBelt::new(7, &cfg);
         assert!((0..100).all(|_| belt.draw() == 2));
     }
+    #[test]
+    fn first_material_draft_fills_bay_two_and_respects_spacing() {
+        use crate::progression::{level_for_run, Run};
+        for (tier, axis, material) in [(1, 6, 1), (3, 5, 3)] {
+            let mut run = Run::new(140, tier, [0; 10], 0);
+            run.bay = 2;
+            run.hazards[axis] = 1;
+            let level = level_for_run(&run);
+            let mut by_shot = [0u32; 15];
+            for seed in 0..10_000 {
+                let mut belt = MaterialBelt::new(seed, &level);
+                let first = (0..15).find(|_| belt.draw() == material).unwrap();
+                by_shot[first] += 1;
+                assert_eq!([belt.draw(), belt.draw()], [0, 0]);
+            }
+            // A 7% notch starts with a 7% chance on the first draw. Credit
+            // builds until the first shipment and can never wait past 15.
+            assert_eq!(
+                by_shot,
+                [671, 1312, 1710, 1753, 1608, 1230, 850, 479, 242, 106, 27, 12, 0, 0, 0]
+            );
+        }
+    }
 }

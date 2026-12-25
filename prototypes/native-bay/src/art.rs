@@ -151,6 +151,7 @@ fn follow_music(previous: Beat, target: Beat, dt: f32) -> Beat {
     let delta = target.phase - previous.phase;
     let arc = delta - TAU * (delta / TAU).round();
     Beat {
+        bar: if dt > 0. { target.bar } else { previous.bar },
         phase: (previous.phase + arc * blend).rem_euclid(TAU),
         energy: previous.energy + (target.energy - previous.energy) * blend,
         weights: std::array::from_fn(|i| {
@@ -312,7 +313,12 @@ impl Art {
         let [moon, eclipse, twins] = if view.fx { self.sky.weights } else { [0.; 3] };
         sky.style[1] = moon;
         sky.style[2] = eclipse;
-        sky.color = [bay as u8, (twins * 255.).round() as u8, 0, 255];
+        sky.color = [
+            bay as u8,
+            (twins * 255.).round() as u8,
+            (self.sky.bar * 255.).round() as u8,
+            255,
+        ];
         sky.glyph[1] = view.time.to_bits();
         sky.glyph[0] = if view.fx && self.sky.available {
             self.sky.energy
@@ -326,7 +332,7 @@ impl Art {
             b.traffic(bay, view.time, self.sky);
         }
         if scene.menu.is_none() || (scene.hud.is_some() && view.paused) {
-            b.rails(scene);
+            b.rails(scene, view.fx, view.beat);
             for &[x, y] in &scene.target_cells {
                 b.shape([x, y, 38., 38.], COOL, 0.).color[3] = 70;
                 b.circle(x, y, 16., 2., COOL);
@@ -359,7 +365,7 @@ impl Art {
             for &(start, event, angle) in &self.bursts {
                 b.burst(event, view.time - start, angle);
             }
-            b.plant(scene);
+            b.plant(scene, view.fx, view.beat);
             if let Some(h) = &scene.hud {
                 b.instruments(scene, h, view, &mut self.counters);
             } else {
@@ -480,7 +486,7 @@ impl Batch {
         }
     }
 
-    fn rails(&mut self, s: &Scene) {
+    fn rails(&mut self, s: &Scene, fx: bool, beat: Beat) {
         let overloaded = s.overloaded;
         // Fade distant detail across the full press travel, including the extended bay.
         self.shape([940., 420., 680., 600.], 0x090b1d, 7.);
@@ -495,14 +501,27 @@ impl Batch {
                 self.rod([x + dir * 6., 687.], [x, 693.], 2., 0x377588);
             }
         }
-        for i in 0..18 {
-            self.rect(
-                1279. - s.slots as f32 * 40.,
-                370. + i as f32 * 20.,
-                2.,
-                10.,
-                if overloaded { HOT } else { 0x5ca7b4 },
-            );
+        // One registration mark per row, always aligned with the slot
+        // boundary. Let a glint pass the marks without moving the ruler.
+        let edge = 1280. - s.slots as f32 * 40.;
+        let ink = if overloaded { HOT } else { 0x68b6c5 };
+        for row in 0..9 {
+            let y = 360. + row as f32 * 40.;
+            let z = (beat.bar + row as f32 / 9.).fract();
+            let gleam = if fx && beat.available && !overloaded {
+                (1. - z * 4.).max(0.).powi(2) * beat.energy
+            } else {
+                0.
+            };
+            let width = if row % 3 == 0 { 9. } else { 5. };
+            self.shape([edge + width * 0.5, y, width, 2.], ink, 0.)
+                .color[3] = 205;
+            self.shape([edge - 1., y + 11., 2., 22.], ink, 0.).color[3] = if overloaded {
+                255
+            } else {
+                (132. + gleam * 115.) as u8
+            };
+            self.shape([edge - 1., y + 30., 2., 4.], ink, 0.).color[3] = 198;
         }
     }
     fn piston(&mut self, plate: f32, axis: f32) {
@@ -544,6 +563,20 @@ impl Batch {
             self.rect(plate - 5., y - 1., 4., 3., GOLD);
         }
     }
+    // The rail's chipped paint lives in part coordinates. Only its recessed
+    // lamps and reflections move. The side number selects a distinct casting.
+    fn safety_rail(&mut self, rect: [f32; 4], side: f32, color: u32, fx: bool, beat: Beat) {
+        let plate = self.shape(rect, color, 12.);
+        plate.style[3] = side;
+        if fx && beat.available {
+            let pulse = (beat.phase * 16.).cos().max(0.).powi(3);
+            plate.glyph = [
+                beat.bar.to_bits(),
+                (0.15 + 0.55 * beat.energy + 0.3 * pulse).to_bits(),
+            ];
+        }
+    }
+
     fn compactor(&mut self, scene: &Scene, fx: bool, beat: Beat) {
         let press_top = if scene.press_top > 0. {
             scene.press_top
@@ -572,21 +605,16 @@ impl Batch {
         for dy in [-86., 86.] {
             self.piston(left, y + dy);
         }
-        self.rect(mid, y, press_width, height, NAVY);
-        self.rect(mid, y, press_width - 6., height - 8., STEEL);
-        self.rect(left + 4., y, 4., height - 12., IRON);
-        for i in 0..((height - 12.) / 24.) as usize {
-            let py = press_top + 20. + i as f32 * 24.;
-            self.rod([left + 4., py + 6.], [x - 5., py - 6.], 10., 0xae5d21);
-            self.rod([left + 5., py + 4.], [x - 6., py - 7.], 7., amber);
-            if i % 4 == 1 {
-                self.rect(mid, py + 11., 20., 10., STEEL);
-                self.rect(mid, py + 11., 6., 6., NAVY);
-                self.rect(mid, py + 10., 4., 2., DIM);
-            }
-        }
-        self.rect(x - 2., y, 4., height, signal);
-        self.rect(mid, press_top + 3., press_width, 6., signal);
+        self.safety_rail(
+            [mid, y, press_width, height],
+            0.,
+            signal,
+            fx && !scene.warning,
+            beat,
+        );
+        // Always show the exact collision plane and warning, even in reduced motion.
+        self.rect(x - 1.5, y, 3., height, signal);
+        self.rect(mid, press_top + 2., press_width, 4., signal);
         if fx {
             self.light(
                 [x, press_top, 76., 55.],
@@ -902,15 +930,10 @@ impl Batch {
         }
     }
 
-    fn plant(&mut self, s: &Scene) {
+    fn plant(&mut self, s: &Scene, fx: bool, beat: Beat) {
         self.casing(301., 546., 578., 340.);
-        // Matching worn safety rails on the console and the press.
-        for x in [21., 581.] {
-            for i in 0..13 {
-                let y = 409. + 24. * i as f32;
-                self.rod([x - 5., y + 4.], [x + 4., y - 4.], 6., 0x995127);
-                self.rod([x - 5., y + 2.], [x + 4., y - 6.], 4., GOLD);
-            }
+        for (side, x) in [(1., 21.), (2., 581.)] {
+            self.safety_rail([x, 550., 12., 302.], side, COOL, fx, beat);
         }
         self.casing(390., 373., 394., 44.);
         self.condensed(212., 367., 12., 14., WHITE, "POWER");
@@ -1101,12 +1124,14 @@ impl Batch {
 #[test]
 fn sky_eases_across_phase_wrap_and_stops_on_pause() {
     let prev = Beat {
+        bar: 0.95,
         phase: TAU - 0.1,
         energy: 0.,
         weights: [0.; 3],
         available: true,
     };
     let next = Beat {
+        bar: 0.05,
         phase: 0.1,
         energy: 1.,
         weights: [1., 0., 0.],
@@ -1325,4 +1350,44 @@ fn landing_opacity_rises_until_lock_and_motion_is_optional() {
         }
         assert_eq!(prior, 84);
     }
+}
+
+#[test]
+fn safety_rails_share_the_song_but_keep_their_paint_and_warning_still() {
+    let render = |fx, available, warning, bar: f32| {
+        let mut b = Batch::default();
+        let s = Scene {
+            press_x: 900.,
+            warning,
+            ..Default::default()
+        };
+        let beat = Beat {
+            bar,
+            phase: bar * TAU / 4.,
+            energy: 0.6,
+            available,
+            ..Default::default()
+        };
+        b.compactor(&s, fx, beat);
+        b.plant(&s, fx, beat);
+        b.0.into_iter()
+            .filter(|s| s.style[0] == 12.)
+            .collect::<Vec<_>>()
+    };
+    let rails = render(true, true, false, 0.1);
+    let shifted = render(true, true, false, 0.6);
+    assert_eq!(rails.len(), 3);
+    for (i, (a, b)) in rails.iter().zip(shifted).enumerate() {
+        assert_eq!(a.style[3], i as f32);
+        assert_eq!((a.rect, a.color, a.style), (b.rect, b.color, b.style));
+        assert_ne!(a.glyph, b.glyph);
+    }
+    for (fx, available) in [(false, true), (true, false)] {
+        assert!(render(fx, available, false, 0.3)
+            .iter()
+            .all(|s| s.glyph == [0; 2]));
+    }
+    let warning = render(true, true, true, 0.3);
+    assert_eq!(warning[0].glyph, [0; 2]);
+    assert_eq!(warning[0].color[0], 255);
 }
