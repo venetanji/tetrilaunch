@@ -133,10 +133,17 @@ pub fn offsets(color: u8, rotation: u8) -> [[f32; 2]; 4] {
     })
 }
 
+const TOPOUT_Y: f32 = 96.;
+const AT_REST_SQ: f32 = 150. * 150.;
+
+fn wind_eligible(velocity: Vector<f32>) -> bool {
+    velocity.norm_squared() >= 180. * 180.
+}
+
 // Pixels, seconds. Apply the same gravity + drag recurrence to launched
 // bodies and preview. Rapier integrates the resulting velocity and contacts.
 fn flight_velocity(v: Vector<f32>, wind: f32, airborne_only: bool) -> Vector<f32> {
-    let wind = if airborne_only && v.norm_squared() < 180. * 180. {
+    let wind = if airborne_only && !wind_eligible(v) {
         0.
     } else {
         wind
@@ -1085,7 +1092,7 @@ impl Sim {
         // step. The resulting velocity enters the next drag update.
         if self.live.is_some() && self.elapsed.is_multiple_of(2) && wind != 0. {
             for (_, b) in self.bodies.iter_mut() {
-                if b.is_dynamic() && b.linvel().norm_squared() >= 180. * 180. {
+                if b.is_dynamic() && wind_eligible(*b.linvel()) {
                     b.set_linvel(*b.linvel() + vector![wind / 60., 0.], false);
                 }
             }
@@ -1200,7 +1207,7 @@ impl Sim {
         // game.ts isAtRest compares against 2.5 px per 60 Hz frame.
         self.bodies
             .iter()
-            .all(|(_, b)| !b.is_dynamic() || b.linvel().norm_squared() < 150. * 150.)
+            .all(|(_, b)| !b.is_dynamic() || b.linvel().norm_squared() < AT_REST_SQ)
     }
 
     fn campaign_finished(&mut self, events: &mut Vec<Event>) -> bool {
@@ -1221,8 +1228,8 @@ impl Sim {
         if self.live.is_some()
             && self.bodies.iter().any(|(h, b)| {
                 self.has_cargo(h)
-                    && b.translation().y < 96.
-                    && b.linvel().norm_squared() < 150. * 150.
+                    && b.translation().y < TOPOUT_Y
+                    && b.linvel().norm_squared() < AT_REST_SQ
             })
         {
             return true;

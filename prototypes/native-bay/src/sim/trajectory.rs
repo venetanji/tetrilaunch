@@ -19,6 +19,7 @@ struct Travel {
     velocity: Vector<f32>,
     drag: f32,
     distance: f32,
+    highest_at_rest: f32,
 }
 impl Travel {
     fn new(s: &Sim) -> Self {
@@ -31,9 +32,10 @@ impl Travel {
             velocity: Vector::zeros(),
             drag: 1.,
             distance: 0.,
+            highest_at_rest: f32::INFINITY,
         }
     }
-    fn advance(&mut self) {
+    fn advance(&mut self, launch: Option<Vector<f32>>) {
         self.weather.advance(self.tick);
         if self.tick.is_multiple_of(2) {
             self.drag *= 0.988;
@@ -43,8 +45,16 @@ impl Travel {
         self.bias += self.velocity * 0.5;
         self.distance += self.drag * 0.5;
         self.tick += 1;
-        if self.tick.is_multiple_of(2) {
+        if self.tick.is_multiple_of(2)
+            && launch.is_none_or(|v| wind_eligible((self.velocity + v * self.drag) * 60.))
+        {
             self.velocity.x += self.weather.current as f32 * self.assist;
+        }
+        if let Some(v) = launch {
+            if ((self.velocity + v * self.drag) * 60.).norm_squared() < AT_REST_SQ {
+                let y = PIVOT[1] + self.bias.y + v.y * (self.distance + BARREL / v.norm());
+                self.highest_at_rest = self.highest_at_rest.min(y);
+            }
         }
     }
     fn interpolate(&self, next: Self, t: f32) -> Self {
@@ -53,6 +63,17 @@ impl Travel {
         sample.distance += (next.distance - self.distance) * t;
         sample
     }
+    // Once a candidate exists, replay its wind decisions. An almost
+    // stationary load at the apex can miss several frames of gusts.
+    fn sample(mut self, step: f32, launch: Option<Vector<f32>>) -> Self {
+        for _ in 0..step.floor() as usize {
+            self.advance(launch);
+        }
+        let mut next = self;
+        next.advance(launch);
+        self.interpolate(next, step.fract())
+    }
+
     fn solve(self, target: Vector<f32>, scale: f32, step: f32) -> Shot {
         let d = target - self.bias;
         let angle = d.y.atan2(d.x).clamp(-FRAC_PI_3, FRAC_PI_3);
@@ -101,6 +122,76 @@ impl Sim {
             y.min(720. - shape.radius.y)
         ] - shape.offset
             - vector![PIVOT[0], PIVOT[1]];
+        let scale = self.speed();
+        let mut pick = self.solve_cursor(target, loft, None);
+        if self.weather.max > 0. {
+            // A slow corner above the ceiling ends a run even in free flight.
+            // Use a lower lob only when it still reaches the selected point.
+            let top_cell = shape.offset.y - shape.radius.y + CELL / 2.;
+            let (preferred, highest) = self.correct_wind(target, loft, pick);
+            pick = preferred;
+            if !self.armed && highest + top_cell < TOPOUT_Y {
+                for i in 1..=5 {
+                    let lower = (loft - i as f32 * 0.2).max(0.);
+                    let (candidate, highest) =
+                        self.correct_wind(target, lower, self.solve_cursor(target, lower, None));
+                    if candidate.miss < 0.01 && highest + top_cell >= TOPOUT_Y {
+                        pick = candidate;
+                        break;
+                    }
+                    if lower == 0. {
+                        break;
+                    }
+                }
+            }
+        }
+        self.angle = pick.angle;
+        self.power = ((pick.speed / scale - 9.) / 19.).clamp(0., 1.);
+        self.aim_steps = Some(pick.step);
+    }
+
+    fn correct_wind(&self, target: Vector<f32>, loft: f32, mut shot: Shot) -> (Shot, f32) {
+        let mut highest = f32::INFINITY;
+        let mut best = shot;
+        best.miss = f32::INFINITY;
+        // The first pass assumes wind is always active. Check the chosen
+        // launch against the same speed threshold used by moving bodies,
+        // then fit again with the inactive wind steps removed.
+        const FITS: usize = 4;
+        const NEIGHBOURS: usize = 8;
+        let mut anchor = shot.step;
+        for pass in 0..=FITS * (1 + NEIGHBOURS) {
+            let dir = vector![shot.angle.cos(), shot.angle.sin()];
+            let launch = Some(dir * shot.speed);
+            let actual = Travel::new(self).sample(shot.step, launch);
+            let miss = (actual.bias + dir * (BARREL + actual.distance * shot.speed) - target)
+                .norm_squared();
+            if miss < best.miss {
+                best = Shot { miss, ..shot };
+                highest = actual.highest_at_rest;
+            }
+            if best.miss < 0.0004 {
+                break;
+            }
+            if pass < FITS {
+                if (miss - shot.miss).abs() < 0.0001 {
+                    break;
+                }
+                shot = self.solve_cursor(target, loft, launch);
+                anchor = best.step;
+            } else {
+                // Near the cutoff, successive fits can alternate between
+                // two gust histories. Try adjacent arrival times instead.
+                let step = (anchor - (pass / FITS) as f32 * 0.5).max(1.);
+                shot = Travel::new(self)
+                    .sample(step, launch)
+                    .solve(target, self.speed(), step);
+            }
+        }
+        (best, highest)
+    }
+
+    fn solve_cursor(&self, target: Vector<f32>, loft: f32, launch: Option<Vector<f32>>) -> Shot {
         let mut flight = Travel::new(self);
         let scale = self.speed();
         let mut closest = Shot {
@@ -113,7 +204,7 @@ impl Sim {
         let mut lob = closest;
         let mut last = flight;
         for tick in 1..=280 {
-            flight.advance();
+            flight.advance(launch);
             let shot = flight.solve(target, scale, tick as f32);
             if shot.miss < closest.miss {
                 closest = shot;
@@ -126,13 +217,13 @@ impl Sim {
                 last = flight;
             }
         }
-        let pick = if lob.step == 0. {
+        if lob.step == 0. {
             closest
         } else {
             // Find the final reachable point within the last half step. A
             // whole-step cutoff makes the barrel jump when crossing a slot.
             let mut next = last;
-            next.advance();
+            next.advance(launch);
             let (mut lo, mut hi) = (0., 1.);
             for _ in 0..10 {
                 let t = (lo + hi) * 0.5;
@@ -148,24 +239,15 @@ impl Sim {
                 }
             }
             let tick = drive.step + loft.clamp(0., 1.) * (lob.step + lo - drive.step);
-            let mut at = Travel::new(self);
-            for _ in 0..tick.floor() as usize {
-                at.advance();
-            }
-            let mut after = at;
-            after.advance();
-            let shot = at
-                .interpolate(after, tick.fract())
+            let shot = Travel::new(self)
+                .sample(tick, launch)
                 .solve(target, scale, tick);
             if shot.miss < 0.01 {
                 shot
             } else {
                 drive
             }
-        };
-        self.angle = pick.angle;
-        self.power = ((pick.speed / scale - 9.) / 19.).clamp(0., 1.);
-        self.aim_steps = Some(pick.step);
+        }
     }
 
     pub(super) fn live_guide(&self) -> Vec<[f32; 2]> {
@@ -201,7 +283,7 @@ impl Sim {
             if stop {
                 break;
             }
-            if !elapsed.is_multiple_of(2) && v.norm_squared() >= 180. * 180. {
+            if !elapsed.is_multiple_of(2) && wind_eligible(v) {
                 v.x += weather.current as f32 * 60. * self.wind_factor();
             }
         }

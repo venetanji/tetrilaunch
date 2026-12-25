@@ -478,3 +478,71 @@ fn guide_tracks_actual_free_flight_on_both_physics_phases() {
         }
     }
 }
+
+#[test]
+fn head_gale_aim_respects_the_low_speed_cutoff_at_the_apex() {
+    let mut s = bay(|l| {
+        l.piece_sequence = Some(vec![1]);
+        l.wind_max = 0.30;
+        l.wind_gust = 0.;
+        l.wind_lock = Some(-1.);
+        l.wind_assist = 0.;
+    });
+    s.aim_cursor(280., 300., 1.);
+    let [x, y] = *s.scene().guide.last().unwrap();
+    assert!((x - 280.).hypot(y - 300.) < 0.1, "{x},{y}");
+    // Compare against the actual four bodies across the sub-frame when
+    // the guide ends. A preview and solver sharing the same bug cannot pass.
+    let end = s.aim_steps.unwrap();
+    s.fire().unwrap();
+    // Stranded cargo blinks as it crosses the left side of the press.
+    // Read the rigid bodies directly even on an invisible frame.
+    let center = |s: &Sim| {
+        s.in_flight[0]
+            .iter()
+            .map(|&h| *s.bodies[h].translation())
+            .sum::<Vector<f32>>()
+            / 4.
+    };
+    let mut slow = false;
+    for _ in 0..end.floor() as usize {
+        s.step();
+        assert!(!s.finished(), "top out at the apex");
+        slow |= !wind_eligible(*s.bodies[s.in_flight[0][0]].linvel());
+    }
+    assert!(slow);
+    let before = center(&s);
+    s.step();
+    let p = before + (center(&s) - before) * end.fract();
+    assert!((p - vector![280., 300.]).norm() < 0.15, "{p:?}");
+}
+
+#[test]
+fn close_lobs_stay_centred_across_headwind_cutoffs() {
+    for wind in [0.08, 0.15, 0.2, 0.25, 0.3] {
+        let mut s = bay(|l| {
+            l.piece_sequence = Some(vec![1]);
+            l.wind_max = wind;
+            l.wind_gust = 0.;
+            l.wind_lock = Some(-1.);
+            l.wind_assist = 0.;
+        });
+        // These targets remain reachable even at the strongest headwind.
+        for phase in 0..2 {
+            for x in (280..=660).step_by(20) {
+                for y in (100..=660).step_by(40) {
+                    for loft in [0., 0.5, 1.] {
+                        let (x, y) = (x as f32, y as f32);
+                        s.aim_cursor(x, y, loft);
+                        let [u, v] = *s.scene().guide.last().unwrap();
+                        assert!(
+                            (u - x).hypot(v - y) < 0.1,
+                            "{x},{y} phase {phase} wind {wind} loft {loft} reached {u},{v}"
+                        );
+                    }
+                }
+            }
+            s.step();
+        }
+    }
+}
