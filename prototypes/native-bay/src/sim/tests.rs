@@ -1,0 +1,410 @@
+use super::*;
+
+fn bay(f: impl FnOnce(&mut Level)) -> Sim {
+    let mut bay = Bay {
+        seed: 140,
+        ..Default::default()
+    };
+    f(&mut bay.level);
+    Sim::for_bay(&bay)
+}
+
+#[test]
+fn shape_preview_survives_demolition_and_matches_the_physical_shot() {
+    for shape in 0..7 {
+        for size in [2, 4, 5] {
+            let mut s = bay(|l| {
+                l.piece_queue = Some(vec![shape, 4]);
+                l.hide_next_preview = true;
+                l.piece_size = size;
+                l.bomb_charges = 1;
+            });
+            s.rotate();
+            let before = s.scene();
+            assert_eq!(before.queue[0], 254);
+            assert!(before.preview_cells.is_empty());
+            s.toggle_bomb().unwrap();
+            assert_eq!(s.scene().queue[0], shape);
+            s.fire().unwrap();
+            assert_eq!(s.scene().next, shape);
+            assert_eq!(s.scene().bombs.len(), 1);
+            s.since_shot = u32::MAX;
+            let (p, _) = s.launch();
+            s.fire().unwrap();
+            let shot = s.scene();
+            assert_eq!(shot.queue[0], 255);
+            assert_eq!(shot.blocks.len(), size as usize);
+            for block in shot.blocks {
+                assert!(before.loaded_cells.iter().any(|[x, y]| {
+                    (block.x - p.x - x * CELL).abs() < 0.001
+                        && (block.y - p.y - y * CELL).abs() < 0.001
+                }));
+                if size == 4 {
+                    assert!(matches!(block.item, Item::Cargo { intact: true, .. }));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn press_breaks_only_incident_bonds_in_both_directions_and_bond_breaker_ignores_speed() {
+    for material in [0, REBAR] {
+        let mut s = bay(|l| {
+            l.piece_sequence = Some(vec![0]);
+            l.bond_breaker_charges = 1;
+        });
+        s.finish = material;
+        s.fire().unwrap();
+        let mut fx = vec![];
+        assert_eq!(s.impulse.len(), 6);
+        s.tick = s.stroke() + 3;
+        for (i, h) in s.in_flight[0].into_iter().enumerate() {
+            s.bodies[h].set_translation(vector![820. + i as f32 * CELL, 520.], true);
+        }
+        s.fracture(800., &mut fx);
+        assert_eq!(fx.len(), if material == REBAR { 0 } else { 3 });
+        assert!(s.bond().is_some());
+        assert_eq!(s.impulse.len(), 0);
+        assert_eq!(s.report().charges[0], 0);
+    }
+}
+
+#[test]
+fn gold_is_persistent_and_materials_control_slot_eligibility() {
+    for finish in [0, SLAG, CRYO] {
+        let mut s = bay(|l| {
+            l.standing_wall = vec![1; 7];
+            l.standing_wall_material = GOLD;
+            l.thaw_charges = 1;
+            l.objective_lines = 1;
+            l.target_score = i32::MAX;
+            l.scrap_per_line = 3;
+            l.bomb_resupply_lines = 1;
+            l.bomb_charges = 0;
+        });
+        let h = s.spawn(vector![980., 700.], Vector::zeros(), 0);
+        s.cargo[slot(h)].finish = finish;
+        let x = 960. - s.press_width() / 2.;
+        s.bodies[s.press].set_translation(vector![x, 540.], true);
+        s.tick = 1;
+        if finish == CRYO {
+            s.thaw().unwrap();
+        }
+        s.settle(&mut vec![]);
+        if finish == SLAG {
+            assert_eq!(s.lines, 0);
+            continue;
+        }
+        assert_eq!(s.lines, 1);
+        assert_eq!(s.scrap_count(), 7);
+        assert_eq!(s.report().scrap, 3);
+        assert_eq!(s.report().charges[1], 1);
+        assert!(s.scene().objective_met);
+    }
+}
+
+#[test]
+fn rotated_tv_follows_the_shipped_arc_and_survives_an_ordinary_landing() {
+    // Measured on app Game(makeBaseLevel(0), {}, 140), O, rotateRight,
+    // aimAt(1150,675). These are actual center and speed observations.
+    for material in [0, REBAR] {
+        let mut s = bay(|l| l.piece_sequence = Some(vec![1]));
+        s.finish = material;
+        s.aim_at(1150., 675., 1.);
+        s.rotate();
+        let guide = s.scene().guide;
+        s.fire().unwrap();
+        let group = s.in_flight[0];
+        for tick in 1..=240 {
+            s.step();
+            let p = group
+                .iter()
+                .map(|&h| *s.bodies[h].translation())
+                .sum::<Vector<f32>>()
+                / 4.;
+            let speed = s.bodies[group[0]].linvel().norm() / 60.;
+            let expected = match tick {
+                2 => Some((208.96, 218.43, 27.20)),
+                20 => Some((359.81, 70.70, 20.72)),
+                60 => Some((641.74, -43.50, 12.55)),
+                120 => Some((955.42, 224.04, 18.10)),
+                _ => None,
+            };
+            if let Some((x, y, v)) = expected {
+                assert!(
+                    (p.x - x).hypot(p.y - y) < 0.2 && (speed - v).abs() < 0.05,
+                    "tick {tick}: {p:?} {speed}"
+                );
+            }
+            if tick <= 120 && tick % 6 == 0 {
+                let [x, y] = guide[tick / 6];
+                assert!((p.x - x).abs() < 0.2 && (p.y - y).abs() < CELL * 0.5);
+            }
+            if tick == 240 {
+                assert!((p.y - 680.).abs() < 5. && speed < 2.5, "{p:?}, {speed}");
+            }
+            assert_eq!(s.impulse.len(), 6, "tick {tick}");
+        }
+    }
+}
+
+#[test]
+fn first_school_shot_closes_the_trench_and_keeps_the_gold_for_the_verdict() {
+    let mut s = bay(|l| {
+        l.name = "Close the Row".into();
+        l.launch_cost = 0;
+        l.time_limit_sec = 0;
+        l.starting_funds = 0;
+        l.target_score = i32::MAX;
+        l.piece_sequence = Some(vec![0]);
+        l.standing_wall = vec![1, 1, 0, 0, 0, 0, 1, 1];
+        l.standing_wall_material = GOLD;
+        l.board_resets = true;
+        l.objective_lines = 1;
+    });
+    s.fire().unwrap();
+    for _ in 0..850 {
+        s.step();
+    }
+    assert!(s.report().won, "{:?}", s.report());
+    assert_eq!(s.scrap_count(), 4);
+    assert_eq!(s.report().lines, 1);
+    assert!(s.report().full_chain);
+}
+
+#[test]
+fn volatile_billing_honors_slag_bounty_and_incinerator_relief() {
+    let mut s = bay(|l| {
+        l.volatile_loss = 10;
+        l.incinerator_relief = 0.5;
+        l.slag_bounty = 20;
+    });
+    for (i, finish) in [VOLATILE, SLAG, 0].into_iter().enumerate() {
+        let h = s.spawn(vector![1000. + i as f32 * 40., 300.], Vector::zeros(), 2);
+        s.cargo[slot(h)].finish = finish;
+    }
+    s.blast_volatile(&[vector![1040., 300.]], &mut vec![]);
+    assert_eq!(s.scrap_count(), 0);
+    assert_eq!(s.report().funds, 170);
+    assert_eq!(s.report().incinerated, 10);
+    assert_eq!(s.report().volatile_loss, 10);
+}
+
+#[test]
+fn autoloader_obeys_held_input_and_finite_launch_count() {
+    let mut s = bay(|l| {
+        l.auto_launch_ms = 100;
+        l.cooldown_ms = 50;
+        l.launch_budget = 2;
+    });
+    s.set_auto_held(true);
+    s.step();
+    assert_eq!(s.launches, 1);
+    s.set_auto_held(false);
+    for _ in 0..90 {
+        s.step();
+    }
+    assert_eq!(s.launches, 1);
+    s.set_auto_held(true);
+    for _ in 0..90 {
+        s.step();
+    }
+    assert_eq!(s.launches, 2);
+    assert!(!s.ready());
+}
+
+#[test]
+fn glancing_press_contact_emits_one_spark_per_cut_and_protects_rebar() {
+    // Same O and rotation as the clean landing, aimed at x=1030. The
+    // original shot first touches the passing tip on reference step 72.
+    for finish in [0, REBAR] {
+        let mut s = bay(|l| l.piece_sequence = Some(vec![1]));
+        s.aim_at(1030., 675., 1.);
+        s.rotate();
+        s.finish = finish;
+        s.fire().unwrap();
+        let mut snaps = 0;
+        for i in 1..=180 {
+            for event in s.step() {
+                if let Event::Snap(x, y) = event {
+                    assert!((140..=180).contains(&i), "{i}");
+                    assert!((x - s.scene().press_x).abs() < 2. * CELL && y > 300.);
+                    snaps += 1;
+                }
+            }
+        }
+        assert_eq!(s.impulse.len() + snaps, 6);
+        if finish == REBAR {
+            assert_eq!(snaps, 0);
+        } else {
+            assert!(snaps > 0);
+        }
+        assert_eq!(s.scene().blocks.len(), 4);
+    }
+}
+
+#[test]
+fn fresh_volatile_impact_obeys_liner_and_speed() {
+    for (cells, speed, expected) in [(0, 1200., false), (0, 1400., true), (4, 1400., false)] {
+        let mut s = bay(|l| {
+            l.cushion_cells = cells;
+            l.cushion_mult = 1.4;
+        });
+        let h = s.spawn(vector![1240., 680.], vector![0., speed], 1);
+        s.cargo[slot(h)].finish = VOLATILE;
+        let mut detonated = false;
+        for _ in 0..12 {
+            detonated |= s.step().iter().any(|e| matches!(e, Event::Volatile(..)));
+        }
+        assert_eq!(detonated, expected);
+    }
+}
+
+#[test]
+fn tar_welds_survive_bond_breaker_and_never_reconnect_cargo_art() {
+    let mut s = bay(|l| l.bond_breaker_charges = 1);
+    let h = s.spawn(vector![1200., 700.], Vector::zeros(), 1);
+    s.cargo[slot(h)].finish = TAR;
+    s.spawn(vector![1240., 700.], vector![-60., 0.], 2);
+    for _ in 0..10 {
+        s.step();
+    }
+    assert_eq!(s.impulse.len(), 1);
+    assert!(s.bond().is_none());
+    assert_eq!(s.report().charges[0], 1);
+    s.fire().unwrap();
+    s.bond().unwrap();
+    assert_eq!(s.impulse.len(), 1);
+    for b in s.scene().blocks {
+        if let Item::Cargo { linked, intact, .. } = b.item {
+            assert_eq!(linked, 0);
+            assert!(!intact);
+        }
+    }
+}
+
+#[test]
+fn matching_sold_rows_count_once_per_crush_and_satisfy_a_lesson() {
+    let mut s = bay(|l| {
+        l.target_score = i32::MAX;
+        l.lesson_goal = Some(LessonGoal::AtOnce { lines: 2 });
+        l.scrap_per_line = 3;
+        l.bomb_resupply_lines = 2;
+    });
+    s.bodies[s.press].set_translation(vector![947., 540.], true);
+    s.tick = 1;
+    s.serial = 1;
+    for row in 0..2 {
+        for col in 0..8 {
+            let h = s.spawn(
+                vector![1260. - col as f32 * CELL, 700. - row as f32 * CELL],
+                Vector::zeros(),
+                0,
+            );
+            s.cargo[slot(h)].shipment = 1;
+        }
+    }
+    s.settle(&mut vec![]);
+    assert_eq!(s.report().grades, [2, 0, 0, 0]);
+    assert_eq!(s.chain, 1);
+    assert_eq!(s.report().funds, 460);
+    assert_eq!(s.report().scrap, 6);
+    assert_eq!(s.report().charges[1], 1);
+    assert!(s.objective_met());
+}
+
+#[test]
+fn weather_survey_is_raw_while_live_gusts_receive_launcher_assist() {
+    // Game(makeBaseLevel(8), {}, 140) with 25% wind assist, sampled
+    // from the original after one and 120 reference frames.
+    for (lock, average, first, last) in [
+        (None, 0.06132093, 0.04569414, 0.05716459),
+        (Some(-0.6), -0.078, -0.05879656, -0.04732611),
+    ] {
+        let mut s = bay(|l| {
+            l.id = 9;
+            l.wind_max = 0.13;
+            l.wind_gust = 0.00195;
+            l.wind_assist = 0.25;
+            l.wind_lock = lock;
+        });
+        for i in 1..=240 {
+            s.step();
+            assert!((s.wind_average() - average).abs() < 0.000001);
+            if i == 2 {
+                assert!((s.scene().wind - first).abs() < 0.000001);
+            }
+        }
+        assert!((s.scene().wind - last).abs() < 0.000001);
+    }
+}
+
+#[test]
+fn stranded_cargo_can_be_rescued_behind_the_press_until_the_blink_expires() {
+    let mut s = bay(|l| l.penalty_per_lost_piece = 7);
+    let stranded = s.spawn(vector![720., 700.], Vector::zeros(), 0);
+    let saved = s.spawn(vector![660., 700.], Vector::zeros(), 0);
+    s.step();
+    assert_eq!(s.cargo[slot(stranded)].blink, Some(1));
+    assert_eq!(s.cargo[slot(saved)].blink, Some(1));
+    s.bodies[saved].set_translation(vector![1180., 700.], true);
+    for _ in 0..168 {
+        s.step();
+    }
+    assert_eq!(s.cargo[slot(saved)].blink, None);
+    assert_eq!(s.lost, 0);
+    assert!(s
+        .step()
+        .iter()
+        .any(|e| matches!(e, Event::Sound(Cue::PieceLost))));
+    assert!(!s.bodies.contains(stranded) && s.bodies.contains(saved));
+    assert_eq!(s.report().lost, 1);
+    assert_eq!(s.report().funds, 153);
+}
+
+#[test]
+fn cold_cryo_shatters_on_the_press_without_counting_as_lost_or_a_sale() {
+    let mut s = bay(|_| {});
+    let h = s.spawn(vector![820., 700.], Vector::zeros(), 0);
+    s.cargo[slot(h)].finish = CRYO;
+    let events = s.step();
+    assert!(events.iter().any(|e| matches!(e, Event::Snap(..))));
+    assert!(!s.bodies.contains(h));
+    assert_eq!(
+        (s.report().lost, s.report().lines, s.report().funds),
+        (0, 0, 160)
+    );
+}
+
+#[test]
+fn only_volatile_loads_detonate_on_a_hard_landing() {
+    for finish in 0..=GOLD {
+        let mut s = bay(|_| {});
+        let h = s.spawn(vector![1240., 680.], vector![0., 1500.], 1);
+        s.cargo[slot(h)].finish = finish;
+        let blasts = (0..24)
+            .flat_map(|_| s.step())
+            .filter(|e| matches!(e, Event::Volatile(..) | Event::Blast(..)))
+            .count();
+        assert_eq!(blasts, usize::from(finish == VOLATILE), "finish {finish}");
+    }
+}
+
+#[test]
+fn shredder_loss_does_not_detonate_standard_cargo() {
+    let mut s = bay(|_| {});
+    let h = s.spawn(vector![450., 660.], Vector::zeros(), 1);
+    let mut events = vec![];
+    for _ in 0..120 {
+        events.extend(s.step());
+        if !s.bodies.contains(h) {
+            break;
+        }
+    }
+    assert_eq!(s.report().lost, 1);
+    assert!(events.iter().any(|e| matches!(e, Event::Snap(..))));
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e, Event::Volatile(..) | Event::Blast(..))));
+}

@@ -1,3 +1,4 @@
+use crate::campaign::{Bay, LessonGoal, Level, PileTier, Report};
 use crate::model::{Block, Cue, Event, Item, Scene, REBAR, VOLATILE};
 use crate::rules::{Bag, BayConfig, Random};
 use rapier2d::prelude::*;
@@ -143,6 +144,11 @@ fn flight_velocity(v: Vector<f32>, wind: f32, airborne_only: bool) -> Vector<f32
     advance(v + vector![wind * DT, 0.])
 }
 
+// cannon.ts stepFlight uses one acceleration and one drag update per
+// 60Hz frame. Rapier resolves the result in two 120Hz contact substeps.
+fn shot_velocity(v: Vector<f32>, wind: f32, gravity: f32) -> Vector<f32> {
+    (v + vector![wind / 60., 2200. * gravity / 60.]) * 0.988
+}
 fn advance(v: Vector<f32>) -> Vector<f32> {
     (v + vector![0., 2200. * DT]) * 0.993982
 }
@@ -184,13 +190,40 @@ struct Cargo {
     turn: u8,
     finish: u8,
     landed: Option<u32>,
+    landed_half: u32,
+    struck: bool,
+    swept: bool,
+    blink: Option<u32>,
 }
+
+const CRYO: u8 = 3;
+const SLAG: u8 = 4;
+const TAR: u8 = 5;
+const MAGNETIC: u8 = 6;
+const GOLD: u8 = 7;
+fn slot(h: RigidBodyHandle) -> usize {
+    h.into_raw_parts().0 as usize
+}
+#[path = "aim.rs"]
+mod aim;
+pub use aim::special_cells;
+#[path = "materials.rs"]
+mod materials;
+use materials::MaterialBelt;
+mod bay;
+use bay::Live;
+#[cfg(test)]
+#[path = "sim/tests.rs"]
+mod live_tests;
+mod objectives;
+mod payload;
 
 #[path = "grades.rs"]
 mod grades;
 
 #[derive(Default)]
 pub struct Sim {
+    live: Option<Live>,
     config: Option<BayConfig>,
     bag: Option<Bag>,
     weather: Weather,
@@ -245,6 +278,7 @@ struct Weather {
     average: f64,
     current: f64,
     max: f64,
+    gust: f64,
 }
 
 impl Weather {
@@ -258,6 +292,7 @@ impl Weather {
         };
         Self {
             rng,
+            gust: max * 0.015,
             max,
             average,
             current: average,
@@ -269,7 +304,7 @@ impl Weather {
         if self.max == 0. || !elapsed.is_multiple_of(2) {
             return;
         }
-        let gust = self.max * 0.015;
+        let gust = self.gust;
         self.current += (2. * self.rng.next() - 1.) * gust;
         self.current += (self.average - self.current) * (1. - (-1.0_f64 / 300.).exp());
         let cap = self.max + 16. * gust;
@@ -327,6 +362,10 @@ impl Sim {
             (1300., 60., 20., 660.),
             (640., -620., 640., 20.),
         ] {
+            // The shipped world has no ceiling. Side walls extend 600 px into the sky.
+            if self.live.is_some() && y < 0. {
+                continue;
+            }
             self.shapes.insert(
                 ColliderBuilder::cuboid(w, h)
                     .translation(vector![x, y])
@@ -334,18 +373,16 @@ impl Sim {
                     .build(),
             );
         }
-        let half_height = (720. - PRESS_TOP) * 0.5;
+        let (width, top) = (self.press_width(), self.press_top());
+        let half_height = (720. - top) * 0.5;
         self.press = self.bodies.insert(
             RigidBodyBuilder::kinematic_position_based()
-                .translation(vector![
-                    self.open() - PRESS_WIDTH * 0.5,
-                    PRESS_TOP + half_height
-                ])
+                .translation(vector![self.open() - width * 0.5, top + half_height])
                 .build(),
         );
         self.shapes.insert_with_parent(
-            ColliderBuilder::cuboid(PRESS_WIDTH * 0.5, half_height)
-                .friction(0.3)
+            ColliderBuilder::cuboid(width * 0.5, half_height)
+                .friction(if self.live.is_some() { 1. } else { 0.3 })
                 .build(),
             self.press,
             &mut self.bodies,
@@ -384,20 +421,37 @@ impl Sim {
         if let Some(cfg) = self.config {
             let span = cfg.closed - cfg.open;
             let speed = cfg.press_speed * span / (4. * CELL);
-            return 2 * (span / speed).ceil() as u32;
+            return 2 * (span / speed).ceil().max(1.) as u32;
         }
         (STROKE as f32 / (1. + 0.08 * (u8::from(self.mods[2]) + u8::from(self.mods[9])) as f32))
             .round() as u32
     }
-    fn scrap_count(&self) -> usize {
+    pub fn scrap_count(&self) -> usize {
         // The press and an airborne Demolition charge occupy no scrap slots.
-        self.bodies.len() - 1 - usize::from(self.bomb.is_some())
+        self.bodies.len()
+            - 1
+            - self
+                .live
+                .as_ref()
+                .map_or(usize::from(self.bomb.is_some()), |l| l.bombs.len())
     }
     fn fits_shipment(&self) -> bool {
-        self.scrap_count() + 4 <= LIMIT
+        self.live.is_some() || self.scrap_count() + 4 <= LIMIT
     }
     fn load(&self) -> Load {
         let count = self.scrap_count();
+        if let Some(l) = &self.live {
+            return match l
+                .level
+                .pile_tiers
+                .iter()
+                .rposition(|t| count as i32 > t.cubes as i32 + l.level.pile_allowance)
+            {
+                None => Load::Normal,
+                Some(0) => Load::Heavy,
+                Some(_) => Load::Critical,
+            };
+        }
         let limit = load_limit(self.mods[0]);
         if count > limit + 16 {
             Load::Critical
@@ -408,6 +462,10 @@ impl Sim {
         }
     }
     fn reload_ticks(&self) -> u32 {
+        if let Some(l) = &self.live {
+            let mult = self.tier(self.load()).map_or(1., |t| t.reload_mult);
+            return (l.level.cooldown_ms as f32 * mult * 120. / 1000.).ceil() as u32;
+        }
         self.load().cooldown(self.mods[3])
     }
     fn line_base(&self) -> i32 {
@@ -415,6 +473,9 @@ impl Sim {
             .map_or(100 + 15 * i32::from(self.mods[4]), |cfg| cfg.row)
     }
     fn speed(&self) -> f32 {
+        if let Some(l) = &self.live {
+            return l.level.launch_power;
+        }
         if self.mods[1] {
             1.06
         } else {
@@ -423,7 +484,7 @@ impl Sim {
     }
     fn wind(&self) -> f32 {
         if self.config.is_some() {
-            return self.weather.current as f32 * 3600.;
+            return self.weather.current as f32 * 3600. * self.wind_factor();
         }
         if self.mods[8] {
             if self.mods[1] {
@@ -434,6 +495,11 @@ impl Sim {
         } else {
             0.
         }
+    }
+    fn wind_factor(&self) -> f32 {
+        self.live
+            .as_ref()
+            .map_or(1., |l| 1. - l.level.wind_assist.clamp(0., 0.95))
     }
     pub fn busy(seed: u64) -> Self {
         let mut s = Self::empty(seed);
@@ -478,7 +544,7 @@ impl Sim {
             RigidBodyBuilder::dynamic()
                 .translation(p)
                 .linvel(v)
-                .angular_damping(2.)
+                .angular_damping(if self.live.is_some() { 0.726 } else { 2. })
                 // Low byte remains the shape for replay comparisons.
                 .user_data(u128::from(color) | (u128::from(item) << 8))
                 .build(),
@@ -488,11 +554,29 @@ impl Sim {
             self.cargo.resize(slot + 1, Cargo::default());
         }
         self.cargo[slot] = Cargo::default();
-        self.shapes.insert_with_parent(
+        let collider = if self.live.is_some() {
+            // Measured with Bodies.rectangle(40,40,{chamfer:{radius:3}}).
+            // Matter applies a 4x inertia scale to the chamfered polygon.
+            // Using the default round-cuboid inertia makes loads spin too
+            // freely and changes which corners can close a sale.
+            let scale = match self.size() {
+                2 => 0.7,
+                5 => 1.35,
+                _ => 1.,
+            };
+            ColliderBuilder::round_cuboid(17., 17., 3.)
+                .mass_properties(MassProperties::new(
+                    point![0., 0.],
+                    1.581124 * scale,
+                    1659.8997 * scale,
+                ))
+                .friction_combine_rule(CoefficientCombineRule::Min)
+                .restitution_combine_rule(CoefficientCombineRule::Max)
+        } else {
             ColliderBuilder::round_cuboid(17., 17., 2.9)
-                .friction(0.5)
-                .restitution(0.05)
-                .build(),
+        };
+        self.shapes.insert_with_parent(
+            collider.friction(0.5).restitution(0.05).build(),
             h,
             &mut self.bodies,
         );
@@ -550,7 +634,11 @@ impl Sim {
         )
     }
     pub fn toggle_bomb(&mut self) -> Option<Event> {
-        if self.over || self.bomb.is_some() || self.charges[1] == 0 {
+        if self.over
+            || self.quota_since.is_some()
+            || (self.live.is_none() && self.bomb.is_some())
+            || self.charges[1] == 0
+        {
             return None;
         }
         self.armed = !self.armed;
@@ -567,6 +655,9 @@ impl Sim {
         }
         // Release settled joints before kicking the pile. A shot still
         // crossing the sky keeps its fasteners.
+        if self.live.is_some() {
+            return self.split_payload();
+        }
         let eligible: Vec<_> = self
             .bodies
             .iter()
@@ -607,6 +698,9 @@ impl Sim {
     }
 
     fn cost(&self) -> i32 {
+        if let Some(t) = self.tier(self.load()) {
+            return (self.economy.cost as f32 * t.cost_mult).round() as i32;
+        }
         self.load()
             .price(self.economy.cost + i32::from(self.mods[6]))
     }
@@ -626,8 +720,13 @@ impl Sim {
                 &mut self.bodies,
             );
             self.bomb = Some(h);
+            if let Some(l) = &mut self.live {
+                l.bombs.push((h, self.elapsed));
+            }
             self.charges[1] -= 1;
             self.armed = false;
+        } else if self.live.is_some() {
+            self.launch_payload(p, v);
         } else {
             let points = offsets(self.next, self.rotation);
             let group = std::array::from_fn(|i| {
@@ -659,8 +758,11 @@ impl Sim {
         self.since_shot = 0;
         Some(Event::Shot)
     }
-    fn ready(&self) -> bool {
-        self.since_shot >= self.reload_ticks()
+    pub(crate) fn ready(&self) -> bool {
+        self.launches_left() != 0
+            && (self.pieces_left() != 0 || self.armed)
+            && self.remaining > 0
+            && self.since_shot >= self.reload_ticks()
             && self.funds >= self.cost()
             && !self.over
             && self.overtime_since.is_none()
@@ -687,50 +789,95 @@ impl Sim {
         let mut guide = Vec::with_capacity(240 / DOT_INTERVAL);
         let (mut p, mut v) = self.launch();
         let mut weather = self.weather;
-        for i in 0..240 {
-            if p.y > 700. || p.x > 1260. {
-                break;
+        if let Some(l) = &self.live {
+            for i in 0..140 {
+                if p.y > 720. || !(0.0..=1280.).contains(&p.x) {
+                    break;
+                }
+                if i % DOT_INTERVAL == 0 {
+                    guide.push([p.x, p.y]);
+                }
+                v = shot_velocity(v, self.wind(), l.level.gravity);
+                p += v / 60.;
             }
-            if i % DOT_INTERVAL == 0 {
-                guide.push([p.x, p.y]);
+        } else {
+            for i in 0..240 {
+                if p.y > 700. || p.x > 1260. {
+                    break;
+                }
+                if i % DOT_INTERVAL == 0 {
+                    guide.push([p.x, p.y]);
+                }
+                weather.advance(self.elapsed + i as u32);
+                let wind = if self.config.is_some() {
+                    weather.current as f32 * 3600. * self.wind_factor()
+                } else {
+                    self.wind()
+                };
+                v = flight_velocity(v, wind, self.config.is_some());
+                p += v * DT;
             }
-            weather.advance(self.elapsed + i as u32);
-            let wind = if self.config.is_some() {
-                weather.current as f32 * 3600.
-            } else {
-                self.wind()
-            };
-            v = flight_velocity(v, wind, self.config.is_some());
-            p += v * DT;
         }
         // Read the live graph after the solver, press, clears and Demolition.
         // Neither contact nor proximity implies that a seam is broken or joined.
-        let slot = |h: RigidBodyHandle| h.into_raw_parts().0 as usize;
         let cell = |h: RigidBodyHandle| (self.bodies[h].user_data >> 8) as u8;
         let mut linked = vec![0u8; self.cargo.len()];
         let mut joints = vec![0u8; self.serial as usize + 1];
-        for (_, joint) in self.impulse.iter() {
+        for (id, joint) in self.impulse.iter() {
+            if self.welded(id) {
+                continue;
+            }
             let (a, b) = (joint.body1, joint.body2);
             linked[slot(a)] |= 1 << cell(b);
             linked[slot(b)] |= 1 << cell(a);
             joints[self.cargo[slot(a)].shipment as usize] += 1;
         }
+        // The four body axes can rotate independently on distance springs.
+        // Fit a single angle to their interpolated centers while all six
+        // links survive. The tile offset already includes the launch turn.
+        let mut fit = vec![];
+        if self.live.is_some() && self.size() == 4 {
+            fit.resize(joints.len(), (0_f32, 0_f32, 0_u8));
+            for (h, b) in self.bodies.iter().filter(|(h, _)| self.has_cargo(*h)) {
+                let c = self.cargo[slot(h)];
+                let i = c.shipment as usize;
+                if i == 0 || joints[i] != 6 || c.blink.is_some() {
+                    continue;
+                }
+                let [x, y] = offsets(b.user_data as u8, c.turn)[cell(h) as usize];
+                let p = pose(h, b);
+                fit[i].0 += x * p.x + y * p.y;
+                fit[i].1 += x * p.y - y * p.x;
+                fit[i].2 += 1;
+            }
+        }
         let mut blocks = Vec::with_capacity(self.bodies.len());
         blocks.extend(
             self.bodies
                 .iter()
-                .filter(|(h, b)| b.is_dynamic() && Some(*h) != self.bomb)
+                .filter(|(h, _)| {
+                    self.has_cargo(*h)
+                        && self.cargo[slot(*h)].blink.is_none_or(|t| {
+                            ((self.elapsed - t) * 1000 / 120 / 160).is_multiple_of(2)
+                        })
+                })
                 .map(|(h, b)| {
                     let p = pose(h, b);
                     let cargo = self.cargo[slot(h)];
                     let color = b.user_data as u8;
+                    let whole = fit.get(cargo.shipment as usize).filter(|f| f.2 == 4);
                     Block {
+                        struck: cargo.finish != CRYO || cargo.struck,
                         slow: b.linvel().norm_squared() <= SETTLE_SPEED_SQ,
                         x: p.x,
                         y: p.y,
-                        angle: p.angle,
+                        angle: whole.map_or(p.angle, |(dot, cross, _)| cross.atan2(*dot)),
                         color,
-                        item: if cargo.shipment == 0 {
+                        item: if self.live.is_some() && (cargo.shipment == 0 || self.size() != 4) {
+                            Item::Special {
+                                finish: cargo.finish,
+                            }
+                        } else if cargo.shipment == 0 {
                             Item::Scrap(cell(h))
                         } else {
                             Item::Cargo {
@@ -738,9 +885,12 @@ impl Sim {
                                 turn: cargo.turn,
                                 finish: cargo.finish,
                                 linked: linked[slot(h)],
-                                // Only the square has a fourth edge closing a loop.
-                                intact: joints[cargo.shipment as usize]
-                                    == if color == 1 { 4 } else { 3 },
+                                intact: if self.live.is_some() {
+                                    whole.is_some()
+                                } else {
+                                    joints[cargo.shipment as usize]
+                                        == if color == 1 { 4 } else { 3 }
+                                },
                             }
                         },
                     }
@@ -748,7 +898,7 @@ impl Sim {
         );
         let mut seed = self.seed;
         let mut bag = self.bag;
-        Scene {
+        let mut scene = Scene {
             active: self.armed as u8,
             charges: self.charges,
             mods: self.mods,
@@ -763,7 +913,7 @@ impl Sim {
             cost: self.cost(),
             scrap: self.lines,
             chain: self.chain,
-            reload: (self.since_shot as f32 / self.reload_ticks() as f32).min(1.),
+            reload: (self.since_shot as f32 / self.reload_ticks().max(1) as f32).min(1.),
             lost: self.lost,
             won: if self.config.is_some() {
                 self.over && self.quota_since.is_some()
@@ -774,7 +924,7 @@ impl Sim {
                 bag.as_mut()
                     .map_or_else(|| Self::take(&mut seed), Bag::draw)
             }),
-            press_x: pose(self.press, &self.bodies[self.press]).x + PRESS_WIDTH * 0.5,
+            press_x: pose(self.press, &self.bodies[self.press]).x + self.press_width() * 0.5,
             // A continuous press warns during the end of retraction.
             warning: self.tick <= self.dwell()
                 || (self.config.is_some() && self.tick + WARN >= 2 * self.stroke()),
@@ -783,8 +933,9 @@ impl Sim {
             finish: self.finish,
             overloaded: self.load() != Load::Normal,
             severe: self.load() == Load::Critical,
-            row_pay: self.load().pay(self.line_base(), self.chain),
-            slots: slots(self.bodies[self.press].translation().x + PRESS_WIDTH * 0.5),
+            row_pay: self.pay_for(self.load(), self.line_base()),
+            slots: self
+                .slots_at(self.bodies[self.press].translation().x + self.press_width() * 0.5),
             guide,
             angle: self.angle,
             power: self.power,
@@ -796,12 +947,28 @@ impl Sim {
             broke: self.broke_since.is_some() && self.quota_since.is_none(),
             settling: !self.over && (self.overtime_since.is_some() || self.quota_since.is_some()),
             over: self.over,
+            ..Scene::default()
+        };
+        self.fill_scene(&mut scene);
+        if let Some(l) = &self.live {
+            scene.bombs = l
+                .bombs
+                .iter()
+                .map(|&(h, _)| {
+                    let p = pose(h, &self.bodies[h]);
+                    [p.x, p.y]
+                })
+                .collect();
         }
+        scene
     }
     pub fn step(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
         if self.over {
             return events;
+        }
+        if let Some(l) = &mut self.live {
+            events.append(&mut l.effects);
         }
         let was_ready = self.ready();
         self.since_shot = self.since_shot.saturating_add(1);
@@ -809,42 +976,80 @@ impl Sim {
         let tier = self.load();
         if tier > self.step_load {
             self.chain = 0;
+            if let Some(l) = &mut self.live {
+                l.stats.congested = true;
+            }
             events.push(Event::Overload(
-                self.bodies[self.press].translation().x + PRESS_WIDTH * 0.5,
+                self.bodies[self.press].translation().x + self.press_width() * 0.5,
             ));
         }
         self.step_load = tier;
         self.weather.advance(self.elapsed);
+        if self.elapsed.is_multiple_of(2) {
+            self.step_auto(&mut events);
+        }
         let wind = self.wind();
         let gated = self.config.is_some();
         let mut primed = Vec::new();
+        let (width, top) = (self.press_width(), self.press_top());
+        let bombs = self
+            .live
+            .as_ref()
+            .map(|l| l.bombs.as_slice())
+            .unwrap_or_default();
+        let drag = self.rigid_drag();
         for (h, b) in self.bodies.iter_mut() {
             let slot = h.into_raw_parts().0 as usize;
             if slot >= self.previous.len() {
                 self.previous.resize(slot + 1, None);
             }
             self.previous[slot] = Some(Pose::read(h, b));
-            if b.is_dynamic() && Some(h) != self.bomb && self.cargo[slot].finish == VOLATILE {
+            if b.is_dynamic()
+                && Some(h) != self.bomb
+                && !bombs.iter().any(|&(id, _)| h == id)
+                && (self.cargo[slot].finish == VOLATILE
+                    || (self.live.is_some() && matches!(self.cargo[slot].finish, CRYO | TAR)))
+            {
                 primed.push(h);
             }
             if b.is_dynamic() && !b.is_sleeping() {
-                b.set_linvel(flight_velocity(*b.linvel(), wind, gated), false);
+                if let Some(l) = &self.live {
+                    if self.elapsed.is_multiple_of(2) {
+                        // Matter integrates gravity after drag. The dotted preview
+                        // applies drag to both, as cannon.ts stepFlight does.
+                        let v = shot_velocity(*b.linvel(), 0., 0.);
+                        b.set_linvel(v + vector![0., 2200. * l.level.gravity / 60.], false);
+                    }
+                } else {
+                    b.set_linvel(flight_velocity(*b.linvel(), wind, gated), false);
+                }
             }
         }
         let stroke = self.stroke();
         self.elapsed += 1;
         let dwell = self.dwell();
-        self.tick = (self.tick + 1) % (dwell + 2 * stroke);
-        if self.tick + STROKE_LEAD == dwell + stroke {
+        let advance_clock = if let Some(l) = &mut self.live {
+            l.press_credit += if self.tick < stroke { drag } else { 1. };
+            if l.press_credit >= 1. {
+                l.press_credit -= 1.;
+                true
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+        if advance_clock {
+            self.tick = (self.tick + 1) % (dwell + 2 * stroke);
+        }
+        if advance_clock && self.tick + STROKE_LEAD == dwell + stroke {
             events.push(Event::Sound(Cue::PressStroke));
         }
         let phase = self.tick.saturating_sub(dwell);
         let advance = phase.min(2 * stroke - phase) as f32 / stroke as f32;
         let face = self.open() + advance * (self.config.map_or(CLOSED, |c| c.closed) - self.open());
-        self.bodies[self.press].set_next_kinematic_translation(vector![
-            face - PRESS_WIDTH * 0.5,
-            (720. + PRESS_TOP) * 0.5
-        ]);
+        self.bodies[self.press]
+            .set_next_kinematic_translation(vector![face - width * 0.5, (720. + top) * 0.5]);
         let params = IntegrationParameters {
             dt: DT,
             length_unit: CELL,
@@ -860,7 +1065,7 @@ impl Sim {
                 speeds[h.into_raw_parts().0 as usize] = *b.linvel();
             }
             speeds[self.press.into_raw_parts().0 as usize].x =
-                (face - PRESS_WIDTH * 0.5 - self.bodies[self.press].translation().x) / DT;
+                (face - width * 0.5 - self.bodies[self.press].translation().x) / DT;
             existing.extend(self.volatile_contacts(&primed));
         }
         self.pipeline.step(
@@ -879,8 +1084,17 @@ impl Sim {
             &(),
         );
 
+        // Game.applyWind accelerates airborne pieces after the reference
+        // step. The resulting velocity enters the next drag update.
+        if self.live.is_some() && self.elapsed.is_multiple_of(2) && wind != 0. {
+            for (_, b) in self.bodies.iter_mut() {
+                if b.is_dynamic() && b.linvel().norm_squared() >= 180. * 180. {
+                    b.set_linvel(*b.linvel() + vector![wind / 60., 0.], false);
+                }
+            }
+        }
         // Only the first contact outside a shipment earns an impact.
-        self.in_flight.retain(|group| {
+        let mut flying = |group: &[RigidBodyHandle]| {
             for h in group {
                 let Some(b) = self.bodies.get(*h) else {
                     return false;
@@ -900,7 +1114,7 @@ impl Sim {
                         continue;
                     }
                     // Only an airborne corner clipping the press tip gets the metallic accent.
-                    if parent == Some(self.press) && b.translation().y < PRESS_TOP + CELL * 0.5 {
+                    if parent == Some(self.press) && b.translation().y < top + CELL * 0.5 {
                         events.push(Event::Sound(Cue::PressHit));
                     }
                     events.push(Event::Impact(b.translation().x, b.translation().y));
@@ -908,24 +1122,51 @@ impl Sim {
                 }
             }
             true
-        });
+        };
+        self.in_flight.retain(|group| flying(group));
+        if let Some(l) = &mut self.live {
+            l.special_flights.retain(|group| flying(group));
+        }
         if !primed.is_empty() {
-            self.resolve_volatile(&primed, &existing, &speeds, &mut events);
+            if self.live.is_some() {
+                self.reactions(&primed, &existing, &speeds, &mut events);
+            } else {
+                self.resolve_volatile(&primed, &existing, &speeds, &mut events);
+            }
+        }
+        if self.live.is_some() {
+            self.detonate_bombs(&mut events);
         }
         self.fracture(face, &mut events);
-        self.detonate_on_contact(&mut events);
+        if self.live.is_none() {
+            self.detonate_on_contact(&mut events);
+        }
         let lost_before = self.lost;
         let lines_before = self.lines;
         self.settle(&mut events);
         if self.lost != lost_before {
             events.push(Event::Sound(Cue::PieceLost));
         }
-        self.remaining = self.remaining.saturating_sub(1);
+        if self.remaining != u32::MAX {
+            self.remaining = self.remaining.saturating_sub(1);
+        }
         if self.config.is_some() {
-            if self.tick == stroke {
+            if advance_clock && self.tick == stroke {
+                if self.live.is_some() {
+                    self.sample_field();
+                }
                 self.last_full_advance = self.elapsed;
             }
+            if advance_clock && (self.tick == stroke || self.tick == 0) {
+                if let Some(l) = &mut self.live {
+                    l.half_cycle += 1;
+                }
+            }
             if self.lines != lines_before {
+                if let Some(l) = &mut self.live {
+                    l.sample.clear();
+                    l.quiet = false;
+                }
                 self.last_clear = self.elapsed;
             }
             self.over = self.campaign_finished(&mut events);
@@ -966,13 +1207,28 @@ impl Sim {
     }
 
     fn campaign_finished(&mut self, events: &mut Vec<Event>) -> bool {
-        if self.funds >= self.target() && self.quota_since.is_none() {
+        if self.objective_met() && self.quota_since.is_none() {
+            if let Some(l) = &mut self.live {
+                l.stats.full_chain = l.crushes > 0
+                    && self.chain == l.crushes
+                    && self.lost == 0
+                    && !l.stats.congested;
+            }
             self.quota_since = Some(self.elapsed);
             events.push(Event::Sound(Cue::Settle));
         }
         if let Some(start) = self.quota_since {
             return self.elapsed - start > 4 * 120
                 || (self.last_full_advance > start && self.cargo_at_rest());
+        }
+        if self.live.is_some()
+            && self.bodies.iter().any(|(h, b)| {
+                self.has_cargo(h)
+                    && b.translation().y < 96.
+                    && b.linvel().norm_squared() < 150. * 150.
+            })
+        {
+            return true;
         }
         if !self.fits_shipment() {
             return true;
@@ -997,6 +1253,9 @@ impl Sim {
             events.push(Event::Sound(Cue::Broke));
         }
 
+        if let Some(done) = self.exhaustion() {
+            return done;
+        }
         if self.remaining > 0 {
             return false;
         }
@@ -1014,6 +1273,10 @@ impl Sim {
     }
 
     fn fracture(&mut self, face: f32, events: &mut Vec<Event>) {
+        if self.live.is_some() {
+            self.fracture_payload(face, events);
+            return;
+        }
         let advancing = (self.dwell()..=self.dwell() + self.stroke()).contains(&self.tick);
         // Rapier fixed joints expose solver impulse rather than Matter's stretch.
         // Preserve the prototype impact calibration at the first bay and scale
@@ -1164,6 +1427,10 @@ impl Sim {
         (self.dwell() + 1..=self.dwell() + self.stroke()).contains(&self.tick)
     }
     fn settle(&mut self, events: &mut Vec<Event>) {
+        if self.live.is_some() {
+            self.settle_bay(events);
+            return;
+        }
         let pressing = self.pressing();
         let assist = if self.mods[2] { 1.6 } else { 1. };
         let back = self.bodies[self.press].translation().x - PRESS_WIDTH * 0.5;
@@ -1977,6 +2244,7 @@ mod load_tests {
         for b in sim.scene().blocks {
             match b.item {
                 Item::Scrap(_) => assert_eq!(b.color, 2),
+                Item::Special { .. } => panic!("unexpected wall"),
                 Item::Cargo {
                     cell,
                     linked,

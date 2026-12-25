@@ -1,11 +1,16 @@
 mod art;
 mod audio;
 mod bench;
+mod campaign;
 mod draft;
+mod missions;
 mod model;
+mod native;
+mod progression;
 mod refit;
 mod rules;
 mod run;
+mod save;
 mod session;
 mod sim;
 
@@ -470,6 +475,7 @@ impl Game {
 #[derive(Default)]
 struct App {
     display: Option<Display>,
+    native: Option<native::Native>,
     game: Option<Game>,
     benchmark: Option<bench::Trial>,
     pacing: Option<bench::Pacing>,
@@ -485,7 +491,18 @@ impl ApplicationHandler for App {
         }
         let display = pollster::block_on(Display::new(el, self.benchmark.is_some()));
         if self.benchmark.is_none() {
-            self.game = Some(Game::new());
+            if std::env::args().any(|s| s == "--reference-refit") {
+                self.game = Some(Game::new());
+            } else {
+                match native::Native::new() {
+                    Ok(game) => self.native = Some(game),
+                    Err(e) => {
+                        eprintln!("Cannot open native career: {e}");
+                        el.exit();
+                        return;
+                    }
+                }
+            }
         }
         display.window.request_redraw();
         self.display = Some(display);
@@ -509,6 +526,10 @@ impl ApplicationHandler for App {
                 }
                 _ => (),
             }
+            return;
+        }
+        if let Some(native) = &mut self.native {
+            native.event(d, el, event, &mut self.pacing);
             return;
         }
         let g = self.game.as_mut().unwrap();

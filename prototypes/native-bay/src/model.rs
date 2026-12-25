@@ -39,7 +39,7 @@ pub enum Cue {
     Mount,
     Accept,
 }
-// Rows in cargo.png. Only practice lets the player select special cargo.
+// Rows in cargo.png, shared by the belt, launch preview and field.
 pub const REBAR: u8 = 1;
 pub const VOLATILE: u8 = 2;
 pub const FINISHES: [&str; 8] = [
@@ -49,6 +49,9 @@ pub const FINISHES: [&str; 8] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Scrap(u8),
+    Special {
+        finish: u8,
+    },
     Cargo {
         cell: u8,
         turn: u8,
@@ -60,6 +63,7 @@ pub enum Item {
 }
 
 pub struct Block {
+    pub struck: bool,
     pub slow: bool,
     pub x: f32,
     pub y: f32,
@@ -104,6 +108,28 @@ pub struct Scene {
     pub overtime: bool,
     pub broke: bool,
     pub over: bool,
+    pub queue_finish: [u8; 3],
+    pub queue_rotation: [u8; 3],
+    pub thaw: u8,
+    pub hint: String,
+    pub size: u8,
+    pub bombs: Vec<[f32; 2]>,
+    pub wind: f32,
+    pub survey: Option<f32>,
+    pub press_top: f32,
+    pub press_width: f32,
+    pub target_cells: Vec<[f32; 2]>,
+    pub loaded_cells: Vec<[f32; 2]>,
+    pub preview_cells: Vec<[f32; 2]>,
+    pub launches_left: i32,
+    pub pieces_left: i32,
+    pub objective_current: u32,
+    pub objective_goal: u32,
+    pub objective_met: bool,
+    pub timed: bool,
+    pub hud: Option<crate::campaign::Hud>,
+    pub menu: Option<crate::campaign::Menu>,
+    pub focus: usize,
 }
 #[derive(Default, Clone, Copy)]
 pub struct Beat {

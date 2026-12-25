@@ -21,7 +21,14 @@ fn band(age: u32, landed: u32, now: u32, premium: bool) -> (&'static str, i32) {
 impl Sim {
     pub(super) fn grade(&self, row: &[Option<RigidBodyHandle>]) -> (&'static str, i32) {
         let metadata = |h: RigidBodyHandle| self.cargo[h.into_raw_parts().0 as usize];
-        let half_at = |tick| half(tick, self.stroke(), self.dwell());
+        let half_at = |tick, item: Cargo| {
+            if self.live.is_some() {
+                item.landed_half
+            } else {
+                half(tick, self.stroke(), self.dwell())
+            }
+        };
+        let mut landing_half = 0;
         // newestLanding compares half-cycles only. Keep the first slot
         // (from the wall) on a tie, even inside the 100 ms window.
         let mut landing = None;
@@ -29,7 +36,8 @@ impl Sim {
         for &h in row.iter().flatten() {
             let item = metadata(h);
             if let Some(at) = item.landed {
-                if landing.is_none_or(|prev| half_at(at) > half_at(prev)) {
+                if landing.is_none() || half_at(at, item) > landing_half {
+                    landing_half = half_at(at, item);
                     landing = Some(at);
                 }
             }
@@ -42,7 +50,7 @@ impl Sim {
         // above a participating cube. No paid premium for a fly-by.
         if !claimed && self.serial != 0 {
             for (h, b) in self.bodies.iter() {
-                if !b.is_dynamic() || Some(h) == self.bomb {
+                if !self.has_cargo(h) {
                     continue;
                 }
                 let item = metadata(h);
@@ -57,9 +65,10 @@ impl Sim {
                     (20.0..=60.).contains(&d.y) && d.x.abs() <= 24.
                 }) {
                     // A direct assist wins a tie against a row landing.
-                    if half_at(at) > half_at(landing)
-                        || (!claimed && half_at(at) == half_at(landing))
+                    if half_at(at, item) > landing_half
+                        || (!claimed && half_at(at, item) == landing_half)
                     {
+                        landing_half = half_at(at, item);
                         landing = at;
                     }
                     claimed = true;
@@ -68,8 +77,11 @@ impl Sim {
         }
         let (grade, percent) = band(
             self.elapsed - landing,
-            half_at(landing),
-            half_at(self.elapsed),
+            landing_half,
+            self.live.as_ref().map_or_else(
+                || half(self.elapsed, self.stroke(), self.dwell()),
+                |l| l.half_cycle,
+            ),
             claimed && self.step_load == Load::Normal,
         );
         (grade, (self.line_base() * percent + 50) / 100)

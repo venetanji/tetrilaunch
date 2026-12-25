@@ -1,3 +1,5 @@
+#[path = "markings.rs"]
+mod markings;
 use super::{Batch, WHITE};
 use crate::model::{Block, Item};
 use crate::sim::{cells, centroid, CELL};
@@ -74,6 +76,7 @@ fn decode() -> Vec<u8> {
         (frame.width, frame.height, frame.color_type),
         (504, CARGO_HEIGHT, png::ColorType::Rgba)
     );
+    markings::apply(&mut cargo);
     rgba.resize((640 * (CARGO_Y + CARGO_HEIGHT) * 4) as usize, 0);
     for (row, dst) in cargo.as_chunks::<{ 504 * 4 }>().0.iter().zip(
         rgba[640 * CARGO_Y as usize * 4..]
@@ -194,9 +197,62 @@ impl Batch {
         );
     }
 
+    pub(super) fn special(
+        &mut self,
+        x: f32,
+        y: f32,
+        size: f32,
+        angle: f32,
+        finish: u8,
+        struck: bool,
+    ) {
+        // Reuse a material-bearing corner for the tiny, bulk and standing-wall cells.
+        let [u, v] = [
+            TEXELS,
+            CARGO_Y + (u32::from(finish) * 2 + 1) * TEXELS + CARGO_HEIGHT / 2,
+        ];
+        self.sprite([x, y, size, size], [u, v, TEXELS, TEXELS], angle);
+        if struck && finish == 3 {
+            self.circle(x, y, size * 0.3, 2., super::COOL);
+        }
+    }
+    pub(super) fn load(
+        &mut self,
+        shape: u8,
+        finish: u8,
+        turn: u8,
+        cells: &[[f32; 2]],
+        pos: [f32; 2],
+        size: f32,
+    ) {
+        if shape >= 7 {
+            return;
+        }
+        if cells.is_empty() || cells.len() == 4 {
+            self.preview(shape, finish, turn, pos, size);
+        } else {
+            let radius = cells
+                .iter()
+                .fold(0f32, |r, p| r.max(p[0].abs()).max(p[1].abs()))
+                + 0.5;
+            let size = size.min(32. / radius);
+            for &[x, y] in cells {
+                self.special(
+                    pos[0] + x * size,
+                    pos[1] + y * size,
+                    size,
+                    0.,
+                    finish,
+                    false,
+                );
+            }
+        }
+    }
+
     pub(super) fn cargo(&mut self, b: &Block) {
         match b.item {
             Item::Scrap(id) => self.tile(b.x, b.y, CELL, id, b.angle),
+            Item::Special { finish } => self.special(b.x, b.y, CELL, b.angle, finish, b.struck),
             Item::Cargo {
                 cell,
                 turn,
@@ -322,6 +378,7 @@ fn preview_is_one_continuous_object_at_every_turn() {
                     assert!((x + rx * c - ry * s - (150. + dx)).abs() < 0.001);
                     assert!((y + rx * s + ry * c - (288. + dy)).abs() < 0.001);
                     let mut block = Block {
+                        struck: true,
                         slow: false,
                         x: 150. + dx,
                         y: 288. + dy,
@@ -373,4 +430,25 @@ fn one_torn_tv_seam_damages_only_the_two_facing_edges() {
             .collect::<Vec<_>>(),
         [2, 1, 0, 0]
     );
+}
+
+#[test]
+fn only_volatile_displays_the_flame_on_every_shape_and_fragment() {
+    let rgba = decode();
+    let at = |x: usize, y: usize| {
+        let i = 4 * ((CARGO_Y as usize + y) * 640 + x);
+        &rgba[i..i + 4]
+    };
+    for half in [0, 384] {
+        for (x, y) in markings::CENTERS {
+            for finish in 0..8 {
+                // Pin the warning's red border, white fill and dark flame.
+                let marker = (0..=7)
+                    .map(|dx| at(x + dx, y + half + finish * 48))
+                    .collect::<Vec<_>>();
+                let reference = (0..=7).map(|dx| at(35 + dx, 35 + 96)).collect::<Vec<_>>();
+                assert_eq!(marker == reference, finish == 2, "at {x} {y}, row {finish}");
+            }
+        }
+    }
 }

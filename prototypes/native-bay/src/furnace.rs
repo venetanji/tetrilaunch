@@ -88,6 +88,7 @@ fn furnace_follows_supported_stacks_and_cools_after_a_clear() {
         ..Scene::default()
     };
     let block = |x, y, slow| crate::model::Block {
+        struck: true,
         x,
         y,
         slow,

@@ -1,3 +1,6 @@
+#[path = "yard.rs"]
+mod yard;
+pub use yard::{hit as yard_hit, Hit, PAGE};
 #[path = "belt.rs"]
 mod belt;
 #[path = "furnace.rs"]
@@ -267,38 +270,57 @@ impl Art {
             b.weather(bay, view.time, self.sky.energy);
             b.traffic(bay, view.time, self.sky);
         }
-        b.rails(scene);
-        if view.fx {
-            self.furnace.draw(b, view.time);
-        }
-        b.compactor(scene, view.fx, view.beat);
-        if scene.overloaded && view.fx {
-            b.vent(scene.press_x, view.time);
-        }
-        b.guide(scene);
-        b.belt(scene);
-        b.cannon(scene);
-        for block in &scene.blocks {
-            b.cargo(block);
-        }
-        if let Some([x, y]) = scene.bomb {
-            b.bomb(x, y);
-        }
-        for &(start, event, angle) in &self.bursts {
-            b.burst(event, view.time - start, angle);
-        }
-        b.plant(scene);
-        b.factory(scene, view);
-        b.rack(
-            scene,
-            view.session.is_some(),
-            if view.paused || scene.over {
-                None
+        if scene.menu.is_none() || scene.hud.is_some() {
+            b.rails(scene);
+            for &[x, y] in &scene.target_cells {
+                b.shape([x, y, 38., 38.], COOL, 0.).color[3] = 70;
+                b.circle(x, y, 16., 2., COOL);
+            }
+            if view.fx {
+                self.furnace.draw(b, view.time);
+            }
+            b.compactor(scene, view.fx, view.beat);
+            if scene.overloaded && view.fx {
+                b.vent(scene.press_x, view.time);
+            }
+            b.guide(scene);
+            b.belt(scene);
+            b.cannon(scene);
+            for block in &scene.blocks {
+                b.cargo(block);
+                if block.struck && matches!(block.item, crate::model::Item::Cargo { finish: 3, .. })
+                {
+                    b.circle(block.x, block.y, 9., 2., COOL);
+                }
+            }
+            for &[x, y] in &scene.bombs {
+                b.bomb(x, y);
+            }
+            if let Some([x, y]) = scene.bomb.filter(|_| scene.bombs.is_empty()) {
+                b.bomb(x, y);
+            }
+            for &(start, event, angle) in &self.bursts {
+                b.burst(event, view.time - start, angle);
+            }
+            b.plant(scene);
+            if let Some(h) = &scene.hud {
+                b.instruments(scene, h, view);
             } else {
-                view.hovered
-            },
-        );
-        if let Some(draft) = view.draft {
+                b.factory(scene, view);
+            }
+            b.rack(
+                scene,
+                view.session.is_some(),
+                if view.paused || scene.over {
+                    None
+                } else {
+                    view.hovered
+                },
+            );
+        }
+        if let Some(menu) = &scene.menu {
+            b.yard(menu, scene.focus, view);
+        } else if let Some(draft) = view.draft {
             b.setup(draft);
         } else if let Some(s) = view.session.filter(|_| scene.over && !view.paused) {
             b.station(s, scene, view);
@@ -456,12 +478,21 @@ impl Batch {
         }
     }
     fn compactor(&mut self, scene: &Scene, fx: bool, beat: Beat) {
-        use crate::sim::{PRESS_TOP, PRESS_WIDTH};
+        let press_top = if scene.press_top > 0. {
+            scene.press_top
+        } else {
+            crate::sim::PRESS_TOP
+        };
+        let press_width = if scene.press_width > 0. {
+            scene.press_width
+        } else {
+            crate::sim::PRESS_WIDTH
+        };
         let x = scene.press_x;
-        let left = x - PRESS_WIDTH;
+        let left = x - press_width;
         let mid = (x + left) * 0.5;
-        let height = 720. - PRESS_TOP;
-        let y = PRESS_TOP + height * 0.5;
+        let height = 720. - press_top;
+        let y = press_top + height * 0.5;
         let amber = GOLD;
         let signal = if scene.warning {
             WHITE
@@ -474,11 +505,11 @@ impl Batch {
         for dy in [-86., 86.] {
             self.piston(left, y + dy);
         }
-        self.rect(mid, y, PRESS_WIDTH, height, NAVY);
-        self.rect(mid, y, PRESS_WIDTH - 6., height - 8., STEEL);
+        self.rect(mid, y, press_width, height, NAVY);
+        self.rect(mid, y, press_width - 6., height - 8., STEEL);
         self.rect(left + 4., y, 4., height - 12., IRON);
-        for i in 0..14 {
-            let py = PRESS_TOP + 20. + i as f32 * 24.;
+        for i in 0..((height - 12.) / 24.) as usize {
+            let py = press_top + 20. + i as f32 * 24.;
             self.rod([left + 4., py + 6.], [x - 5., py - 6.], 10., 0xae5d21);
             self.rod([left + 5., py + 4.], [x - 6., py - 7.], 7., amber);
             if i % 4 == 1 {
@@ -488,10 +519,10 @@ impl Batch {
             }
         }
         self.rect(x - 2., y, 4., height, signal);
-        self.rect(mid, PRESS_TOP + 3., PRESS_WIDTH, 6., signal);
+        self.rect(mid, press_top + 3., press_width, 6., signal);
         if fx {
             self.light(
-                [x, PRESS_TOP, 76., 55.],
+                [x, press_top, 76., 55.],
                 signal,
                 if scene.warning { 0.7 } else { 0.23 },
             );
@@ -604,7 +635,16 @@ impl Batch {
             } else {
                 20.
             };
-            self.preview(s.next, s.finish, s.rotation, [150., 288.], size);
+            if s.pieces_left != 0 || s.hud.is_none() {
+                self.load(
+                    s.next,
+                    s.finish,
+                    s.rotation,
+                    &s.loaded_cells,
+                    [150., 288.],
+                    size,
+                );
+            }
         }
     }
 
@@ -742,40 +782,83 @@ impl Batch {
         ] {
             self.condensed(x, 410., 12., 14., LABEL, label);
         }
+        let quota = s.hud.is_some() && (s.target <= 0 || s.target == i32::MAX);
+        if quota {
+            self.rect(203., 447., 318., 90., NAVY);
+            self.fit(46., 409., 129., 14., LABEL, "LINES");
+            self.fit(205., 409., 149., 14., LABEL, "PROGRESS");
+            self.fit(46., 433., 136., 30., COOL, &s.lines.to_string());
+            self.fit(
+                205.,
+                433.,
+                143.,
+                30.,
+                WHITE,
+                &format!("{}/{}", s.objective_current, s.objective_goal),
+            );
+        }
         let cash = if s.funds < s.cost { HOT } else { COOL };
-        let time = if s.seconds <= 10 { HOT } else { WHITE };
-        self.condensed(46., 433., 24., 30., cash, &format!("${}", s.funds));
-        self.condensed(211., 433., 24., 30., WHITE, &format!("${}", s.target));
+        let time = if !s.timed && s.hud.is_some() {
+            LABEL
+        } else if s.seconds <= 10 {
+            HOT
+        } else {
+            WHITE
+        };
+        if !quota {
+            self.condensed(46., 433., 24., 30., cash, &format!("${}", s.funds));
+            self.condensed(211., 433., 24., 30., WHITE, &format!("${}", s.target));
+        }
         self.condensed(
             371.,
             433.,
             24.,
             30.,
             time,
-            &format!("{}:{:02}", s.seconds / 60, s.seconds % 60),
+            &if s.hud.is_some() && !s.timed {
+                "--:--".into()
+            } else {
+                format!("{}:{:02}", s.seconds / 60, s.seconds % 60)
+            },
         );
-        self.condensed(
+        let shots = if s.settling {
+            0
+        } else if s.hud.is_some() && s.launches_left >= 0 {
+            s.launches_left
+        } else if s.hud.is_some() && s.pieces_left >= 0 {
+            s.pieces_left
+        } else if s.cost == 0 {
+            -1
+        } else {
+            s.funds.max(0) / s.cost.max(1)
+        };
+        self.fit(
             493.,
             433.,
-            22.,
+            65.,
             30.,
             cash,
-            &if s.settling {
-                0
+            &if shots < 0 {
+                "--".to_owned()
             } else {
-                s.funds.max(0) / s.cost.max(1)
-            }
-            .to_string(),
+                shots.to_string()
+            },
         );
         self.gauge(
             46.,
             479.,
             25,
             12.,
-            s.funds as f32 / s.target.max(1) as f32,
+            if quota {
+                s.objective_current as f32 / s.objective_goal.max(1) as f32
+            } else {
+                s.funds as f32 / s.target.max(1) as f32
+            },
             cash,
         );
-        if s.settling {
+        if quota && !s.settling {
+            self.fit(371., 472., 170., 15., COOL, "NO LAUNCH FEE");
+        } else if s.settling {
             self.condensed(371., 472., 14., 16., GOLD, "SETTLING");
         } else {
             self.condensed(371., 472., 12., 14., LABEL, "COST");
@@ -788,10 +871,13 @@ impl Batch {
         self.condensed(180., 513., 12., 14., LABEL, "CHAIN");
         self.condensed(250., 511., 14., 18., GOLD, &s.chain.to_string());
         let load = s.blocks.len();
-        let limit = crate::sim::load_limit(s.mods[0]);
+        let limit = s
+            .hud
+            .as_ref()
+            .map_or_else(|| crate::sim::load_limit(s.mods[0]), |h| h.limit);
         let ink = if s.overloaded {
             HOT
-        } else if load >= limit - 8 {
+        } else if load >= limit.saturating_sub(8) {
             GOLD
         } else {
             COOL

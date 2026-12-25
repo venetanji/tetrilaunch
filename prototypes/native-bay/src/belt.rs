@@ -64,7 +64,33 @@ impl Batch {
         for (i, &shape) in scene.queue[..2].iter().enumerate() {
             let y = 185. - i as f32 * 60.;
             self.rect(61., y, 92., 54., NAVY);
-            self.preview(shape, scene.finish, 0, [61., y], 21.);
+            if scene.hud.is_none() {
+                self.preview(shape, scene.finish, 0, [61., y], 21.);
+            } else if i == 0 {
+                if shape == 254 {
+                    self.text(49., y - 12., 24., LABEL, "?");
+                } else {
+                    self.load(
+                        shape,
+                        scene.queue_finish[i],
+                        scene.queue_rotation[i],
+                        &scene.preview_cells,
+                        [61., y],
+                        17.,
+                    );
+                }
+            } else {
+                self.fit(20., y - 15., 82., 13., LABEL, "LOADED");
+                let color = if scene.finish == 2 { HOT } else { COOL };
+                let label = if scene.active == 1 {
+                    "BOMB"
+                } else if scene.pieces_left == 0 {
+                    "EMPTY"
+                } else {
+                    crate::model::FINISHES[scene.finish as usize]
+                };
+                self.fit(20., y + 2., 82., 14., color, label);
+            }
         }
         for x in [52., 61., 70.] {
             self.rect(x, 155., 6., 2., IRON);
@@ -73,7 +99,7 @@ impl Batch {
     }
 
     pub(super) fn rack(&mut self, s: &Scene, campaign: bool, hovered: Option<usize>) {
-        if !campaign {
+        if !campaign && s.hud.is_none() {
             self.casing(61., 29., 110., 44.);
             self.condensed(23., 16., 11., 12., GOLD, "C CARGO");
             let label = crate::model::FINISHES[s.finish as usize];
@@ -100,9 +126,27 @@ impl Batch {
             } else {
                 hint
             };
+            let hint_owned;
+            let hint = if let Some(h) = &s.hud {
+                let labels = [
+                    "THAW LANCE",
+                    "ROTATE LEFT",
+                    "ROTATE RIGHT",
+                    "BOND BREAKER",
+                    "DEMOLITION",
+                    "PAUSE",
+                    "FULLSCREEN",
+                ];
+                let k = if i == 6 { "F11" } else { &h.hint_keys[i] };
+                hint_owned = format!("{}  {}", k.to_uppercase(), labels[i]);
+                &hint_owned
+            } else {
+                hint
+            };
             let selected = hovered == Some(i);
             let armed = i == 4 && s.active == 1;
             let stock = match i {
+                0 if s.hud.is_some() => Some(s.thaw),
                 3 => Some(s.charges[0]),
                 4 => Some(s.charges[1]),
                 _ => None,
@@ -119,6 +163,13 @@ impl Batch {
                 self.rect(x, y + 22., 60., 3., color);
             }
             let center = if stock.is_some() { x - 8. } else { x };
+            let bits = if s.hud.is_some() && i == 0 {
+                [0x18, 0x5a, 0x3c, 0xff, 0x3c, 0x5a, 0x18, 0]
+            } else if s.hud.is_some() && (i == 1 || i == 2) {
+                ICONS[3 - i].0
+            } else {
+                bits
+            };
             self.glyph([center, y, 24., 24.], color, bits);
             if let Some(n) = stock {
                 self.condensed(x + 9., y - 7., 12., 14., color, &n.to_string());

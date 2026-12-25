@@ -78,14 +78,14 @@ impl Score {
         let sting = if s.over {
             Some(if !s.won {
                 Sting::Lost
-            } else if v
-                .session
-                .is_some_and(|session| session.phase == Phase::Complete)
+            } else if s.hud.as_ref().is_some_and(|h| h.complete)
+                || v.session
+                    .is_some_and(|session| session.phase == Phase::Complete)
             {
                 Sting::Complete
-            } else if v
-                .session
-                .is_some_and(|session| session.receipt.is_some_and(|r| r.bay == 3))
+            } else if s.hud.as_ref().is_some_and(|h| h.refit)
+                || v.session
+                    .is_some_and(|session| session.receipt.is_some_and(|r| r.bay == 3))
             {
                 Sting::Refit
             } else {

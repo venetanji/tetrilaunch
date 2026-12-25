@@ -284,6 +284,8 @@ impl Effects {
 struct Transport {
     paused: AtomicBool,
     muted: AtomicBool,
+    silence_music: AtomicBool,
+    silence_fx: AtomicBool,
     cues: AtomicU32,
     failed: AtomicBool,
     played: AtomicU64,
@@ -335,18 +337,23 @@ impl Mixer {
                     }
                 }
                 let cues = shared.cues.swap(0, Relaxed);
-                if muted {
+                if muted || shared.silence_fx.load(Relaxed) {
                     self.effects.active.clear();
                 } else if !paused && cues != 0 {
                     self.effects.trigger(cues);
                 }
+                let quiet = shared.silence_music.load(Relaxed);
                 for frame in output.chunks_exact_mut(channels) {
                     frame.fill_with(|| T::from_sample(0.));
                     let Some([left, right]) = self.music.output(paused, muted) else {
                         continue;
                     };
                     let fx = self.effects.sample();
-                    let mix = |value: f32| T::from_sample((value + fx * 0.45).clamp(-1., 1.));
+                    let mix = |value: f32| {
+                        T::from_sample(
+                            ((if quiet { 0. } else { value }) + fx * 0.45).clamp(-1., 1.),
+                        )
+                    };
                     if channels == 1 {
                         frame[0] = mix((left + right) * 0.5);
                     } else {
@@ -415,6 +422,10 @@ impl Audio {
         })
     }
 
+    pub fn settings(&self, music: bool, sound: bool) {
+        self.transport.silence_music.store(!music, Relaxed);
+        self.transport.silence_fx.store(!sound, Relaxed);
+    }
     pub fn route(&mut self, scene: &crate::model::Scene, view: &crate::model::View) {
         let score = Score::for_scene(scene, view);
         if self.score == Some(score) {
