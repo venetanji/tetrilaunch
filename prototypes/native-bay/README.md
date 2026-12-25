@@ -76,18 +76,28 @@ The first starts from an empty profile and earns the Workshop purchase and licen
 
 Extract the entire archive. The binary contains the shaders, lettering, sprite sheets, music and sound effects. Only the executable is needed at runtime besides system libraries and graphics and sound drivers. No checkout or connection is needed. These are unsigned test builds.
 
-- Linux x64 (X11 or XWayland, glibc 2.35+, Vulkan driver, ALSA). Run `chmod +x tetrilaunch-bay && ./tetrilaunch-bay` from the extracted directory.
+- Linux x64 (X11 or XWayland, Vulkan driver, ALSA and udev). The glibc requirement of an ordinary Cargo build depends on the build machine. Run `chmod +x tetrilaunch-bay && ./tetrilaunch-bay` from the extracted directory.
 - Windows x64 (DX12 or Vulkan, WASAPI). In PowerShell run `.\tetrilaunch-bay.exe`. The Windows build and physical handheld controls require separate testing.
 
-## Windows handheld playtest
+## ROG Ally · SteamOS
 
-Extract `target/ally/Tetrilaunch-Ally.zip` and open `Tetrilaunch.exe`. On a Windows Ally select Gamepad mode. Try moving the landing target with the left stick, rotating with the shoulders and firing with A. Check pause with Start, resume after sleep, then quit and reopen to verify the local pilot. The standalone executable runs offline. It keeps its own native pilot folder and has no Steam DLL dependency.
+Extract `target/ally/Tetrilaunch-SteamOS.tar.gz` in Desktop Mode. Add the extracted `Tetrilaunch/tetrilaunch` executable to Steam as a non-Steam game. Leave forced compatibility off, set launch options to `--fullscreen` and select the Gamepad layout. Launch from Gaming Mode. The standalone build runs offline and saves pilots locally.
+
+Check that the left stick moves the landing target in both axes, the shoulders rotate, A fires and Start pauses. Resume after sleep, then quit and reopen to verify the pilot.
+
+Run `./package-linux.sh` on x86-64 Linux with the build dependencies below, GNU binutils, jq and tar. Use a build environment with glibc 2.31 or earlier. On newer hosts, set `STEAMOS_SYSROOT` to the absolute path of a Debian 11 amd64 sysroot with libc6-dev, libasound2-dev, libudev-dev and their runtime libraries. Make absolute library symlinks relative within the sysroot before linking. The script checks both binaries and the bundled Steam library for newer glibc symbols. It checks dependencies and preserves the executable bit in the archive.
+
+## Windows PC playtest
+
+Extract `target/ally/Tetrilaunch-Windows.zip` and run `Tetrilaunch.exe`.
 
 Run `./package-windows.sh` from this directory on Linux with the Windows GNU Rust target, MinGW-w64, objdump, jq, zip and unzip. The script creates the standalone archive and a dedicated Steam depot folder. It checks Windows imports and never uploads. Keep those outputs separate. If using LLVM-MinGW put its bin directory on PATH and set `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc`.
 
 ## Steam playtest
 
-Only `--features steam` builds use Steamworks. The Windows depot is `target/ally/steam/win-unpacked/` with `Tetrilaunch.exe`, `steam_api64.dll` and font notices. The preview definition is [native_windows_preview.vdf](../../store/steam/native_windows_preview.vdf). It uses the existing Windows depot and leaves production packaging alone. Never include `steam_appid.txt`. A preview requires a SteamPipe account. No Steamworks settings, release branch or other depots are changed by building locally.
+Only `--features steam` builds use Steamworks. The Linux depot is `target/ally/steam/linux-unpacked/` with lowercase `tetrilaunch`, `libsteam_api.so` and font notices. The executable locates the library alongside itself. [native_linux_preview.vdf](../../store/steam/native_linux_preview.vdf) targets only Linux depot 5270763. The standalone archive excludes Steamworks.
+
+The Windows depot is `target/ally/steam/win-unpacked/` with `Tetrilaunch.exe`, `steam_api64.dll` and font notices. The preview definition is [native_windows_preview.vdf](../../store/steam/native_windows_preview.vdf). It uses the existing Windows depot and leaves production packaging alone. Never include `steam_appid.txt`. A preview requires a SteamPipe account. No Steamworks settings, release branch or other depots are changed by building locally.
 
 Launch the Steam edition through App 5270760. Its [Steamworks client](https://docs.rs/steamworks/0.13.1/steamworks/struct.Client.html) starts before graphics. It shows the current location in Rich Presence, pumps callbacks and pauses play during the overlay. Bind Steam Input as a standard gamepad. The 21 approved API names come from the existing [catalog](../../store/steam/achievements/catalog.json). Unlocks come from saved native proofs. Pending stores retry after failure. Account changes stop saves and achievement submission. The disposable practice, reference, benchmark and no-save modes bypass session initialization.
 

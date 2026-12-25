@@ -52,9 +52,9 @@ for channel in standalone steam; do
         mv "$root/"* "$output/"
     else
         if grep -q steam "$stage/imports"; then exit 1; fi
-        zip -qj "$stage/Tetrilaunch-Ally.zip" "$root/"*
-        unzip -tq "$stage/Tetrilaunch-Ally.zip"
-        mv "$stage/Tetrilaunch-Ally.zip" "$dest/"
+        zip -qj "$stage/Tetrilaunch-Windows.zip" "$root/"*
+        unzip -tq "$stage/Tetrilaunch-Windows.zip"
+        mv "$stage/Tetrilaunch-Windows.zip" "$dest/"
     fi
 done
-sha256sum "$dest/Tetrilaunch-Ally.zip" "$dest/steam/win-unpacked/Tetrilaunch.exe"
+sha256sum "$dest/Tetrilaunch-Windows.zip" "$dest/steam/win-unpacked/Tetrilaunch.exe"
