@@ -79,7 +79,8 @@ on:
       - 'app/desktop/scripts/check-version.mjs'
       - '.github/workflows/ios.yml'
   push:
-    tags: ["v*"]
+    # Beta tags are inert. Only an explicit iOS dispatch may use one.
+    tags: ["v*", "!v*-testflight.*"]
   workflow_dispatch:
     inputs:
       capacitor:
@@ -164,7 +165,7 @@ jobs:
       # lets a dispatch pin itself to an existing v* tag, so the ref alone
       # cannot tell a release from a rehearsal aimed at one.
       CAPACITOR: ${{ github.event_name == 'workflow_dispatch' && inputs.capacitor }}
-      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
+      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && ((github.event_name == 'push' && !contains(github.ref, '-testflight.')) || (github.event_name == 'workflow_dispatch' && inputs.publish)) }}
     defaults:
       run:
         working-directory: app
@@ -186,13 +187,12 @@ jobs:
       # Android were left out of the fix, so the three workflows could disagree
       # about what a tag meant while each of them passed.
       #
-      # First, and before `npm ci`: the script is two package.json reads with
-      # node builtins, and macOS minutes bill at 10x. RELEASE_TAG is empty on a
-      # dispatch, which reduces it to the check that the two committed versions
-      # agree — worth having on a rehearsal too.
+      # Validate before importing any credentials. A TestFlight-only tag
+      # must name the exact committed version and use the Rust build.
       - name: Check the version against the tag
         env:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          TESTFLIGHT_BETA: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-testflight.') && !inputs.capacitor }}
         run: npm --prefix desktop run check:version
 
       - name: Install dependencies
@@ -413,6 +413,17 @@ jobs:
             args+=(-exportPath "$RUNNER_TEMP/export")
           fi
           xcodebuild "${args[@]}"
+
+      # A status inquiry cannot roll back an upload. Never retry a delivery
+      # just because an optional read failed after xcodebuild succeeded.
+      - name: Read Apple processing and TestFlight status
+        if: env.PUBLISH == 'true' && contains(github.ref, '-testflight.')
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: node ../prototypes/native-bay/ios/testflight-status.mjs
 
       # A rehearsal leaves the thing it built, the way android.yml's does: the
       # signed ipa is the artifact worth inspecting, and it is also the evidence

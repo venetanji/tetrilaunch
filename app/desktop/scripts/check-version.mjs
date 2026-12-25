@@ -45,7 +45,13 @@ if (cargo.name !== "tetrilaunch-bay" || cargo.version !== app.version || locked?
 const tag = process.env.RELEASE_TAG;
 if (tag) {
   const expected = `v${app.version}`;
-  if (tag !== expected) {
+  // The suffix belongs only to an explicitly dispatched iOS beta. Keep
+  // the marketing version numeric and leave all other tag checks exact.
+  const prefix = expected + "-testflight.";
+  const valid = process.env.TESTFLIGHT_BETA === "true"
+    ? tag.startsWith(prefix) && /^[1-9][0-9]*$/.test(tag.slice(prefix.length))
+    : tag === expected;
+  if (!valid) {
     fail(
       `tag ${tag} does not match the committed version ${app.version} (expected ${expected}). ` +
         `Check the release commit and tag before publishing.`,

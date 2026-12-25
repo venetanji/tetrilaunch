@@ -6,7 +6,8 @@ name: Android build & release
 on:
   push:
     branches: [staging]
-    tags: ["v*"]
+    # Beta tags are inert. Only an explicit iOS dispatch may use one.
+    tags: ["v*", "!v*-testflight.*"]
   pull_request:
     paths:
       - "app/**"
@@ -119,7 +120,7 @@ jobs:
           if-no-files-found: error
 
   bundle:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && !contains(github.ref, '-testflight.')
     runs-on: ubuntu-latest
     environment: android-build
     defaults:

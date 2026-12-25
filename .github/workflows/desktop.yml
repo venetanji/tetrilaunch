@@ -17,7 +17,8 @@ on:
       - 'app/package*.json'
       - 'store/steam/**'
   push:
-    tags: ["v*"]
+    # Beta tags are inert. Only an explicit iOS dispatch may use one.
+    tags: ["v*", "!v*-testflight.*"]
   release:
     types: [published]
   workflow_dispatch:
@@ -91,7 +92,7 @@ jobs:
           retention-days: 14
 
   package:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !contains(github.ref, '-testflight.')
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75

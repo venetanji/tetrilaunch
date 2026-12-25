@@ -13,6 +13,14 @@ Use the Actions artifacts for review. A manual branch dispatch exercises the pro
 
 **Before a public cutover**, test an update over a real installation with saved progress and purchases. Rust uses its own save format. Legacy progress migration, mobile entitlements and restore, account services and online leaderboard parity are outstanding. Verify touch, audio, suspend/resume, safe areas, controller input and saves on hardware, and check the signed Steam overlay, achievements and Cloud paths in playtest. Do not promise those services or automatic migration based on a successful packaging run. Keep the existing web game, Capacitor and Electron sources for comparison.
 
+## TestFlight-only beta
+
+Use a reviewed Rust revision that passes the native checks. The reserved tag format is `vX.Y.Z-testflight.N`, where X.Y.Z matches all manifests and N is a positive integer. The app keeps the numeric marketing version. The existing iOS workflow run number supplies the Apple build number.
+
+All three push triggers exclude these tags. After pushing a new beta tag, manually dispatch `ios.yml` on that tag with `publish=true` to upload. Leave the Capacitor option off. The same `ios-build` environment and App Store profile apply. With publish off the dispatch exports a signed rehearsal. The desktop and Play workflows refuse these tags. Official release tags retain their existing automation.
+
+Check the upload in Actions and the build processing state in App Store Connect before retrying. This operation does not submit a version for App Store review. Rust pilots are separate from existing progress, and purchase restore is unavailable in this build.
+
 ## Legacy Capacitor instructions
 
 The app has always been a Capacitor project on paper, but there was no working

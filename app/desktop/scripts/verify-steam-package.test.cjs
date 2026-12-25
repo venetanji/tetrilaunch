@@ -196,3 +196,44 @@ test('packaged payload rejects omitted Auto-Cloud save implementation',async t=>
  const built=await packaged(t,{omit:'steam-save.js'});
  assert.throws(built.verify,/steam-save/);
 });
+
+test("TestFlight-only tags require explicit iOS dispatch and cannot trigger other packages", async () => {
+  const { spawnSync } = require("node:child_process");
+  const version = require("../package.json").version;
+  const release = "v" + version;
+  const beta = release + "-testflight.1";
+  const readWorkflow = async name => yaml.load(await fs.readFile(
+    path.resolve(__dirname, "../../../.github/workflows", name + ".yml"), "utf8"));
+  const [desktop, android, ios] = await Promise.all(["desktop", "android", "ios"].map(readWorkflow));
+  for (const workflow of [desktop, android, ios]) {
+    assert.deepEqual(workflow.on.push.tags, ["v*", "!v*-testflight.*"]);
+  }
+  const flight = ios.jobs.testflight;
+  assert.equal(flight.environment, "ios-build");
+  const check = flight.steps.find(step => step.env?.RELEASE_TAG);
+  const value = (expression, ref, event, publish, capacitor = false) => vm.runInNewContext(
+    expression.replace(/^\$\{\{|\}\}$/g, ""), {
+      github: { ref, event_name: event }, inputs: { publish, capacitor },
+      startsWith: (text, prefix) => text.startsWith(prefix),
+      contains: (text, part) => text.includes(part),
+    });
+  const tag = "refs/tags/" + beta;
+  for (const job of [desktop.jobs.package, android.jobs.bundle]) {
+    assert.equal(value(job.if, tag, "workflow_dispatch", true), false);
+    assert.equal(value(job.if, "refs/tags/" + release, "push", false), true);
+  }
+  assert.equal(value(flight.env.PUBLISH, tag, "workflow_dispatch", true), true);
+  assert.equal(value(flight.env.PUBLISH, tag, "workflow_dispatch", false), false);
+  assert.equal(value(flight.env.PUBLISH, tag, "push", false), false);
+  assert.equal(value(flight.env.PUBLISH, "refs/heads/main", "workflow_dispatch", true), false);
+  assert.equal(value(flight.env.PUBLISH, "refs/tags/" + release, "push", false), true);
+  assert.equal(value(check.env.TESTFLIGHT_BETA, tag, "workflow_dispatch", true), true);
+  assert.equal(value(check.env.TESTFLIGHT_BETA, tag, "workflow_dispatch", true, true), false);
+  for (const [ref, allow, ok] of [[beta, true, true], [beta, false, false], [release, false, true],
+    [release + "-testflight.0", true, false], [beta + ".extra", true, false], ["v0.0.0-testflight.1", true, false]]) {
+    const result = spawnSync(process.execPath, [path.join(__dirname, "check-version.mjs")], {
+      env: { ...process.env, RELEASE_TAG: ref, TESTFLIGHT_BETA: String(allow) }, encoding: "utf8",
+    });
+    assert.equal(result.status, ok ? 0 : 1, ref + " " + result.stdout + result.stderr);
+  }
+});
