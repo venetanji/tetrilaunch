@@ -170,9 +170,28 @@ impl Batch {
             } else {
                 bits
             };
-            self.glyph([center, y, 24., 24.], color, bits);
+            let label = s
+                .hud
+                .as_ref()
+                .and_then(|h| h.pad_hints.as_ref())
+                .and_then(|buttons| buttons.get(i));
+            let cy = if let Some(name) = label {
+                let w = (57. / name.len() as f32).min(11.);
+                self.condensed(
+                    x - w * name.len() as f32 / 2.,
+                    y + 8.,
+                    w,
+                    12.,
+                    if stock == Some(0) { IRON } else { WHITE },
+                    name,
+                );
+                y - 7.
+            } else {
+                y
+            };
+            self.glyph([center, cy, 24., 24.], color, bits);
             if let Some(n) = stock {
-                self.condensed(x + 9., y - 7., 12., 14., color, &n.to_string());
+                self.condensed(x + 9., cy - 7., 12., 14., color, &n.to_string());
             }
             if selected {
                 let w = hint.len() as f32 * 12.;

@@ -23,6 +23,20 @@ const BUTTONS: [Button; 16] = [
     Button::DPadRight,
 ];
 
+fn controller_style(pad: Option<&Gilrs>) -> Option<campaign::PadStyle> {
+    let (_, device) = pad?.gamepads().next()?;
+    Some(
+        if device.vendor_id() == Some(0x054c)
+            || device.name().contains("DualSense")
+            || device.name().contains("DualShock")
+        {
+            campaign::PadStyle::PlayStation
+        } else {
+            campaign::PadStyle::Standard
+        },
+    )
+}
+
 fn swap_binding<T: PartialEq>(list: &mut [T], index: usize, value: T) {
     if let Some(other) = list.iter().position(|v| *v == value) {
         list.swap(index, other)
@@ -138,7 +152,6 @@ pub struct Native {
     pad: Option<Gilrs>,
     buttons: [bool; 16],
     stick: [f32; 2],
-    target_stick: [f32; 2],
     smooth: [f32; 2],
     nav_axis: [bool; 2],
     repeat: Option<(usize, Instant)>,
@@ -168,11 +181,12 @@ impl Native {
         ))
     }
     fn with_devices(
-        c: Career,
+        mut c: Career,
         storage: save::Storage,
         audio: audio::Audio,
         pad: Option<Gilrs>,
     ) -> Self {
+        c.pad_style = controller_style(pad.as_ref());
         Self {
             c,
             storage,
@@ -197,7 +211,6 @@ impl Native {
             pad,
             buttons: [false; 16],
             stick: [0.; 2],
-            target_stick: [0.; 2],
             smooth: [0.; 2],
             nav_axis: [false; 2],
             repeat: None,
@@ -218,7 +231,6 @@ impl Native {
         self.buttons.fill(false);
         self.held.clear();
         self.stick = [0.; 2];
-        self.target_stick = [0.; 2];
         self.smooth = [0.; 2];
         self.repeat = None;
         self.nav_axis = [false; 2];
@@ -368,13 +380,49 @@ impl Native {
         match axis {
             Axis::LeftStickX => self.stick[0] = value,
             Axis::LeftStickY => self.stick[1] = value,
-            Axis::RightStickX => self.target_stick[0] = value,
-            Axis::RightStickY => self.target_stick[1] = value,
             _ => (),
+        }
+    }
+    fn play_button(&mut self, i: usize) {
+        let Some(action) = self
+            .c
+            .settings
+            .pads
+            .iter()
+            .position(|&v| usize::from(v) == i)
+        else {
+            return;
+        };
+        if !(3..=6).contains(&action) {
+            self.command(action);
+            return;
+        }
+        // Manual D-pad trim moves one increment per press.
+        self.view.pointer = None;
+        if let (Some(sim), Some(bay)) = (&mut self.sim, &self.c.bay) {
+            let delta = 0.4 / (19. * bay.level.launch_power);
+            match action {
+                3 => sim.trim(-0.035, 0.),
+                4 => sim.trim(0.035, 0.),
+                5 => sim.trim(0., delta),
+                _ => sim.trim(0., -delta),
+            }
         }
     }
     fn pads(&mut self, d: &Display) {
         while let Some(ev) = self.pad.as_mut().and_then(Gilrs::next_event) {
+            if matches!(ev.event, EventType::Connected | EventType::Disconnected) {
+                self.c.pad_style = controller_style(self.pad.as_ref());
+                if self
+                    .c
+                    .menu
+                    .as_ref()
+                    .is_some_and(|m| m.title == "Controller")
+                    && self.c.capture.is_none()
+                {
+                    self.c.bindings(true);
+                }
+            }
             if !self.focused {
                 continue;
             }
@@ -425,35 +473,8 @@ impl Native {
                                 _ => continue,
                             },
                         );
-                    } else if let Some(a) = self
-                        .c
-                        .settings
-                        .pads
-                        .iter()
-                        .position(|&v| usize::from(v) == i)
-                    {
-                        // The original D-pad nudges once per press. Only the
-                        // analogue stick and keyboard dials use a held rate.
-                        if (3..=6).contains(&a) {
-                            self.view.pointer = None;
-                            if let (Some(sim), Some(bay)) = (&mut self.sim, &self.c.bay) {
-                                let delta = 0.4 / (19. * bay.level.launch_power);
-                                sim.trim(
-                                    match a {
-                                        3 => -0.035,
-                                        4 => 0.035,
-                                        _ => 0.,
-                                    },
-                                    match a {
-                                        5 => delta,
-                                        6 => -delta,
-                                        _ => 0.,
-                                    },
-                                );
-                            }
-                        } else {
-                            self.command(a);
-                        }
+                    } else {
+                        self.play_button(i);
                     }
                 }
                 EventType::AxisChanged(axis, value, _) => self.pad_axis(axis, value),
@@ -515,9 +536,9 @@ impl Native {
         let sim = self.sim.as_mut().unwrap();
         sim.set_auto_held(auto);
         // Share the mouse target and its solver, including aim before fire.
-        // Returning the right stick to neutral keeps the chosen point.
-        if self.drag.is_none() && self.lob.is_none() {
-            if let Some(delta) = target_delta(self.target_stick) {
+        // Returning the left stick to neutral keeps the chosen point.
+        if !settings.stick_sling && self.drag.is_none() && self.lob.is_none() {
+            if let Some(delta) = target_delta(self.stick) {
                 let target = sim.move_target(self.view.pointer, delta);
                 self.view.pointer = Some(target);
                 self.view.hovered = None;
@@ -526,22 +547,19 @@ impl Native {
                 return;
             }
         }
-        let [mut x, mut y] = self.stick.map(stick_rate);
         if settings.stick_sling {
             if let Some([dx, dy]) = stick_pull(&mut self.smooth, self.stick, settings.stick_assist)
             {
                 self.view.pointer = None;
                 sim.pull(dx, dy);
             }
-            x = 0.;
-            y = 0.;
         }
-        if angle != 0. || power != 0. || x != 0. || y != 0. {
+        if angle != 0. || power != 0. {
             self.view.pointer = None;
         }
         sim.trim(
-            (angle - y) * 0.0175,
-            (power + x) * 0.2 / (19. * self.c.bay.as_ref().unwrap().level.launch_power),
+            angle * 0.0175,
+            power * 0.2 / (19. * self.c.bay.as_ref().unwrap().level.launch_power),
         );
     }
     fn point(&mut self, d: &Display, p: winit::dpi::PhysicalPosition<f64>) {
@@ -892,7 +910,7 @@ mod tests {
         assert_eq!((pad[0], pad[7]), (2, 0));
     }
     #[test]
-    fn right_stick_moves_holds_and_fires_at_the_school_gap() {
+    fn left_stick_moves_holds_and_fires_at_the_school_gap() {
         let mut storage = save::Storage::open(true).unwrap();
         let mut c = storage.enter(140, false);
         navigate(&mut c, Key::Enter);
@@ -910,24 +928,27 @@ mod tests {
         let [x, y] = target_delta([1., 1.]).unwrap();
         assert!((x.hypot(y) - 440. * STEP as f32).abs() < 0.001);
 
-        // No mouse event. One 120 Hz step at full deflection moves 3.67 px.
         game.pad_axis(Axis::RightStickY, 1.);
         game.movement();
+        assert_eq!(game.view.pointer, Some([1120., 700.]));
+        // No mouse event. One 120 Hz step at full deflection moves 3.67 px.
+        game.pad_axis(Axis::LeftStickY, 1.);
+        game.movement();
         assert!((game.view.pointer.unwrap()[1] - 696.3333).abs() < 0.1);
-        game.pad_axis(Axis::RightStickY, -1.);
-        game.pad_axis(Axis::RightStickX, 1.);
+        game.pad_axis(Axis::LeftStickY, -1.);
+        game.pad_axis(Axis::LeftStickX, 1.);
         for _ in 0..40 {
             game.movement();
         }
         assert_eq!(game.view.pointer, Some([1200., 700.]));
-        game.pad_axis(Axis::RightStickY, 0.);
-        game.pad_axis(Axis::RightStickX, -1.);
+        game.pad_axis(Axis::LeftStickY, 0.);
+        game.pad_axis(Axis::LeftStickX, -1.);
         for _ in 0..22 {
             game.movement();
         }
         let target = game.view.pointer.unwrap();
         assert!((target[0] - 1120.).abs() < 1.);
-        game.pad_axis(Axis::RightStickX, 0.);
+        game.pad_axis(Axis::LeftStickX, 0.);
         game.movement();
         assert_eq!(game.view.pointer, Some(target));
         assert!(game.cursor.is_none());
@@ -949,20 +970,47 @@ mod tests {
         navigate(&mut c, Key::Enter);
         let mut game = Native::with_devices(c, storage, Default::default(), None);
         game.load_bay();
-        game.pad_axis(Axis::RightStickY, -1.);
+        game.pad_axis(Axis::LeftStickY, -1.);
         game.movement();
         game.command(2);
-        game.pad_axis(Axis::RightStickY, 1.);
+        game.pad_axis(Axis::LeftStickY, 1.);
         game.movement();
         assert!((game.view.pointer.unwrap()[1] - 636.3333).abs() < 0.1);
-        game.pad_axis(Axis::RightStickY, 0.);
-        game.pad_axis(Axis::LeftStickX, -0.7);
+        game.pad_axis(Axis::LeftStickY, 0.);
+        game.play_button(14);
         game.movement();
         assert!(game.view.pointer.is_none());
         assert!(game.sim.as_ref().unwrap().scene().guide.last().unwrap()[1] > 639.);
-        game.pad_axis(Axis::RightStickX, 1.);
+        game.pad_axis(Axis::LeftStickX, 1.);
         game.release();
-        assert_eq!(game.target_stick, [0.; 2]);
+        assert_eq!(game.stick, [0.; 2]);
+    }
+
+    #[test]
+    fn controller_system_labels_follow_the_buttons_that_arm_and_fire() {
+        let mut storage = save::Storage::open(true).unwrap();
+        let mut c = storage.enter(140, false);
+        navigate(&mut c, Key::Enter);
+        navigate(&mut c, Key::Enter);
+        c.bay.as_mut().unwrap().level.bomb_charges = 1;
+        let mut game = Native::with_devices(c, storage, Default::default(), None);
+        game.c.pad_style = Some(campaign::PadStyle::PlayStation);
+        game.load_bay();
+        let index = |button| BUTTONS.iter().position(|b| *b == button).unwrap();
+        assert_eq!(
+            game.c.hud().pad_hints.unwrap(),
+            ["L2", "L1", "R1", "Square", "Triangle", "Options"]
+        );
+        game.play_button(index(Button::North));
+        assert_eq!(game.sim.as_ref().unwrap().scene().active, 1);
+        game.play_button(index(Button::North));
+        swap_binding(&mut game.c.settings.pads, 8, index(Button::West) as u8);
+        assert_eq!(game.c.hud().pad_hints.unwrap()[4], "Square");
+        game.play_button(index(Button::West));
+        game.play_button(index(Button::South));
+        let scene = game.sim.as_ref().unwrap().scene();
+        assert_eq!(scene.bombs.len(), 1);
+        assert_eq!(scene.charges[1], 0);
     }
 
     #[test]

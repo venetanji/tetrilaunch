@@ -277,6 +277,7 @@ pub struct Hud {
     pub complete: bool,
     pub refit: bool,
     pub hint_keys: [String; 7],
+    pub pad_hints: Option<[&'static str; 6]>,
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Record {
@@ -360,6 +361,7 @@ pub struct Career {
     pub quit: bool,
     pub paused: bool,
     pub settings: Settings,
+    pub pad_style: Option<PadStyle>,
     pub capture: Option<(bool, usize)>,
     pub slot: usize,
     pub switch: Option<usize>,
@@ -785,14 +787,14 @@ impl Career {
     fn controls(&mut self) {
         let s = &self.settings;
         let mut m=Menu::new("Settings and controls").back(if self.paused{"pause"}else{"home"})
-            .info("Right stick moves the target. Left stick adjusts aim. Point and click to launch, scroll for loft or right-click to rotate. F11 toggles fullscreen.")
+            .info("Move the target with the left stick. Release to hold. Use the D-pad to trim angle and power. Stick pull switches to slingshot aim.")
             .item(Choice::new("Keyboard bindings","keys")).item(Choice::new("Controller bindings","pads"));
         for (title, key, value) in [
             ("Music", "music", s.music),
             ("Sound effects", "sound", s.sound),
             ("Visual effects", "fx", s.fx),
             ("Wheel rotates", "wheel", s.wheel_rotates),
-            ("Stick smoothing", "assist", s.stick_assist),
+            ("Pull smoothing", "assist", s.stick_assist),
             ("Stick pull", "sling", s.stick_sling),
         ] {
             m = m.item(
@@ -811,7 +813,10 @@ impl Career {
             .info("Choose an action and press a new control. Assigned controls swap places.");
         for (i, name) in LABELS.iter().enumerate() {
             let key = if pad {
-                pad_name(self.settings.pads[i]).to_owned()
+                self.pad_style
+                    .unwrap_or_default()
+                    .name(self.settings.pads[i])
+                    .to_owned()
             } else {
                 key_label(&self.settings.keys[i]).to_owned()
             };
@@ -837,18 +842,35 @@ impl Career {
             limit: (32 + b.level.pile_allowance).max(1) as usize,
             complete: r.is_some() && b.level.id == 10,
             refit: r.is_some() && b.level.id.is_multiple_of(3),
+            pad_hints: self
+                .pad_style
+                .map(|pad| [9, 1, 2, 7, 8, 11].map(|i| pad.name(self.settings.pads[i]))),
             hint_keys: [9, 1, 2, 7, 8, 11, 0].map(|i| key_label(&self.settings.keys[i]).to_owned()),
         }
     }
 }
-pub fn pad_name(b: u8) -> &'static str {
-    [
-        "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Select", "Start", "L3", "R3", "Up", "Down",
-        "Left", "Right",
-    ]
-    .get(b as usize)
-    .copied()
-    .unwrap_or("?")
+#[derive(Clone, Copy, Default, Debug)]
+pub enum PadStyle {
+    #[default]
+    Standard,
+    PlayStation,
+}
+impl PadStyle {
+    fn name(self, b: u8) -> &'static str {
+        match self {
+            Self::PlayStation => [
+                "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Create",
+                "Options", "L3", "R3", "Up", "Down", "Left", "Right",
+            ],
+            Self::Standard => [
+                "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Select", "Start", "L3", "R3", "Up",
+                "Down", "Left", "Right",
+            ],
+        }
+        .get(b as usize)
+        .copied()
+        .unwrap_or("?")
+    }
 }
 
 #[test]
