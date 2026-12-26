@@ -31,8 +31,9 @@ store homepage or GitHub Releases (which would bypass the paid desktop store).
 
 Existing TestFlight and Android closed-testing entry points remain under a
 collapsed, explicitly labeled testing section. They are not public store links.
-The original privacy and terms documents are copied without changing legal text;
-their home-link label changes from “Play Tetrilaunch” to “Tetrilaunch home”. The marketing-specific support page
+The original privacy and terms documents use the site’s reading styles and
+home navigation. A build test checks that the policy text stays identical.
+The marketing-specific support page
 explains the browser transition, retained local saves, lack of automatic save
 transfer, and the existing support email for prior web purchase/account help.
 The native support source is unchanged.
@@ -66,3 +67,17 @@ staging smoke checks. Unknown routes return 404, not the game or an SPA fallback
 `node --test marketing/build.test.mjs` exercises the basic artifact boundary.
 The repository-level marketing tests cover the detailed distribution and browser
 migration behavior. Run the existing app validation gates before pushing.
+
+## Website artwork
+
+The homepage shares the transparent logo and flying TV icon with the Steam library.
+The 7∶3 panorama and 1200 × 630 social card come from the same campaign artwork.
+The four gallery panels are web copies of Steam PC captures sunset, 05, 06 and 09.
+For replacements, export 1440 × 810 WebP files from those captures and check each
+caption against the action shown. Keep the uncropped HUD and avoid annotations.
+
+The bottom skyline comes from the native Launch Bay skyline. The Launch Pad
+diagram uses the intact keyboard and bumper from the top of the native cargo
+sheet, at (240, 0, 480, 120) and (720, 0, 360, 240). Its shape follows the
+first room in the game's fit_rooms.rs. Revealing it only moves two pictures.
+It runs without a game runtime, audio, an account or a gameplay session.

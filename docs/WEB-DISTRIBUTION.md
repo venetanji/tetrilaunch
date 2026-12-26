@@ -40,8 +40,8 @@ available during the transition; do not replace it with a 404 or game fallback.
 
 ## Store destinations and release checklist
 
-Lead with [Steam wishlists](https://store.steampowered.com/app/5270760/).
-Link the [current mobile edition](https://apps.apple.com/us/app/tetrilaunch/id6807063851)
+Lead with [Steam wishlists](https://store.steampowered.com/app/5270760/Tetrilaunch/).
+Link the [current mobile edition](https://apps.apple.com/hk/app/tetrilaunch/id6807063851)
 below the PC screenshots. Keep Android labelled as closed testing until the public
 listing can be verified. Recheck store availability before deployment.
 

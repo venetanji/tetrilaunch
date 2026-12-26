@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tetrilaunch · A scrapyard physics puzzler</title>
-  <meta name="description" content="Fire breakable tetrominoes from a scrapyard cannon. Clear rows and hit your quota before the last beat in ten music-driven bays. Wishlist Tetrilaunch on Steam.">
-  <meta name="theme-color" content="#100e20">
+  <title>Tetrilaunch · A physics puzzle game in a musical scrapyard</title>
+  <meta name="description" content="Fire a TV from a cannon. Stack breakable junk, clear rows and make quota by the last beat. Explore ten musical scrapyards and 30 shape puzzles. Wishlist Tetrilaunch on Steam.">
+  <meta name="theme-color" content="#121127">
   <link rel="canonical" href="https://tetrilaunch.com/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Tetrilaunch">
-  <meta property="og:description" content="One cannon. Ten scrapyards. Make quota by the last beat.">
+  <meta property="og:description" content="Fire a TV from a cannon. Stack breakable junk and make quota by the last beat.">
   <meta property="og:url" content="https://tetrilaunch.com/">
   <meta property="og:image" content="https://tetrilaunch.com/art/social-card.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -23,63 +23,107 @@
 <body>
   <header>
     <nav class="wrap" aria-label="Main">
-      <a class="brand" href="/"><img width="42" height="42" alt="" src="/art/shortcut.png">Tetrilaunch</a>
+      <a class="brand" href="/"><img width="40" height="40" alt="" src="/art/shortcut.png">Tetrilaunch</a>
       <a href="#game">Gameplay</a>
+      <a href="#puzzles">Puzzles</a>
       <a href="#stores">Stores</a>
       <a href="/support">Support</a>
     </nav>
   </header>
   <main>
     <section class="hero" aria-label="Tetrilaunch on Steam">
+      <div class="sky" aria-hidden="true">
+        <img width="2800" height="1200" src="/art/launch-bay.webp" fetchpriority="high" alt="">
+        <i></i><i></i><i></i><i></i>
+      </div>
       <div class="wrap">
         <h1><img width="1280" height="720" src="/art/library-logo.png" alt="Tetrilaunch"></h1>
-        <p>Fire a TV. Stack a keyboard.<br>Make quota by the last beat.</p>
+        <p>Fire a TV from a cannon.<br>Clear rows of breakable junk.</p>
         <a class="steam" href="https://store.steampowered.com/app/5270760/Tetrilaunch/" target="_blank" rel="noopener">
           <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
             <path d="M.45 19.8A16 16 0 1 0 .03 15l8.55 3.53a4.5 4.5 0 0 1 2.74-.84l4.05-5.85a6 6 0 1 1 6.16 6.14l-5.78 4.15a4.62 4.62 0 0 1-9.12 1.08z"/>
-            <circle cx="21.42" cy="11.94" r="3.96"/><circle cx="21.42" cy="11.94" r="3.05" fill="var(--gold)"/>
+            <circle cx="21.42" cy="11.94" r="3.96"/><circle cx="21.42" cy="11.94" r="3.05" fill="var(--mint)"/>
             <path d="M8 23.8a3.52 3.52 0 1 0 2-4.9l2.32.96a2.62 2.62 0 1 1-2 4.84z"/>
           </svg>
           Wishlist on Steam
         </a>
       </div>
     </section>
-    <section id="game" class="wrap game">
-      <div class="brief">
-        <p class="label">How to play</p>
-        <h2>Every shot <br>costs cash.</h2>
-        <p>Rotate a piece, line up the arc and let it fly. Clip the compactor and your perfect fit could break apart. Fill a row to get paid.</p>
-        <p>Each of the ten bays runs for one song. Keep enough cash for quota when the music stops. Spend the salvage you earn on upgrades back in the Workshop.</p>
+    <section id="game" class="wrap">
+      <div class="intro">
+        <h2>The song is<br> your timer.</h2>
+        <p>Each of the ten bays has its own track. Rotate a piece, aim and let it fly. Every shot costs cash. Each row you feed the compactor pays you back. You need enough cash to meet quota on the last beat.</p>
       </div>
       <fieldset>
-        <legend>PC gameplay</legend>
-        <input type="radio" name="bay" id="launch" checked>
-        <label for="launch">01 Launch</label>
-        <input type="radio" name="bay" id="cryo">
-        <label for="cryo">06 Cryo</label>
-        <input type="radio" name="bay" id="gravity">
-        <label for="gravity">09 Gravity</label>
-        <div class="monitor">
-          <img width="1440" height="810" src="/art/launch.webp" alt="Launch Bay gameplay with the cannon on the left and a compactor beside the stack">
-          <img width="1440" height="810" src="/art/cryo.webp" alt="Cryo Bay’s ice palace under the aurora">
-          <img width="1440" height="810" src="/art/gravity.webp" alt="Gravity Well gameplay in front of a swirling black hole">
+        <legend class="sr">PC gameplay by bay</legend>
+        <input class="sr" type="radio" name="bay" id="launch" checked>
+        <label for="launch"><span>01</span>Launch Bay</label>
+        <input class="sr" type="radio" name="bay" id="foundry">
+        <label for="foundry"><span>05</span>Foundry</label>
+        <input class="sr" type="radio" name="bay" id="cryo">
+        <label for="cryo"><span>06</span>Cryo Bay</label>
+        <input class="sr" type="radio" name="bay" id="gravity">
+        <label for="gravity"><span>09</span>Gravity Well</label>
+        <div class="monitor" aria-live="polite">
+          <figure>
+            <img width="1440" height="810" src="/art/launch.webp" alt="Launch Bay on PC with the cannon on the left and a compactor beside the stack">
+            <figcaption>Follow the dotted arc. Catch the edge of the press and your cargo can split apart.</figcaption>
+          </figure>
+          <figure>
+            <img width="1440" height="810" src="/art/foundry.webp" alt="Foundry gameplay on PC with glowing lava behind the compactor">
+            <figcaption>Count in fives. When the lead melody kicks in, the whole mountain range erupts.</figcaption>
+          </figure>
+          <figure>
+            <img width="1440" height="810" src="/art/cryo.webp" alt="Cryo Bay on PC under the aurora">
+            <figcaption>Watch the aurora move with the music above the ice palace.</figcaption>
+          </figure>
+          <figure>
+            <img width="1440" height="810" src="/art/gravity.webp" alt="Gravity Well gameplay on PC in front of a swirling black hole">
+            <figcaption>By the ninth bay, you’re stacking scrap on the edge of a black hole.</figcaption>
+          </figure>
         </div>
       </fieldset>
+      <p class="workshop">Hit milestones to earn salvage, then upgrade your rig in the Workshop.</p>
     </section>
-    <section id="stores">
+    <section id="puzzles">
       <div class="wrap">
-        <p class="label">Store pages</p>
+        <input class="sr" type="checkbox" id="solution" aria-describedby="target">
+        <div class="challenge">
+          <h2>Two shots.<br>One outline.</h2>
+          <p>Launch Pad gives you a keyboard and a spring bumper. Can you see how they fit? You’ll have to land both pieces and let them settle inside the outline.</p>
+          <p>Unlock three puzzles with each new tier, for 30 in all.</p>
+          <label for="solution"><span>Show the fit</span><span>Reset the pieces</span></label>
+        </div>
+        <div class="diagram">
+          <span class="sr" id="target">A four-block base with three blocks above its right end and one centered on top.</span>
+          <p role="status">Keyboard on the bottom. Bumper upside down on the right.</p>
+          <svg viewBox="0 0 400 300" aria-hidden="true">
+            <path d="M2 298V202H102V102H202V2H298V102H398V298Z"/>
+            <path d="M102 202V298M102 202H398M200 102H298M200 102V298M300 102V298"/>
+          </svg>
+          <img class="bumper" src="/art/bumper.webp" width="360" height="240" alt="">
+          <img class="keyboard" src="/art/keyboard.webp" width="480" height="120" alt="">
+        </div>
+      </div>
+    </section>
+    <section id="stores" aria-label="Store pages">
+      <div class="wrap">
         <h2>Get Tetrilaunch</h2>
-        <a href="https://store.steampowered.com/app/5270760/Tetrilaunch/" target="_blank" rel="noopener"><strong>Steam</strong><span>Wishlist on Steam ↗</span></a>
-        <a href="https://apps.apple.com/hk/app/tetrilaunch/id6807063851" target="_blank" rel="noopener"><strong>iPhone &amp; iPad</strong><span>Download on the App Store ↗</span></a>
-        <div aria-disabled="true"><strong>Android</strong><span>Public store listing pending</span></div>
-        <p>Images show the upcoming PC edition. The current mobile edition looks and plays differently.</p>
+        <div class="platforms">
+          <a href="https://store.steampowered.com/app/5270760/Tetrilaunch/" target="_blank" rel="noopener">
+            <strong>PC</strong><span>Wishlist on Steam</span>
+          </a>
+          <a href="https://apps.apple.com/hk/app/tetrilaunch/id6807063851" target="_blank" rel="noopener">
+            <strong>iPhone &amp; iPad</strong><span>Download on the App Store</span>
+          </a>
+          <div aria-disabled="true"><strong>Android</strong><span>Public store listing pending</span></div>
+        </div>
+        <p>On mobile, play through Tier 3 for free. A one-time purchase opens the remaining tiers as you earn them. These screenshots show the upcoming PC edition. The current mobile release looks and plays differently.</p>
         <details>
-          <summary>Looking for the mobile test?</summary>
-          <p>Testing builds are separate from the public store release. Availability is limited by the testing platforms.</p>
-          <p><a href="https://testflight.apple.com/join/nfQJAZJK" target="_blank" rel="noopener">iPhone &amp; iPad · TestFlight beta</a></p>
-          <p><a href="https://groups.google.com/g/tetrilaunch" target="_blank" rel="noopener">Android · closed-testing group</a></p>
-          <p>For Android, join the group first to access the closed-test instructions.</p>
+          <summary>Mobile testing links</summary>
+          <p>Testing builds are separate from the public release. For Android, join the group to get the test instructions.</p>
+          <a href="https://testflight.apple.com/join/nfQJAZJK" target="_blank" rel="noopener">TestFlight beta</a>
+          <a href="https://groups.google.com/g/tetrilaunch" target="_blank" rel="noopener">Android testing group</a>
         </details>
       </div>
     </section>
