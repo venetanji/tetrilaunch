@@ -1,25 +1,34 @@
 # Google Play — listing, Data safety, and store assets
 
-Everything the Play Console asks for that isn't the build itself. The build side
-(signing, `.aab`, versionCode) is in [docs/NATIVE.md](NATIVE.md#release-signing).
+For the Rust game, start with the [current release checklist](NATIVE.md),
+[store assets](#store-assets) and [listing copy](#listing-copy). The earlier
+Capacitor notes on accounts, data safety and paywall configuration describe
+the old package. Review the current signed app and SDK disclosures before
+making store declarations.
 
 | | |
 |---|---|
-| Package name | `com.tetrilaunch.app` (`applicationId`, from `capacitor.config.ts`) |
+| Package name | `com.tetrilaunch.app` (`prototypes/native-bay/android/app/build.gradle`) |
 | Category | Games → Puzzle |
 | Orientation | Landscape only |
 | Min / target SDK | 24 / 36 |
-| Permissions | `INTERNET`, and nothing else |
+| Game manifest permissions | `INTERNET`, `VIBRATE` |
 | Contact | gio@shicheng.com.hk |
 
 ---
 
 ## Google Play + RevenueCat purchase setup
 
-This is the first-time setup runbook for the one-time Full Game purchase used by this repo.
-The code integration and release automation already exist; the remaining work
-is store-side configuration. Console labels move occasionally, but the objects
-and identifiers below are the important part.
+The Rust game offers **Trial / Unlock** in the title menu. Android's
+[`GameActivity`](../prototypes/native-bay/android/app/src/main/java/com/tetrilaunch/app/GameActivity.java)
+looks up the current lifetime package, displays the local price in a native
+confirmation and checks the `full_game` entitlement. The trial includes Tiers
+1–3 and nine puzzles. The purchase lets the player progress through Tier 10 and
+all 30 puzzles.
+
+> The setup notes below cover the previous Capacitor release. Its hosted
+> paywall, PWA, test key instructions and release triggers are historical.
+> Use the [Rust build and purchase checks](NATIVE.md) for the current game.
 
 ### Identifiers that must agree
 
@@ -34,9 +43,6 @@ and identifiers below are the important part.
 The product ID above is a convention chosen for this app, not
 strings compiled into it. The entitlement is different: changing its spelling
 in RevenueCat would let a payment succeed without unlocking the app.
-
-Full Game opens earned Tiers 4–10 and removes the three-clears-per-UTC-day
-Contract limit. It does not skip Tier progression or open the Skydeck directly.
 
 The PWA uses the same entitlement through RevenueCat Web Billing. Configure a
 web app and lifetime package in the same project, connect its supported payment
@@ -176,64 +182,66 @@ open or production testing remains a deliberate Play Console action.
 
 ## Store assets
 
-```bash
-cd app && npm run store:graphics    # -> store/play/
-```
-
-| Asset | Requirement | Status |
+| Placement | Image | File in `store/play/` |
 |---|---|---|
-| App icon | 512×512 PNG, no alpha | `store/play/icon-512.png` |
-| Feature graphic | **exactly** 1024×500, no alpha | `store/play/feature-graphic-1024x500.png` |
-| Phone screenshots | 2–8, **strict 16:9 or 9:16**, 320–3840px per side | `store/play/screenshots-16x9/` |
-| Tablet screenshots | optional, but needed to be listed as tablet-optimised; 10-inch slot needs ≥1080px sides | same six files |
+| Store icon | 512 × 512 RGBA, opaque square | `icon-512.png` |
+| Feature graphic | 1024 × 500 RGB | `feature-graphic-1024x500.png` |
+| Full game purchase | 512 × 512 RGB | `iap-full-game-512.png` |
+| Phone and tablet gallery | Eight 2400 × 1350 landscape JPEGs | `screenshots-16x9/` |
+| Wide phone reference only | Six 2376 × 1080 landscape JPEGs | `screenshots/` |
 
-Both generated assets come from committed SVG in `app/resources/`, and
-`store-graphics.mjs` asserts the exact dimensions and the absence of an alpha
-channel rather than trusting the rasterizer — Play rejects both silently late in
-the submission flow.
+Use the 16∶9 set for the [Play listing](https://support.google.com/googleplay/android-developer/answer/9866151).
+Lead with the shot over Launch Bay, the row clear at Foundry and the Punch
+Card puzzle. Keep the wide phone set for reviewing the layout.
 
-The feature graphic is **deliberately text-free**. The wordmark needs Orbitron
-and the rasterizer has no access to it (the same constraint that stripped
-"TETRI" out of `icon.svg`); a substituted system font would look worse than no
-text, and Play draws the app name beside this graphic anyway.
+The two square masters live in `store/appstore/`. The feature graphic uses
+the shared illustration and lettering from `store/steam/art/`. From the
+repository root, after installing the app dependencies, run
+
+```bash
+node app/scripts/rasterize-assets.mjs --native
+npm --prefix app run store:graphics
+npm --prefix app run store:copy
+node tests/mobile-art.mjs
+```
 
 ### Capturing screenshots
 
-The Console enforces **strict 16:9/9:16** on this form (2026-08). A full-screen
-phone capture is 2376×1080 — that's 2.2:1 and does not qualify, so device
-screencaps can't be uploaded as-is. The upload set in
-`store/play/screenshots-16x9/` comes from headless Chrome against the live
-site, at exact-16:9 viewports sized so both sides clear the 10-inch tablet
-slot's ≥1080px floor:
+The galleries were rendered separately for each display in the Rust game
+at `17bba11`. A disposable local build used the mobile interface on a virtual
+display, with no simulated notch or OS bars. Each JPEG shows the full
+framebuffer at its listed resolution. The stills use the regular physics
+simulation and real controls, with no captions or device frames added.
+These are simulated displays. Check hardware safe areas separately.
 
-- menu and boards: 960×540 CSS at deviceScaleFactor 2.5 → 2400×1350. The CSS
-  width matters: at desktop widths the menu's two columns drift apart and the
-  shot is mostly void; 960px triggers the phone-landscape layout it was
-  designed around.
-- gameplay: 1280×720 at 1.875 → 2400×1350, after dismissing whatever teaching
-  card is up and hiding the desktop-only `.kbd-hint` strip. A fresh profile now
-  starts in **Flight School**, whose lesson card dismisses with
-  `[data-action="coach-done"]`; the four-card run coach it replaced is
-  still reachable from Play → Guided Tutorial and dismisses with
-  `[data-action="coach-skip"]`. Click whichever is present. Either way the shot
-  wants a real pile in it, so fire a few shipments before capturing — a bay on
-  its opening frame is an empty floor.
+For new shots, start a disposable pilot and capture these scenes in order.
+The two additional images at the end are for [iPhone and iPad](ios.md#listing-requirements).
+The trial ends at Tier 3. Mark later tiers as part of the full game in the listing.
 
-One set of six serves the phone slot and both tablet slots, and satisfies
-promotion eligibility (≥4 shots, ≥3 at 16:9 and ≥1080px).
+| Frame | Scene | Setup |
+|---|---|---|
+| 01 | Launch Bay | Tier 2, seed 145, aim after seven shots |
+| 02 | Foundry | Tier 3, seed 218, catch the press after nine shots |
+| 03 | Punch Card | Tier 4, puzzle 12, line up the opening shape |
+| 04 | Cryo Bay | Tier 4, seed 448, nine shots |
+| 05 | Workshop | Tier 4, select Bond Emitter |
+| 06 | Gravity Well | Tier 4, seed 128, eight shots |
+| 07 | Puzzle selection | Tier 4, Assembly Line |
+| 08 | Freight Yard | Tier 3, seed 174, six shots |
+| 09 | Tier elevator | Select the Foundry floor |
+| 10 | Title | Trial player with a pilot licence |
 
-Device screencaps (`adb exec-out screencap -p > shot.png`) are still useful as
-marketing frames. Two gotchas, both of which produce a **completely black PNG**
-rather than an error: the screen must be **on and unlocked** (a locked device
-screencaps as black), and check the **screen timeout** first — at the
-15-second default you lose the screen between navigating and capturing.
-
-Worth including: the menu (it states the pitch in the game's own words), a mid-
-flight shot with the aim arc live, a line clearing, the Workshop, and Contracts.
+The sample rig uses Launcher Coils I, Reactor Output II and Demolition Rack I.
+The gallery shows a mix of trial and full game scenes. Keep the puzzle and
+Workshop shots alongside action shots so players can see what they can do
+between runs.
 
 ---
 
 ## Data safety
+
+> Legacy Capacitor reference. Do not submit these answers or the old CSV for
+> the Rust package without reviewing the current app and its dependencies.
 
 Play's Data safety form is a **declaration you are held to** — a mismatch
 between it and observed network behaviour is an enforcement matter, not a
@@ -351,71 +359,57 @@ the app transmits, and the app transmits the same bytes under either answer.
 **Short description** (80 max):
 
 ```
-Fire tetrominoes from a cannon, stack the bay, and beat the compactor.
+Fire a TV from a cannon. Stack the scrapyard and make quota by the last beat.
 ```
 
 **Full description** (4000 max):
 
 ```
-Tetrominoes, but you have to aim.
+A television is in the cannon. A keyboard is balanced on the edge of the pile. Can you land the TV in the gap without bringing the whole stack down?
 
-Tetrilaunch is a neon-arcade physics puzzle. You don't drop pieces — you load
-them into a cannon and arc them across the bay. Where they land is up to you,
-gravity, and whatever is already stacked down there.
+Pull back to aim, rotate your cargo and release to fire. Fill a row and the compactor pays out. Each shot costs money. Even when you hit your quota, one more launch could put you back in the red.
 
-Fill a row and the compactor takes it. Miss, and it sweeps anyway.
+PLAY THE WHOLE SONG
 
-DEEP RUN
-Ten bays, one run. Every stop makes you harden one difficulty axis for the rest
-of the run — and the last one offers two clauses for the final bay and lets you
-pick your poison.
+Each of ten bays has its own track. Watch a train race through Freight Yard and the volcanoes wake up in Foundry. Finish the song at or above quota. Already there? Risk another shot for bonus points and scrap, or protect your lead.
 
-CONTRACTS
-Short, sharp challenges with fixed objectives. Retry as often as you like —
-these are for learning a technique, not for grinding.
+BUILD YOUR RIG
 
-WORKSHOP
-Salvage from clearing a Tier's Contracts and beating its run buys permanent
-unlocks. Rig strength is capped per Tier. Completing a Tier — its run plus
-the required Contracts — unlocks the next Tier and raises the build-budget
-ceiling, so the leaderboard stays honest.
+Between bays, choose the next hazard. Rebar holds together under pressure. Frozen cargo needs a hit to thaw. A hard landing can set off a volatile piece and take half your pile with it.
 
-WHAT MAKES IT DIFFERENT
-• Real physics — pieces tumble, settle, and knock each other loose
-• Aim is a skill, not a menu; the arc is yours to read
-• A hazard ratchet every bay — you choose which axis hardens, never whether
-• Built for landscape, on phone and tablet
-• Plays offline. No account, no sign-up, no ads
+Spend scrap on mid-run refits. Bring salvage to the Workshop for permanent upgrades. Fit a stronger reactor, take a demolition charge or save for another slot.
 
-The whole game is on the device. Submit a score to the online leaderboard if you
-want to, with whatever name you like — that is the only thing that ever leaves
-your phone, and only when you choose to send it.
+SOLVE 30 SHAPE PUZZLES
+
+The press stops. The clock disappears. You get a fixed set of pieces and one outline to fill. Let the pile settle, undo a shot and try a different angle. Each new tier opens three more puzzles. You can climb the elevator without solving them.
+
+START FREE
+
+Play through Tier 3 and its nine puzzles for free. One purchase gives you access to all ten tiers and all 30 puzzles as you progress. Your pilot's progress is saved on this device.
 ```
 
 **What's new** (500 max):
 
 ```
-The Android purchase screen stays in landscape when opening and returning to the game. Pixel Dreams is the lobby theme. Fire inside, Ecstasy of the senses and Oasis in Paradise score bays 1-3. Contracts use the original first three bay songs at every tier. Pausing and resuming keeps the current music playing without restarting. The congestion loop is quieter.
+Launch whole TVs, keyboards and other breakable cargo into ten scrapyards that move to the music. Each bay lasts a full song. Meet your quota on the last beat to move on.
+
+Try 30 optional shape puzzles with a fixed set of pieces and an undo button. New touch controls show where your shot will land. Feel the cannon signal when it's ready on supported devices.
+
+Play through Tier 3 for free. One purchase opens the rest of the ladder as you progress.
 ```
 
-THE RELEASE NOTES ARE NOT THIS TEXT, and that is the point of keeping it here.
-`docs/releases/<version>.md` carries a paste-ready draft for the GitHub release
-body, which is a page someone reads on purpose — 1.0.6's ran to just over 5,000
-characters, ten times what this field holds. Play's Console truncates an
-over-length paste at the paste, mid-sentence, without refusing it, so pasting
-the draft in here ships a listing that stops inside its first subsection and
-reads like a bug. The field needs its own text, written to its own size, and
-the release page's draft is where the material for it comes from.
+**Full game purchase description**
 
-Rewrite this block every release, with the same three-or-four-beat shape: what
-changed for the player, in the order they will meet it. Apple's "What's New"
-field takes 4,000, so a note that fits here fits there too — one text, both
-stores, checked against the tighter cap.
+```
+Continue past Tier 3 and discover all 30 shape puzzles.
+```
 
-All four fields are length-checked by `npm run store:copy` against Play's
-limits, because the Console truncates rather than warns.
+Run `npm --prefix app run store:copy` to check the four listing fields.
+The App Store uses the same full description and release notes.
 
 ### Content rating
+
+> The following answers relate to the previous Capacitor release.
 
 The questionnaire is per-territory and generated by the IARC, so the answers
 aren't stable enough to record verbatim. The substance:
