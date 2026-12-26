@@ -74,12 +74,33 @@ try {
     });
     const brokenImages = await page.locator('img').evaluateAll(images => images.filter(image => !image.complete || !image.naturalWidth).map(image => image.src));
     assert.deepEqual(brokenImages, [], `${name}: images load`);
-    for (const id of ['cryo', 'gravity', 'launch']) {
+    for (const id of ['foundry', 'cryo', 'gravity', 'launch']) {
       await page.locator('label[for="' + id + '"]').click();
       assert.equal(await page.locator('.monitor img:visible').count(), 1);
       assert.equal(await page.locator('.monitor img:visible').getAttribute('src'), '/art/' + id + '.webp');
     }
-    await page.evaluate(() => scrollTo(0, 0));
+    const monitor = await page.locator('.monitor img:visible').boundingBox();
+    assert.ok(monitor.width >= width * (width <= 760 ? .85 : .56), name + ': full-size screenshot');
+    const solution = page.locator('#solution');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await solution.focus();
+    await page.keyboard.press('Space');
+    assert.ok(await solution.isChecked(), name + ': reveal is keyboard accessible');
+    assert.ok(await page.locator('.diagram [role=status]').isVisible(), name + ': answer revealed');
+    const outline = await page.locator('.diagram svg').boundingBox();
+    const keyboard = await page.locator('.keyboard').boundingBox();
+    const bumper = await page.locator('.bumper').boundingBox();
+    assert.ok(Math.abs(keyboard.x - outline.x) < 1 && Math.abs(keyboard.y + keyboard.height - outline.y - outline.height) < 1,
+      name + ': keyboard forms base of outline');
+    assert.ok(Math.abs(bumper.x + bumper.width - outline.x - outline.width) < 1 && Math.abs(bumper.y - outline.y) < 1,
+      name + ': bumper fills top-right of outline');
+    await page.locator('label[for=solution]').click();
+    assert.ok(!await solution.isChecked(), name + ': tap resets diagram');
+    await page.locator('summary').click();
+    assert.ok(await page.getByRole('link', { name: 'TestFlight beta' }).isVisible());
+    assert.ok(await page.getByRole('link', { name: 'Android testing group' }).isVisible());
+    await page.locator('summary').click();
+    await page.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); });
     await page.screenshot({ path: resolve(shotDir, `${name}.png`), fullPage: true });
   }
   const hrefs = await page.locator('a[href]').evaluateAll(links => links.map(link => link.getAttribute('href')));
@@ -110,8 +131,9 @@ try {
   assert.equal(await page.locator('#stores [aria-disabled="true"] a[href], #stores a[aria-disabled="true"][href]').count(), 0, 'Disabled store cards cannot navigate');
   await page.keyboard.press('Tab');
   assert.ok(await page.evaluate(() => document.activeElement.matches('a[href], button, summary')), 'Keyboard can reach an interactive control');
-  for (const route of ['/about', '/privacy', '/terms', '/support']) {
+  for (const route of ['/about', '/privacy', '/terms', '/support', '/404.html']) {
     const response = await page.goto(origin + route, { waitUntil: 'networkidle' });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), route + ': no overflow');
     assert.equal(response.status(), 200, `Route ${route} exists`);
     assert.equal(await page.locator('canvas, link[rel="manifest"]').count(), 0, `Route ${route} is not the game`);
   }

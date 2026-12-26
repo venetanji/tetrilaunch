@@ -9,10 +9,10 @@ import { execFileSync } from 'node:child_process';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = resolve(root, process.argv.includes('--pages') ? 'app/dist' : 'marketing/dist');
 const sharedArt = ['art/library-logo.png', 'art/shortcut.png'];
-const marketingFiles = ['yard.css', 'art/launch-bay.webp', 'art/social-card.png',
-  'art/launch.webp', 'art/cryo.webp', 'art/gravity.webp', 'index.html', '404.html', 'support.html', 'sw.js', 'retire-pwa.js', '_headers'];
+const marketingFiles = ['yard.css', 'help.css', 'art/launch-bay.webp', 'art/social-card.png',
+  'art/launch.webp', 'art/cryo.webp', 'art/gravity.webp', 'art/foundry.webp',
+  'art/bumper.webp', 'art/keyboard.webp', 'art/skyline.webp', 'index.html', '404.html', 'support.html', 'sw.js', 'retire-pwa.js', '_headers'];
 const publicFiles = [
-  'favicon.svg', 'icons/apple-touch-icon.png',
   'fonts/fonts.css', 'fonts/OFL.txt', 'fonts/jetbrains-mono-variable.woff2',
   'fonts/orbitron-variable.woff2', 'fonts/press-start-2p-400.woff2',
   'fonts/rajdhani-500.woff2', 'fonts/rajdhani-600.woff2', 'fonts/rajdhani-700.woff2',
@@ -33,8 +33,13 @@ for (const file of sharedArt) copy('store/steam', file);
 for (const file of marketingFiles) copy('marketing', file);
 for (const file of publicFiles) copy('app/public', file);
 for (const file of policyFiles) {
-  // Keep the authoritative legal content; only the home link's label changes.
+  // Keep the authoritative policy text and links under the website’s reading styles.
   const html = readFileSync(resolve(root, 'app/public', file), 'utf8')
+    .replace(/    <style>[\s\S]*?<\/style>/, `    <link rel="icon" href="/art/shortcut.png">
+    <link rel="apple-touch-icon" href="/art/shortcut.png">
+    <link rel="stylesheet" href="/fonts/fonts.css">
+    <link rel="stylesheet" href="/help.css">`)
+    .replace('<p class="eyebrow">Tetrilaunch</p>', '<a href="/"><img width="36" height="36" alt="" src="/art/shortcut.png">Tetrilaunch</a>')
     .replace('>Play Tetrilaunch</a>', '>Tetrilaunch home</a>')
     .replace('</head>', '  <script src="/retire-pwa.js" defer></script>\n  </head>');
   writeFileSync(resolve(output, file), html);

@@ -55,3 +55,11 @@ test('public pages link verified stores while keeping Android pending', () => {
     assert.doesNotMatch(html, /href="https:\/\/play\.google\.com/, `${page}: no unverified Android listing`);
   }
 });
+test('the website presents the same policy text as the native applications', () => {
+  for (const path of ['privacy.html', 'terms.html']) {
+    const policy = base => readFileSync(`${root}${base}/${path}`, 'utf8').match(/<h1>[\s\S]*?(?=<footer>)/)?.[0];
+    const authoritative = policy('app/public');
+    assert.ok(authoritative, `${path} has a policy body`);
+    assert.equal(policy('marketing/dist'), authoritative, path);
+  }
+});
