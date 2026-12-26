@@ -745,6 +745,9 @@ pub fn action(c: &mut Career, action: &str) -> bool {
                 order[i] = 0
             }
             if run.quote(order).is_some() {
+                if verb == "add" {
+                    c.feedback = Some(crate::haptics::Pulse::Success);
+                }
                 c.progress.order = order;
                 refit(c, run);
                 // After removing a line the Undo button is gone. Keep
@@ -762,6 +765,9 @@ pub fn action(c: &mut Career, action: &str) -> bool {
         }
         "pay" if phase == Phase::Refit => {
             if let Some(paid) = run.quote(c.progress.order) {
+                if c.progress.order.iter().any(|&n| n > 0) {
+                    c.feedback = Some(crate::haptics::Pulse::Success);
+                }
                 c.run = Some(paid);
                 c.progress.phase = Phase::Draft;
                 draft(c, paid)

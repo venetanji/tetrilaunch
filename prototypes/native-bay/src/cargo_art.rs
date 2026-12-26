@@ -210,7 +210,7 @@ impl Paint {
                     };
                     if rim(3) {
                         c = INK;
-                    } else if rim(5) {
+                    } else if rim(6) {
                         c = tint(c, 0xbdefff, 0.69);
                     } else if hash > 252 && c != INK {
                         c = tint(c, MILK, 0.34);

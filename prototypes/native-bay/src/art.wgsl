@@ -679,48 +679,6 @@ fn rail(p: vec2f, size: vec2f, side: f32, signal: vec3f, drive: vec2f) -> vec3f 
     return c * (0.86+0.17*grit);
 }
 
-// The eight material rows share the same icon positions, including on
-// fragments. Preserve the painted diamonds, incandescent seams and frost.
-fn cargo_finish(face: vec4f, material: vec4f, source: vec2u) -> vec4f {
-    let finish = source.y/240u;
-    if finish==0u {return face;}
-    let p = vec2i(i32(source.x),i32(source.y%240u));
-    var badge = vec2i(177,177);
-    if p.x>=240 {badge=vec2i(672,62);}
-    if p.x>=720 {badge=vec2i(1017,62);}
-    if p.x>=1080 {badge=vec2i(1362,177);}
-    if p.x>=1440 {badge=vec2i(1507,182);}
-    if p.x>=1800 {badge=vec2i(2097,62);}
-    if p.x>=2160 {badge=vec2i(2222,57);}
-    let d = abs(p-badge);
-    if d.x+d.y<=select(32,46,finish==2u) {return material;}
-    let m = material.rgb;
-    let value = dot(face.rgb,vec3f(0.27,0.56,0.17));
-    var dark = vec3f(0.075,0.06,0.13);
-    var lit = vec3f(0.94,0.84,0.74);
-    var mark = false;
-    switch finish {
-        case 1u: {mark = m.r > 0.62 && m.b < 0.32;}
-        case 2u: {
-            dark=vec3f(0.22,0.02,0.06); lit=vec3f(1.45,0.38,0.19);
-            mark=m.g>0.58 && m.b<0.42;
-        }
-        case 3u: {lit=vec3f(0.39,1.12,1.52); mark=m.b>0.86 && m.g>0.78;}
-        case 4u: {lit=vec3f(0.79,0.48,0.55); mark=m.r>0.77 && m.b<0.38;}
-        case 5u: {lit=vec3f(0.86,0.47,1.); mark=m.r>0.56 && m.b>0.65;}
-        case 6u: {
-            lit=vec3f(0.62,0.68,1.36);
-            mark=(m.r>0.75 && m.g<0.5) || (m.b>0.87 && m.g>0.65);
-        }
-        default: {lit=vec3f(1.46,0.96,0.28); mark=m.r>0.98 && m.g>0.84;}
-    }
-    let coating=mix(dark,lit,clamp(value*1.12,0.,1.));
-    // The old keyboard has ivory keys in this strip. They belong to the
-    // instrument, unlike the shared hazard decals and edge stripes.
-    if p.x>335 && p.x<626 && p.y>45 && p.y<94 && finish!=4u {mark=false;}
-    return vec4f(select(coating,m,mark && material.a>0.75),face.a);
-}
-
 // Address both faces by the shared boundary in unrotated cargo space.
 // The final two 20px strips hold matching contours for opposing faces.
 fn torn_edge(face: vec4f, seam: u32, along: u32, depth: u32, second: bool, lod: u32, metal: vec3f) -> vec4f {
@@ -829,12 +787,9 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             }
             let mask = u32(v.style.w) & 15u;
             let theme = u32(v.style.w) >> 4u;
-            var tile = textureLoad(yard, source >> vec2u(lod), i32(lod));
-            if theme!=0u {
-                let art=vec2u(source.x,theme + source.y%240u);
-                let face=textureLoad(yard,art >> vec2u(lod),i32(lod));
-                tile=cargo_finish(face,tile,source);
-            }
+            // Only standard cargo has a per-bay atlas offset.
+            let art = source + vec2u(0u, theme);
+            var tile = textureLoad(yard, art >> vec2u(lod), i32(lod));
             if mask!=0u {
                 tile=tear(tile,origin,texel,mask,theme,lod);
             }

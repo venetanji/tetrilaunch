@@ -151,7 +151,18 @@ impl Target {
     }
 }
 
+// cannon.ts keeps a full horizontal pull one cell inside the playfield.
+// The fixed dead zone belongs to the thumb, even when the cannon moves.
+const DRAG_MIN: f32 = 28.;
+const DRAG_MAX: f32 = super::PIVOT[0] - super::CELL;
+
 impl Sim {
+    pub const MIN_FIRE_RATIO: f32 = 0.3;
+
+    pub fn drag_for_power(ratio: f32) -> f32 {
+        DRAG_MIN + (DRAG_MAX - DRAG_MIN) * ratio.clamp(0., 1.)
+    }
+
     pub fn finished(&self) -> bool {
         self.over
     }
@@ -164,7 +175,7 @@ impl Sim {
         self.angle = -dy
             .atan2(-dx)
             .clamp(-std::f32::consts::FRAC_PI_3, std::f32::consts::FRAC_PI_3);
-        self.power = ((length - 28.) / 82.).clamp(0., 1.);
+        self.power = ((length - DRAG_MIN) / (DRAG_MAX - DRAG_MIN)).clamp(0., 1.);
         self.power
     }
     // Replay original recorded angles independently of the live pointer.

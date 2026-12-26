@@ -284,6 +284,7 @@ fn profile_lock_roundtrip_isolation_and_corrupt_file_protection() {
     let mut c = storage.enter(10, false);
     c.profile.salvage = 15;
     c.settings.music = false;
+    c.settings.haptics = false;
     c.switch = Some(1);
     storage.flush(&mut c).unwrap();
     assert_eq!(c.profile.salvage, 0);
@@ -293,6 +294,12 @@ fn profile_lock_roundtrip_isolation_and_corrupt_file_protection() {
     let c = load().unwrap().enter(1, false);
     assert_eq!(c.profile.salvage, 15);
     assert!(!c.settings.music);
+    assert!(!c.settings.haptics);
+    assert!(
+        serde_json::from_str::<Settings>(r#"{"sound":false}"#)
+            .unwrap()
+            .haptics
+    );
     let file = path.join("career.json");
     fs::write(&file, "invalid").unwrap();
     assert!(load().is_err());

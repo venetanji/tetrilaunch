@@ -1,4 +1,4 @@
-use super::{Batch, Scene, GOLD, HOT, WHITE};
+use super::{Batch, Scene, GOLD, HOT, IRON, WHITE};
 
 // Fourteen columns cover the widest configured bay. Only count slow
 // cargo supported from the floor, including an overhang one cell across.
@@ -37,13 +37,14 @@ impl Furnace {
         for (h, goal) in self.height.iter_mut().zip(target) {
             *h += (goal - *h) * ease;
         }
-        // Follow the same three pressure levels as the congestion loop.
-        let pressure = if scene.severe {
-            1.
+        // Ramp up on congestion, but extinguish the warning immediately
+        // when the penalty ends, even if the pile is still tall.
+        if scene.overloaded {
+            let pressure = if scene.severe { 1. } else { 0.5 };
+            self.heat += (pressure - self.heat) * ease;
         } else {
-            0.5 * f32::from(scene.overloaded)
-        };
-        self.heat += (pressure - self.heat) * ease;
+            self.heat = 0.;
+        }
     }
 
     pub(super) fn draw(&self, b: &mut Batch, time: f32) {
@@ -58,7 +59,9 @@ impl Furnace {
                 (h + self.height[i + 1]) * 0.5
             };
             let high = f32::max(left, right);
-            if high > 2. {
+            if high > 2. && self.heat == 0. {
+                b.rod([x, 718. - left], [x + 40., 718. - right], 2., IRON);
+            } else if high > 2. {
                 // Include the tallest tongue and its halo (shader case 8).
                 let span = (high + 36. + 72. * self.heat).ceil();
                 let strip = b.shape([x + 20., 720. - span * 0.5, 40., span], HOT, 8.);
@@ -160,15 +163,25 @@ fn furnace_pressure_lifts_the_crest_and_adds_sparks_without_moving_the_pile() {
             color: 0,
         });
     }
-    for (stage, heat, sparks) in [(0, 0, 2), (1, 128, 4), (2, 255, 6), (0, 0, 2)] {
+    for (stage, heat, sparks) in [(0, 0, 0), (1, 128, 4), (2, 255, 6), (0, 0, 0)] {
         scene.overloaded = stage > 0;
         scene.severe = stage == 2;
         let before = f.heat;
         f.update(&scene, 1. / 60.);
-        assert!((before - f.heat).abs() < 0.1);
+        if stage == 0 {
+            // No lingering burn on the first frame after pressure drops.
+            assert_eq!(f.heat, 0.);
+        } else {
+            assert!((before - f.heat).abs() < 0.1);
+        }
         f.update(&scene, 4.);
         let mut batch = Batch::default();
         f.draw(&mut batch, 0.3);
+        if stage == 0 {
+            assert_eq!(batch.0.len(), 2);
+            assert!(batch.0.iter().all(|q| q.style[0] == 0. && q.rect[3] == 2.));
+            continue;
+        }
         let strip = batch
             .0
             .iter()

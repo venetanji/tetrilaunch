@@ -80,6 +80,7 @@ fn foreground() -> Vec<u8> {
         CARGO_HEIGHT,
         cargo,
     );
+    widen_cargo_rims(cargo);
     let (yard, themes) = yard.split_at_mut(((THEMES_Y - CARGO_HEIGHT) * WIDTH * 4) as usize);
     let (themes, flight) = themes.split_at_mut(((FLIGHT_Y - THEMES_Y) * WIDTH * 4) as usize);
     cargo_art::paint(themes);
@@ -108,6 +109,42 @@ fn foreground() -> Vec<u8> {
         dst[16 * 120 * 4..20 * 120 * 4].copy_from_slice(row);
     }
     rgba
+}
+
+// The source has a three-texel ink keyline and a four-texel reflection.
+// Carry each finish's own reflection one texel further inward before
+// downsampling. Leave the silhouette and the joints between cells intact.
+fn widen_cargo_rims(sheet: &mut [u8]) {
+    const INK: [u8; 4] = [9, 9, 28, 255];
+    let pixels = sheet.as_chunks_mut::<4>().0;
+    // Never sample an adjacent atlas entry when probing an outward edge.
+    let cell = |i: usize| {
+        (
+            i / (WIDTH * TEXELS) as usize,
+            i % WIDTH as usize / TEXELS as usize,
+        )
+    };
+    for i in 0..pixels.len() {
+        if pixels[i] != INK {
+            continue;
+        }
+        for step in [1, -1, WIDTH as isize, -(WIDTH as isize)] {
+            let at = |n| i.wrapping_add_signed(step * n);
+            let end = at(7);
+            if cell(i) != cell(end) || pixels[end][3] != 255 || pixels[end] == INK {
+                continue;
+            }
+            if pixels[at(1)] == INK
+                && pixels[at(2)] == INK
+                && (3..7).all(|k| {
+                    let [r, g, b, a] = pixels[at(k)];
+                    a == 255 && r.max(g).max(b) >= 150
+                })
+            {
+                pixels[end] = pixels[at(6)];
+            }
+        }
+    }
 }
 
 // A pair of 20-texel strips per profile. A bent tab on one side
@@ -268,15 +305,15 @@ pub(super) fn atlas(
 }
 
 impl Batch {
-    // Keep the original material coordinates. The upper bits select a row
-    // of alternate faces, leaving the four exposed-edge bits intact.
+    // The first two texture rows are standard cargo. Leave all special
+    // finishes on the same painted objects, including their broken edges.
     pub(super) fn cargo_set(&mut self, first: usize, bay: usize) {
         if !(2..=10).contains(&bay) {
             return;
         }
         let row = THEMES_Y + (bay as u32 - 2) * 2 * TEXELS;
         for q in &mut self.0[first..] {
-            if matches!(q.style[0], 5. | 11.) && q.glyph[0] >> 16 < CARGO_HEIGHT / 2 {
+            if matches!(q.style[0], 5. | 11.) && q.glyph[0] >> 16 < 2 * TEXELS {
                 q.style[3] += (row << 4) as f32;
             }
         }
@@ -477,6 +514,17 @@ fn all_salvage_tiles_remain_available_for_the_yard() {
             .filter(|i| pixels[i * 4 + 3] == 255)
             .count();
         assert!(opaque > 5000, "empty salvage tile {id}: {opaque}");
+    }
+}
+
+#[test]
+fn each_finish_keeps_its_ink_and_extends_the_tv_highlight_one_texel_inward() {
+    let pixels = sheet().as_chunks::<4>().0;
+    for finish in 0..crate::model::FINISHES.len() as u32 {
+        let i = ((2 * TEXELS * finish + TEXELS) * WIDTH) as usize;
+        assert_eq!(pixels[i..i + 3], [[9, 9, 28, 255]; 3]);
+        assert_eq!(pixels[i + 7], pixels[i + 6]);
+        assert_ne!(pixels[i + 8], pixels[i + 7]);
     }
 }
 
@@ -727,7 +775,7 @@ fn distinct_cargo_for_each_bay_stays_inside_the_physical_cells() {
 }
 
 #[test]
-fn the_belt_ghost_and_severed_objects_keep_one_set_and_material() {
+fn only_standard_cargo_changes_with_the_bay_on_the_belt_ghost_pile_and_fragments() {
     use crate::model::FINISHES;
     for bay in 1..=10 {
         let row = if bay == 1 {
@@ -773,7 +821,7 @@ fn the_belt_ghost_and_severed_objects_keep_one_set_and_material() {
                 assert_eq!(b.0[1].glyph, b.0[2].glyph);
                 assert_eq!(b.0[1].glyph, b.0[3].glyph);
                 for (i, q) in b.0.iter().enumerate().skip(1) {
-                    assert_eq!(q.style[3] as u32 >> 4, row);
+                    assert_eq!(q.style[3] as u32 >> 4, if finish == 0 { row } else { 0 });
                     assert_eq!((q.glyph[0] >> 16) / (2 * TEXELS), u32::from(finish));
                     if i >= 4 {
                         assert_eq!(

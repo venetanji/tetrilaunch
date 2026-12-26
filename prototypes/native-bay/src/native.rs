@@ -2,6 +2,7 @@ use super::*;
 use art::Hit;
 use campaign::{Career, Menu};
 use gilrs::{Axis, Button, EventType, Gilrs};
+use haptics::Pulse;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 const BUTTONS: [Button; 16] = [
@@ -80,12 +81,14 @@ fn stick_pull(smooth: &mut [f32; 2], stick: [f32; 2], assist: bool) -> Option<[f
     if len == 0. {
         return None;
     }
-    let ratio = ((len * 240. - 28.) / 192.).clamp(0., 1.);
-    let distance = (28. + 82. * ratio) / len;
+    // Preserve the original gamepad response independently of touch travel.
+    let ratio = (len * 240. - 28.) / 192.;
+    let distance = sim::Sim::drag_for_power(ratio) / len;
     Some([smooth[0] * distance, -smooth[1] * distance])
 }
 fn navigate(c: &mut Career, k: Key) {
     if matches!(k, Key::Space | Key::Enter | Key::NumpadEnter) && c.dismiss_unlock() {
+        c.feedback = Some(Pulse::Tap);
         return;
     }
     let Some(menu) = &c.menu else { return };
@@ -122,12 +125,12 @@ fn navigate(c: &mut Career, k: Key) {
     match k {
         Key::Escape => {
             let id = menu.back.clone();
-            c.action(&id);
+            c.activate(&id);
         }
         Key::Space | Key::Enter | Key::NumpadEnter => {
             if let Some(i) = menu.items.get(c.focus).filter(|i| !i.disabled) {
                 let id = i.action.clone();
-                c.action(&id);
+                c.activate(&id);
             }
         }
         _ if len == 0 => (),
@@ -149,6 +152,7 @@ fn navigate(c: &mut Career, k: Key) {
 
 fn tick(c: &mut Career, sim: &mut sim::Sim, events: &mut Vec<Event>) {
     let bonus = sim.bonus_play();
+    let relief = sim.report().incinerated;
     let batch = sim.step();
     let lines = batch
         .iter()
@@ -170,11 +174,20 @@ fn tick(c: &mut Career, sim: &mut sim::Sim, events: &mut Vec<Event>) {
         }
     }
     events.extend(batch);
+    let report = sim.report();
+    if report.incinerated > relief {
+        c.feedback = Some(Pulse::Success);
+    }
     if let Some(run) = &mut c.run {
-        run.congested |= sim.report().congested;
+        run.congested |= report.congested;
     }
     if sim.finished() {
-        c.finish(sim.report());
+        c.feedback = Some(if report.won {
+            Pulse::Success
+        } else {
+            Pulse::Impact
+        });
+        c.finish(report);
     }
 }
 
@@ -190,6 +203,7 @@ pub struct Native {
     events: Vec<Event>,
     clear_until: f32,
     held: HashSet<Key>,
+    rumble: haptics::Pad,
     pad: Option<Gilrs>,
     buttons: [bool; 16],
     stick: [f32; 2],
@@ -282,6 +296,7 @@ impl Native {
             audio,
             events: vec![],
             held: HashSet::new(),
+            rumble: Default::default(),
             pad,
             buttons: [false; 16],
             stick: [0.; 2],
@@ -304,6 +319,7 @@ impl Native {
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     pub(super) fn background(&mut self, d: &mut Display) {
+        self.stop_rumble();
         self.suspended = true;
         self.focused = false;
         self.release();
@@ -410,6 +426,9 @@ impl Native {
             self.apply_target();
         }
         let Some(s) = self.sim.as_mut() else { return };
+        if matches!(i, 1 | 2 | 7..=11) {
+            self.c.feedback = Some(Pulse::Tap);
+        }
         match i {
             0 => self.events.extend(s.fire()),
             1 => {
@@ -537,6 +556,9 @@ impl Native {
                     self.c.bindings(true);
                 }
             }
+            if matches!(ev.event, EventType::Disconnected) {
+                self.rumble.disconnect(ev.id);
+            }
             if !self.focused || self.overlay_active() {
                 continue;
             }
@@ -552,6 +574,7 @@ impl Native {
                         }
                         continue;
                     }
+                    self.rumble.select(ev.id);
                     if self.skip_clear() {
                         continue;
                     }
@@ -591,7 +614,12 @@ impl Native {
                         self.play_button(i);
                     }
                 }
-                EventType::AxisChanged(axis, value, _) => self.pad_axis(axis, value),
+                EventType::AxisChanged(axis, value, _) => {
+                    if value.abs() > 0.35 {
+                        self.rumble.select(ev.id);
+                    }
+                    self.pad_axis(axis, value)
+                }
                 EventType::Disconnected => {
                     self.release();
                     if self.c.menu.is_none() {
@@ -766,11 +794,10 @@ impl Native {
         }
         if let Some(s) = self.sim.as_mut() {
             let power = s.pull(x - a, y - b);
-            if phase == TouchPhase::Ended
-                && power >= 0.3
-                && (0.0..1280.).contains(&x)
-                && (0.0..720.).contains(&y)
-            {
+            // Only the press must be inside the field. The owning finger
+            // can lift in a letterbox or safe margin. Use the full delta
+            // for direction and let pull() cap its power.
+            if phase == TouchPhase::Ended && power >= sim::Sim::MIN_FIRE_RATIO {
                 self.command(0);
             }
         }
@@ -789,7 +816,7 @@ impl Native {
                     self.c.focus = i;
                     if m.items[i].action.starts_with("floor:") {
                         let action = m.items[i].action.clone();
-                        self.c.action(&action);
+                        self.c.activate(&action);
                     } else {
                         navigate(&mut self.c, Key::Enter);
                     }
@@ -799,7 +826,7 @@ impl Native {
                     &mut self.c,
                     if dir > 0 { Key::PageDown } else { Key::PageUp },
                 ),
-                Some(Hit::Beacon) => self.c.action("beacon"),
+                Some(Hit::Beacon) => self.c.activate("beacon"),
                 None => (),
             }
             self.launch_at = self.cursor;
@@ -810,6 +837,18 @@ impl Native {
             } else {
                 self.click = true;
             }
+        }
+    }
+    fn mouse_leave(&mut self) {
+        // Leaving the window ends hover, not a held launch. Focus loss
+        // and suspension still cancel the gesture through release().
+        self.cursor = None;
+        self.view.hovered = None;
+        self.lob = None;
+    }
+    fn mouse_up(&mut self) {
+        if std::mem::take(&mut self.click) {
+            self.command(0);
         }
     }
     fn wheel(&mut self, delta: MouseScrollDelta) {
@@ -843,7 +882,27 @@ impl Native {
         #[cfg(not(feature = "steam"))]
         false
     }
-    fn frame(&mut self, d: &mut Display, frame: wgpu::SurfaceTexture) {
+    fn stop_rumble(&mut self) {
+        self.rumble.stop();
+        #[cfg(feature = "steam")]
+        if let Some(sdk) = &mut self.steam {
+            sdk.stop_rumble();
+        }
+    }
+    fn take_feedback(&mut self) -> Option<Pulse> {
+        let pulse = Pulse::collect(&mut self.c.feedback, &self.events);
+        if !self.c.settings.haptics
+            || !self.focused
+            || self.suspended
+            || self.overlay_active()
+            || self.error.is_some()
+        {
+            self.stop_rumble();
+            return None;
+        }
+        pulse
+    }
+    fn frame(&mut self, d: &mut Display, frame: wgpu::SurfaceTexture, _el: &ActiveEventLoop) {
         #[cfg(feature = "steam")]
         if let Some(sdk) = &mut self.steam {
             let previous = sdk.overlay;
@@ -948,6 +1007,18 @@ impl Native {
         }
         let end_sweep = self.showing_clear();
         let overlay = self.overlay_active();
+        if let Some(pulse) = self.take_feedback() {
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            haptics::phone(pulse, _el);
+            if let Some(pads) = self.pad.as_mut() {
+                self.rumble.play(
+                    pulse,
+                    pads,
+                    #[cfg(feature = "steam")]
+                    self.steam.as_mut(),
+                );
+            }
+        }
         let v = &mut self.view;
         v.practice_track = self.c.bay.as_ref().map_or(13, |b| b.track.min(13));
         v.paused = self.c.paused || self.error.is_some() || !self.focused || overlay;
@@ -1002,7 +1073,7 @@ impl Native {
     ) {
         match d.surface.get_current_texture() {
             Ok(frame) => {
-                self.frame(d, frame);
+                self.frame(d, frame, el);
                 if let Some(stats) = pacing {
                     if self.view.paused {
                         stats.reset();
@@ -1045,6 +1116,7 @@ impl Native {
             WindowEvent::Focused(f) => {
                 self.focused = f;
                 if !f {
+                    self.stop_rumble();
                     self.release();
                     if self.c.menu.is_none() {
                         self.c.pause();
@@ -1077,35 +1149,30 @@ impl Native {
             } => {
                 if let PhysicalKey::Code(k) = event.physical_key {
                     if actionable_key(&mut self.held, k, event.state, event.repeat, is_synthetic) {
+                        self.rumble.deselect();
                         self.key(d, k);
                     }
                 }
             }
             WindowEvent::CursorMoved { position, .. } => self.point(d, position),
-            WindowEvent::CursorLeft { .. } => {
-                self.cursor = None;
-                self.view.hovered = None;
-                self.click = false;
-                self.lob = None;
-            }
+            WindowEvent::CursorLeft { .. } => self.mouse_leave(),
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
-            WindowEvent::MouseInput { state, button, .. } => match (button, state.is_pressed()) {
-                (MouseButton::Left, true) => self.press(None),
-                (MouseButton::Left, false) => {
-                    if std::mem::take(&mut self.click)
-                        && self.cursor.is_some_and(|[x, y]| !on_console(x, y))
-                    {
-                        self.command(0);
+            WindowEvent::MouseInput { state, button, .. } => {
+                if state.is_pressed() {
+                    self.rumble.deselect();
+                }
+                match (button, state.is_pressed()) {
+                    (MouseButton::Left, true) => self.press(None),
+                    (MouseButton::Left, false) => self.mouse_up(),
+                    (MouseButton::Right, true) if self.c.settings.wheel_rotates => {
+                        self.lob = self.cursor.map(|p| (p[1], self.loft))
                     }
+                    (MouseButton::Right, false) => self.lob = None,
+                    (MouseButton::Right, true) => self.command(2),
+                    (MouseButton::Middle, true) => self.command(1),
+                    _ => (),
                 }
-                (MouseButton::Right, true) if self.c.settings.wheel_rotates => {
-                    self.lob = self.cursor.map(|p| (p[1], self.loft))
-                }
-                (MouseButton::Right, false) => self.lob = None,
-                (MouseButton::Right, true) => self.command(2),
-                (MouseButton::Middle, true) => self.command(1),
-                _ => (),
-            },
+            }
             WindowEvent::Touch(t) => self.touch(t.id, t.phase, self.input_point(d, t.location)),
             WindowEvent::RedrawRequested if !self.suspended => {
                 if !cfg!(target_os = "ios") {
@@ -1149,7 +1216,9 @@ mod tests {
         navigate(&mut c, Key::ArrowRight);
         navigate(&mut c, Key::Enter);
         assert_eq!(before, c.profile);
+        assert_eq!(c.feedback.take(), Some(Pulse::Tap));
         navigate(&mut c, Key::Enter);
+        assert_eq!(c.feedback.take(), Some(Pulse::Success));
         assert_eq!(c.profile.salvage, 0);
         assert!(c.profile.has("scrap-cache"));
         select(&mut c, "run:inspect:11");
@@ -1399,14 +1468,112 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_the_aiming_finger_can_launch_and_cancel_never_shoots() {
+    fn aiming_game() -> Native {
         let mut storage = save::Storage::open(true).unwrap();
         let mut c = storage.enter(140, false);
         navigate(&mut c, Key::Enter);
         navigate(&mut c, Key::Enter);
         let mut game = Native::with_devices(c, storage, Default::default(), None);
         game.load_bay();
+        game
+    }
+
+    #[test]
+    fn muted_shot_and_ready_are_felt_once_each_even_when_aiming_for_seconds() {
+        let mut game = aiming_game();
+        game.c.settings.sound = false;
+        game.c.settings.music = false;
+        game.c.action("skip");
+        game.c.action("run:deep");
+        game.load_bay();
+        game.c.feedback = None;
+        assert_eq!(game.take_feedback(), None);
+        game.command(0);
+        assert_eq!(game.take_feedback(), Some(Pulse::Tap));
+        let mut ticks = 0;
+        for _ in 0..480 {
+            let sim = game.sim.as_mut().unwrap();
+            game.events = sim.step();
+            let ready = sim.ready();
+            if game.take_feedback() == Some(Pulse::Ready) {
+                assert!(ready);
+                ticks += 1;
+            }
+        }
+        assert_eq!(ticks, 1);
+        game.events.clear();
+        game.c.activate("toggle:haptics");
+        assert!(!game.c.settings.haptics);
+        game.events.push(Event::Sound(Cue::ReloadReady));
+        assert_eq!(game.take_feedback(), None);
+        game.events.clear();
+        game.c.activate("toggle:haptics");
+        assert_eq!(game.take_feedback(), Some(Pulse::Tap));
+        game.focused = false;
+        game.c.feedback = Some(Pulse::Success);
+        assert_eq!(game.take_feedback(), None);
+        game.focused = true;
+        assert_eq!(game.take_feedback(), None);
+    }
+
+    #[test]
+    fn full_power_pull_fires_one_cell_from_the_wall_and_beyond_it() {
+        // The last movement may be coalesced into the lift on a fast swipe.
+        for (end, moved) in [(40., false), (-16., false), (-128., true)] {
+            let mut game = aiming_game();
+            game.touch(1, TouchPhase::Started, [150., 288.]);
+            if moved {
+                game.touch(1, TouchPhase::Moved, [113., 288.]);
+                assert!(game.sim.as_ref().unwrap().scene().power < 0.3);
+            }
+            game.touch(1, TouchPhase::Ended, [end, 288.]);
+            let shot = game.sim.as_ref().unwrap().scene();
+            assert_eq!(shot.launches, 1, "release at x={end}");
+            assert_eq!(shot.power, 1.);
+            assert_eq!(shot.angle, 0.);
+            assert!(game.drag.is_none());
+        }
+    }
+
+    #[test]
+    fn full_power_pull_can_still_be_retracted_or_cancelled() {
+        let mut game = aiming_game();
+        for (phase, end) in [(TouchPhase::Cancelled, -30.), (TouchPhase::Ended, 99.)] {
+            game.touch(1, TouchPhase::Started, [150., 288.]);
+            game.touch(1, TouchPhase::Moved, [-30., 288.]);
+            assert_eq!(game.sim.as_ref().unwrap().scene().power, 1.);
+            game.touch(1, phase, [end, 288.]);
+            assert_eq!(game.sim.as_ref().unwrap().scene().launches, 0);
+            assert!(game.drag.is_none());
+        }
+    }
+
+    #[test]
+    fn captured_mouse_release_survives_leaving_the_field_but_not_focus_loss() {
+        let mut game = aiming_game();
+        game.mouse_leave();
+        game.press(None);
+        game.mouse_up();
+        assert_eq!(game.sim.as_ref().unwrap().scene().launches, 0);
+
+        game.cursor = Some([700., 120.]);
+        game.press(None);
+        game.mouse_leave();
+        game.release();
+        game.mouse_up();
+        assert_eq!(game.sim.as_ref().unwrap().scene().launches, 0);
+
+        game.cursor = Some([700., 120.]);
+        game.press(None);
+        game.mouse_leave();
+        game.mouse_up();
+        assert!(!game.click);
+        assert_eq!(game.sim.as_ref().unwrap().scene().launches, 1);
+    }
+
+    #[test]
+    fn only_the_aiming_finger_can_launch_and_cancel_never_shoots() {
+        let mut game = aiming_game();
         for phase in [TouchPhase::Cancelled, TouchPhase::Ended] {
             game.touch(1, TouchPhase::Started, [390., 175.]);
             game.touch(1, TouchPhase::Moved, [290., 235.]);
@@ -1424,12 +1591,7 @@ mod tests {
 
     #[test]
     fn second_finger_rotates_without_redirecting_or_firing_the_drag() {
-        let mut storage = save::Storage::open(true).unwrap();
-        let mut c = storage.enter(140, false);
-        navigate(&mut c, Key::Enter);
-        navigate(&mut c, Key::Enter);
-        let mut game = Native::with_devices(c, storage, Default::default(), None);
-        game.load_bay();
+        let mut game = aiming_game();
         game.cursor = Some([100., 110.]);
         let drag = Some((1, [200., 210.]));
         game.drag = drag;

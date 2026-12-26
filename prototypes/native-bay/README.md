@@ -29,15 +29,17 @@ Use `--fullscreen` or press **F11** for borderless fullscreen. Windows starts fu
 | Pause, retry, leave or change settings | P or Escape |
 | Fullscreen | F11 |
 | Controller | A to confirm or fire, B to go back, shoulders to rotate, D-pad to navigate or fine-tune, Start to pause |
-| Phone aim | Pull back in the open area above the instruments and release to fire. While holding the pull, tap the right-side arrows with your other thumb to rotate. The guide stops at first contact with the current stack. |
+| Phone aim | Pull back in the open area above the instruments and release to fire. Full power is one cell short of the left edge when starting at the cannon. Lifting beyond the board still fires. Retract below 30% to cancel. While holding the pull, tap the right-side arrows with your other thumb to rotate. The guide stops at first contact with the current stack. |
 | Controller aim | Move the landing outline with the left stick. Release to hold the target. The D-pad trims angle and power. Stick pull switches the left stick to slingshot aim |
 | Controller systems | Square / X for Bond Breaker, Triangle / Y to arm Demolition, L2 / LT for Thaw Lance. Each needs an available charge. Cross / A fires the armed shot |
+
+**Haptics** in Settings and controls defaults to on for phones and connected controllers. The lightest tick means the cannon is ready. A shot taps, a loss or blast thumps, and a successful clear gives two beats. Sound and haptics are independent. Use a controller button or stick to direct vibration to that controller. The Steam build uses short pulses on Steam Deck, Steam Controller and Switch Pro when Steam Input identifies one pad. Other controllers use motor rumble where supported.
 
 The Controls menu supports rebinding. Focus loss pauses the bay. The dotted guide follows the center of the rotated outline in free flight. Point at the middle of the gap. The outline stops at the floor or right wall and updates as you rotate. A collision with the press or a pile can deflect the shot. Aim over the striped piston. Fill all the marked slots as it advances. A last shot can still pay out after the clock expires. Press once to skip the final line sweep. Turn effects off for an immediate result and a static Flight School badge.
 
 The landing preview follows the worn contour of the cargo. At full lock the tinted piece reaches 33% opacity and the reticle reaches 75%. Both gain half their opacity in the final 15% of reload. The top banner shows your tier and bay. Completed bays are mint and the current bay is amber. On windy bays, the arrow below the banner grows from the center in the direction of the gust. **CALM** means less than 5% of the bay maximum. **STAB** marks active stabilization. Weather Survey adds a white marker for the steady average.
 
-Only **volatile** cargo bears the red flame diamond. It can detonate on a sufficiently hard collision. Demolition is a separate armed charge. Ordinary cargo keeps its bonds until they stretch past the level limit, enter the press band or meet a Bond Breaker. Rebar resists press and stretch. Severed joints shed sparks and fragments. The launcher, preview, intact loads and torn edges use the same material markings.
+Standard objects change with the bay. Special materials keep the same art on the belt, in flight and in broken pieces. A thin line marks the pile until congestion lights the furnace. Only **volatile** cargo bears the red flame diamond. It can detonate on a sufficiently hard collision. Demolition is a separate armed charge. Ordinary cargo keeps its bonds until they stretch past the level limit, enter the press band or meet a Bond Breaker. Rebar resists press and stretch. Severed joints shed sparks and fragments. The launcher, preview, intact loads and torn edges use the same material markings.
 
 ## Locations and music
 

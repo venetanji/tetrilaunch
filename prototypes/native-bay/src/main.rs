@@ -3,6 +3,7 @@ mod audio;
 mod bench;
 mod campaign;
 mod draft;
+mod haptics;
 mod missions;
 mod model;
 mod native;

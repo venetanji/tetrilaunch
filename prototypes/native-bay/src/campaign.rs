@@ -349,6 +349,7 @@ pub const LABELS: [&str; 12] = [
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub haptics: bool,
     pub sound: bool,
     pub music: bool,
     pub fx: bool,
@@ -361,6 +362,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            haptics: true,
             sound: true,
             music: true,
             fx: true,
@@ -401,6 +403,7 @@ pub struct Career {
     pub quit: bool,
     pub paused: bool,
     pub settings: Settings,
+    pub feedback: Option<crate::haptics::Pulse>,
     pub pad_style: Option<PadStyle>,
     pub capture: Option<(bool, usize)>,
     pub slot: usize,
@@ -569,6 +572,19 @@ impl Career {
     pub fn drill(&mut self, id: &str) {
         missions::action(self, &format!("mission:drill:{id}"));
     }
+    // Only explicit menu activations get a tap. Automatic page refreshes
+    // and restoring a career also call action(), but must stay silent.
+    pub fn activate(&mut self, id: &str) {
+        use crate::haptics::Pulse;
+        let salvage = self.profile.salvage;
+        let secret = self.tier_s;
+        self.feedback = Some(Pulse::Tap);
+        self.action(id);
+        if self.profile.salvage < salvage || secret != self.tier_s {
+            self.feedback = Some(Pulse::Success);
+        }
+    }
+
     pub fn action(&mut self, id: &str) {
         if id.starts_with("run:") {
             progression::action(self, id);
@@ -750,6 +766,7 @@ impl Career {
             _ if id.starts_with("toggle:") => {
                 let s = &mut self.settings;
                 let option = match &id[7..] {
+                    "haptics" => &mut s.haptics,
                     "sound" => &mut s.sound,
                     "music" => &mut s.music,
                     "fx" => &mut s.fx,
@@ -773,11 +790,15 @@ impl Career {
         for (title, key, value) in [
             ("Music", "music", s.music),
             ("Sound effects", "sound", s.sound),
+            ("Haptics", "haptics", s.haptics),
             ("Visual effects", "fx", s.fx),
             ("Wheel rotates", "wheel", s.wheel_rotates),
             ("Pull smoothing", "assist", s.stick_assist),
             ("Stick pull", "sling", s.stick_sling),
         ] {
+            if key == "haptics" && !crate::MOBILE && self.pad_style.is_none() {
+                continue;
+            }
             m = m.item(
                 Choice::new(
                     format!("{title}   {}", if value { "On" } else { "Off" }),
