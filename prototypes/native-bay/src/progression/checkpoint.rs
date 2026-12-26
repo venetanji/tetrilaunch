@@ -2,7 +2,7 @@
 // opening state. Never serialize a live physics world or a payable receipt.
 use super::{
     deep_run, draft, launch, refit, Career, Choice, Menu, Phase, Profile, Progress, Run, BONDS,
-    REACTOR, THAW,
+    THAW,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,8 +31,9 @@ impl Checkpoint {
             || profile.licence < 10
             || !(1..=profile.tier()).contains(&r.mark)
             || !(2..=10).contains(&r.bay)
+            // Profile validates ownership. The mounted rack can omit any tool,
+            // including the Reactor, and can change after this snapshot.
             || !r.tiers.iter().all(|&level| level <= 3)
-            || r.tiers[REACTOR] == 0
             || r.bonds > r.tiers[BONDS]
             || r.thaw > 3 * r.tiers[THAW]
             || !(0..=150).contains(&r.carry)
@@ -179,6 +180,7 @@ impl Career {
 
 #[cfg(test)]
 mod tests {
+    use super::super::REACTOR;
     use super::*;
     use crate::campaign::Report;
     use crate::save::Storage;
@@ -224,6 +226,26 @@ mod tests {
         press(c, "play");
         press(c, "run:deep");
         press(c, "run:recover");
+    }
+
+    #[test]
+    fn save_and_resume_a_run_with_the_reactor_stowed() {
+        let mut c = Career::default();
+        c.action("skip");
+        assert!(c.profile.mount(REACTOR));
+        assert_eq!(c.profile.mounted()[REACTOR], 0);
+        press(&mut c, "run:deep");
+        c.finish(Report {
+            won: true,
+            funds: c.bay.as_ref().unwrap().level.target_score,
+            ..Default::default()
+        });
+        let saved = c.run.unwrap();
+        assert_eq!(saved.bay, 2);
+        relaunch(&mut c);
+        assert_eq!(c.run, Some(saved));
+        assert_eq!(saved.tiers[REACTOR], 0);
+        assert!(c.profile.stowed[REACTOR]);
     }
 
     #[test]
