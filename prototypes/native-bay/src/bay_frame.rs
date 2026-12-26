@@ -29,50 +29,59 @@ impl Batch {
         }
         for side in [false, true] {
             let count = if side { 9 } else { 17 };
+            let angle = if side {
+                -std::f32::consts::FRAC_PI_2
+            } else {
+                0.
+            };
+            // Bass catches the floor lamps, mids the side rail. Keep quick
+            // transients out of the stroke so impacts stay easy to read.
+            let band = if side {
+                beat.dynamics.mid
+            } else {
+                beat.dynamics.bass
+            };
+            let drive = if fx && beat.available {
+                (0.6 * band + 0.25 * beat.dynamics.hit + 0.15 * beat.energy).clamp(0., 1.)
+            } else {
+                0.
+            };
             for n in 0..count {
                 let along = if side { floor } else { wall } - 20. - 40. * n as f32;
-                let progress = (phase - n as f32 * 0.071).rem_euclid(1.);
-                let pulse = if fx {
-                    (TAU * progress).cos() * 0.5 + 0.5
+                let at = |depth| {
+                    if side {
+                        [wall + depth, along]
+                    } else {
+                        [along, floor + depth]
+                    }
+                };
+                let wave = if fx {
+                    (TAU * (phase - n as f32 * 0.071)).cos() * 0.5 + 0.5
                 } else {
                     0.
                 };
-                let travel = (pulse * 5.).round();
-                let active = side || n < s.slots;
-                let base = if s.overloaded { HOT } else { GOLD };
-                let lamp = if active {
-                    tint(0x754632, base, 0.25 + pulse * 0.55)
+                let [x, y] = at(20.);
+                self.rect(x, y, 40., 40., 0x0b0c18);
+                self.rect(x, y, 38., 38., 0x32303b);
+
+                // Split the 40-unit machine tile across the shaft. Slide the
+                // cap behind the stationary cylinder by less than two units.
+                let [x, y] = at(10.1 + 1.8 * wave);
+                self.machine([x, y, 36., 16.2], [340, 8, 40, 18], angle);
+                let [x, y] = at(28.1);
+                self.machine([x, y, 36., 19.8], [340, 26, 40, 22], angle);
+
+                let lamp = if side || n < s.slots {
+                    tint(
+                        0x714122,
+                        if s.overloaded { HOT } else { GOLD },
+                        0.12 + drive * (0.23 + 0.18 * wave),
+                    )
                 } else {
                     STEEL
                 };
-                let mut part = |dx: f32, y: f32, w: f32, h: f32, c: u32| {
-                    if side {
-                        self.rect(wall + y, along + dx, h, w, c);
-                    } else {
-                        self.rect(along + dx, floor + y, w, h, c);
-                    }
-                };
-                part(0., 20., 40., 40., 0x080a16);
-                part(0., 19., 38., 36., 0x232338);
-                part(0., 18., 32., 32., 0x101022);
-                for sign in [-1., 1.] {
-                    part(sign * 16., 19., 2., 32., STEEL);
-                    part(sign * 16., 6., 3., 3., IRON);
-                }
-                // Chromed shaft, sliding collar, fixed cylinder and foot.
-                part(0., 13., 12., 24., 0x4e4d63);
-                part(-2., 12., 3., 21., 0xa69789);
-                part(4., 12., 2., 22., STEEL);
-                part(0., 4., 28., 6., EDGE);
-                part(0., 2., 28., 2., IRON);
-                part(0., 14. + travel, 22., 6., 0x101121);
-                part(0., 13. + travel, 20., 3., 0x766674);
-                part(0., 26., 24., 12., 0x393449);
-                part(-8., 26., 3., 9., 0x635564);
-                part(0., 21., 26., 2., 0x77606a);
-                part(0., 26., 10., 5., NAVY);
-                part(0., 26., 8., 3., lamp);
-                part(0., 34., 32., 4., STEEL);
+                let [x, y] = at(33.4);
+                self.rect(x, y, 2., 2., lamp);
             }
         }
         self.rect(wall + 20., floor + 20., 40., 40., NAVY);
@@ -121,6 +130,11 @@ fn trim_moves_only_outside_the_field_and_stops_with_effects_off() {
         b.bay_frame(&scene, Beat::default(), t, fx);
         for shape in &b.0 {
             let [x, y, w, h] = shape.rect;
+            let (w, h) = if shape.style[0] == 5. && shape.style[2].abs() > 0.99 {
+                (h, w)
+            } else {
+                (w, h)
+            };
             assert!(x - w * 0.5 >= 1280. - crate::TRIM || y - h * 0.5 >= 720. - crate::TRIM);
         }
         b.0.into_iter()
@@ -129,6 +143,59 @@ fn trim_moves_only_outside_the_field_and_stops_with_effects_off() {
     };
     assert_eq!(sample(false, 0.), sample(false, 1.));
     assert_ne!(sample(true, 0.), sample(true, 1.));
+}
+
+#[test]
+fn piston_strokes_follow_the_bar_and_only_the_lamps_follow_transients() {
+    let scene = Scene {
+        slots: 8,
+        ..Scene::default()
+    };
+    let sample = |beat, time, fx| {
+        let mut b = Batch::default();
+        b.bay_frame(&scene, beat, time, fx);
+        b.0.into_iter()
+            .map(|q| (q.style[0], q.rect, q.color))
+            .collect::<Vec<_>>()
+    };
+    let mut beat = Beat {
+        available: true,
+        ..Beat::default()
+    };
+    let start = sample(beat, 0., true);
+    assert_eq!(start, sample(beat, 10., true));
+    let off = sample(beat, 0., false);
+    for side in [false, true] {
+        beat.dynamics.bass = if side { 0. } else { 1. };
+        beat.dynamics.mid = 1. - beat.dynamics.bass;
+        let accent = sample(beat, 0., true);
+        assert_ne!(start, accent);
+        for (a, b) in start.iter().zip(&accent) {
+            assert_eq!(a.1, b.1);
+            if a.2 != b.2 {
+                assert_eq!(a.1[2..], [2., 2.]);
+                assert_eq!(a.1[0] > 1280. - crate::TRIM, side);
+            }
+        }
+    }
+    beat.bar = 0.5;
+    assert_eq!(off, sample(beat, 10., false));
+    let end = sample(beat, 10., true);
+    let mut sprites = 0;
+    for (a, b) in start.iter().zip(&end).filter(|(a, _)| a.0 == 5.) {
+        if sprites % 2 == 0 {
+            let [x, y, _, _] = a.1;
+            let travel = (x - b.1[0]).hypot(y - b.1[1]);
+            assert!(travel <= 1.81);
+            if sprites == 0 {
+                assert!(travel > 1.7);
+            }
+        } else {
+            assert_eq!(a, b);
+        }
+        sprites += 1;
+    }
+    assert_eq!(sprites, 52);
 }
 
 #[test]

@@ -26,14 +26,14 @@ fn passage(t: f32, a: f32, b: f32) -> f32 {
     rise((t - a) * 0.5) * rise((b - t) * 0.5)
 }
 
-// The first full-band phrase on the shipped 186.335 BPM recording.
-// Cue positions include the pickup in timing::grid, not wall-clock seconds.
-pub(super) const FOUNDRY_LEAD: f32 = 40.;
+// The high melody enters on bar 17 (25.88 s), eight bars after the
+// rhythm section. Use the same beat index as the song's palette change.
+const FOUNDRY_LEAD: f32 = 80.;
 const METER: f32 = 5.;
 
 pub(super) fn foundry_sides(t: f32) -> f32 {
     // Leave the central mouth singing through the break and the tail.
-    rise((t - FOUNDRY_LEAD) / 0.6)
+    rise((t - FOUNDRY_LEAD) / 0.32)
         * (1. - rise((t - 355.) / 5.) + rise((t - 395.) / 0.6))
         * (1. - rise((t - 475.) / 5.))
 }
@@ -197,10 +197,17 @@ impl Batch {
                 continue;
             }
             let start = self.0.len();
-            let age = (t - offset).rem_euclid(METER);
+            // Launch together on the first note. On the next bar, return
+            // to the staggered bass and treble hits after the arcs finish.
+            let unison = (FOUNDRY_LEAD..FOUNDRY_LEAD + METER).contains(&t);
+            let age = if unison {
+                t - FOUNDRY_LEAD
+            } else {
+                (t - offset).rem_euclid(METER)
+            };
             let hit = t - age;
             let count = (hit / METER).floor() as i32;
-            let furious = (80.0..110.).contains(&hit)
+            let furious = (FOUNDRY_LEAD..110.).contains(&hit)
                 || (200.0..360.).contains(&hit)
                 || (395.0..440.).contains(&hit);
             let breaking = (360.0..395.).contains(&hit) || (110.0..200.).contains(&hit);
@@ -443,8 +450,17 @@ mod tests {
                 .count()
         };
         assert_eq!(mouths(0.), 1);
-        assert_eq!(mouths(FOUNDRY_LEAD - 0.01), 1);
-        assert_eq!(mouths(FOUNDRY_LEAD + 0.5), 3);
+        assert_eq!(mouths(40.5), 1); // The band enters before the lead.
+        assert_eq!(mouths(79.99), 1);
+        assert_eq!(mouths(80.5), 3);
+        let mut lead = Batch::default();
+        lead.works(5, mix(80.7));
+        // Each rim must already be throwing incandescent fragments.
+        for x in [178., 648., 1138.] {
+            assert!(lead.0.iter().any(|q| (q.rect[0] - x).abs() < 100.
+                && q.rect[1] < 150.
+                && q.rect[2..] == [4., 4.]));
+        }
         assert_eq!(mouths(365.), 1);
         assert_eq!(mouths(396.), 3);
         assert_eq!(mouths(485.), 1);
