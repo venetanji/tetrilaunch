@@ -831,6 +831,15 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let uv = (p + half) / (2.0 * half);
             a *= 0.94 * smoothstep(0.0f, 0.40f, uv.x) * smoothstep(0.0f, 0.45f, uv.y);
         }
+        case 32: {
+            // Two swept, pixel-stepped filaments with a bright downwind tip.
+            let u = (p.x / half.x * v.style.w + 1.) * 0.5;
+            let y = floor(p.y) + 0.5 - round(6.*(1.-u)*(1.-u));
+            let main = (1.-smoothstep(0.45,1.5,abs(y))) * u*u;
+            let wisp = (1.-smoothstep(0.45,1.25,abs(y+5.))) *
+                       smoothstep(0.16,0.67,u) * (1.-smoothstep(0.69,0.72,u));
+            a *= max(main,0.54*wisp);
+        }
         case 31: {
             // Nine-slice the 256px key. Keep its screws round even on
             // wide menu rows, and fit a thinner edge to the small HUD keys.

@@ -397,6 +397,9 @@ impl Art {
             }
         }
         if scene.menu.is_none() || (scene.hud.is_some() && view.paused) {
+            if view.fx && !scene.over {
+                b.crosswind(scene, view.time);
+            }
             b.rails(scene, view.fx, view.beat);
             for &[x, y] in &scene.target_cells {
                 b.shape([x, y, 38., 38.], COOL, 0.).color[3] = 70;
@@ -567,6 +570,51 @@ impl Batch {
             };
             shape.style[1] = angle.cos();
             shape.style[2] = angle.sin();
+        }
+    }
+
+    fn crosswind(&mut self, scene: &Scene, time: f32) {
+        // Use the wind the shot actually feels (after launcher stabilization).
+        // A nearly full gauge or a large absolute force can signal a gust.
+        let Some(h) = &scene.hud else { return };
+        if h.wind_max <= 0. {
+            return;
+        }
+        let strength = scene.wind.abs() / h.wind_max.min(0.13);
+        let t = ((strength - 0.68) / 0.32).clamp(0., 1.);
+        if t <= 0. {
+            return;
+        }
+        let gust = t * t * (3. - 2. * t);
+        let dir = scene.wind.signum();
+        // Keep paths independent of gust amplitude. Changing speed by
+        // multiplying the entire clock would jump the trails between frames.
+        for i in 0..13 {
+            let r = i as f32;
+            let depth = 0.5 + 0.5 * arc_jitter(i, 0, 0);
+            let phase = (time * (0.31 + depth * 0.23) + r * 0.382).fract();
+            let x = 640. + dir * (phase - 0.5) * 1640.;
+            let y = 105.
+                + (i * 7 % 13) as f32 * 23.
+                + 8. * arc_jitter(i, 0, 1)
+                + 10. * (time * 2.1 + r).sin();
+            let length = 72. + depth * 96.;
+            let a = gust * (0.55 + 0.45 * depth) * (phase * std::f32::consts::PI).sin();
+            let trail = self.shape([x, y, length, 24.], 0xa4e5ed, 32.);
+            trail.style[3] = dir;
+            trail.color[3] = (a * 132.).round() as u8;
+            if i % 2 == 0 {
+                // A tumbling fleck ahead of the taper makes the direction
+                // readable even at the instant a strong wind sets in.
+                let (s, c) = (time * 5. + r).sin_cos();
+                let chip = self.shape(
+                    [x + dir * (length * 0.5 + 4.), y + 3. * s, 6., 2.5],
+                    GOLD,
+                    0.,
+                );
+                chip.style = [0., c, s, 0.];
+                chip.color[3] = (a * 184.).round() as u8;
+            }
         }
     }
 
@@ -1528,5 +1576,35 @@ fn fast_music_accents_recolor_scenery_without_resizing_it() {
                 .ne(loud.0.iter().map(|q| q.color));
         }
         assert!(responds, "bay {bay} lost its musical accents");
+    }
+}
+
+#[test]
+fn gusts_follow_effective_wind_and_leave_calm_skies_clear() {
+    let draw = |wind, time| {
+        let scene = Scene {
+            wind,
+            hud: Some(crate::campaign::Hud {
+                wind_max: 0.08,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut b = Batch::default();
+        b.crosswind(&scene, time);
+        b.0
+    };
+    assert!(draw(0., 0.).is_empty());
+    assert!(draw(-0.05, 1.).is_empty());
+    let left = draw(-0.08, 1.);
+    let right = draw(0.08, 1.);
+    let later = draw(0.08, 1.01);
+    assert_eq!(right.len(), 20);
+    assert!(right[0].rect[0] < later[0].rect[0]);
+    assert!(right[0].color[3] > draw(0.06, 1.)[0].color[3]);
+    for (l, r) in left.iter().zip(&right) {
+        assert!((l.rect[0] + r.rect[0] - 1280.).abs() < 0.001);
+        assert_eq!(l.rect[1], r.rect[1]);
+        assert_eq!(l.style[3], -r.style[3]);
     }
 }
