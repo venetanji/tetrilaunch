@@ -1,6 +1,6 @@
 # iOS (Capacitor) — build, sign, ship
 
-> The current workflows package Rust by default. See the [release checklist](NATIVE.md) for testing, upload controls and outstanding migration work. The shell instructions below apply to the previous version.
+> The current workflows package Rust by default. See the [release checklist](NATIVE.md) for testing, upload controls and outstanding migration work. The [listing requirements](#listing-requirements) and [artwork](#5-icons-and-launch-screen) are for Rust. The shell and hosted paywall instructions apply to the previous version.
 
 The native iOS project lives in **`app/ios/`** and is committed to the repo. Everything
 below assumes a paid **Apple Developer Program** membership ($99/yr — required for
@@ -230,16 +230,39 @@ in the main App Store account. Purchases are free and renewals are accelerated
 
 ### Listing requirements
 
-- **Screenshots** — one iPhone set (6.9″) and one iPad set (13″), since the target is
-  universal. Landscape, because the app is landscape-only.
-- Description, keywords, support URL, **privacy policy URL**.
-- Age rating questionnaire.
-- Because the app sells something, review will also want a working purchase path — make
-  sure the products are "Ready to Submit" and attached to the version.
-- Export compliance is pre-answered via `ITSAppUsesNonExemptEncryption = false` in
-  `Info.plist`.
+Use these assets for the Rust game. Both [landscape sets](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)
+contain ten full-resolution captures, in display order. The
+[capture notes](PLAY.md#capturing-screenshots) describe the test rig and scenes.
+
+| Placement | Artwork in `store/appstore/` |
+|---|---|
+| iPhone 6.9-inch, 2868 × 1320 | `screenshots-6.9/` |
+| iPad 13-inch, 2752 × 2064 | `screenshots-13/` |
+| App icon, 1024 × 1024 | `icon-1024.png` |
+| Full game purchase, 1024 × 1024 | `iap-full-game-1024.png` |
+
+Use the [mobile full description and release notes](PLAY.md#listing-copy).
+The golden open lock is the [purchase artwork](https://developer.apple.com/help/app-store-connect/manage-in-app-purchases/view-and-edit-in-app-purchase-information).
+Provide a separate screenshot of the purchase flow for App Review.
+
+| English field | Copy |
+|---|---|
+| Name | Tetrilaunch |
+| Subtitle | Scrapyard physics puzzles |
+| Promotional text | Launch a TV over the compactor. Make quota by the last beat. Play the first three tiers and nine puzzles free. |
+| Keywords | cannon,blocks,arcade,aim,music,stack,gravity,retro,pixel,logic,compactor,shapes |
+| Purchase name | Tetrilaunch Full Game |
+| Purchase description | Continue past Tier 3 and discover all 30 shape puzzles. |
+| Support | [Tetrilaunch support](https://tetrilaunch.com/support) |
+| Privacy | [Privacy policy](https://tetrilaunch.com/privacy) |
+
+Check the age rating questionnaire, export compliance, product attachment and
+purchase and restore flow on the signed build before submitting for review.
 
 ### App Privacy answers
+
+> Legacy Capacitor reference. Verify the signed Rust app and SDK disclosures
+> before using any answers below.
 
 Three things leave the device: a leaderboard submission (the player's chosen display name
 plus score/level/lines), purchase traffic to Apple/RevenueCat, and — for a signed-in
@@ -319,19 +342,17 @@ only if it builds as its own framework — a path-dependency SPM plugin does not
 
 ## 5. Icons and launch screen
 
-```
-app/resources/icon.svg            1024² source (wordmark removed — unreadable at 40px)
-app/resources/splash.svg          2732² launch screen source
-app/scripts/rasterize-assets.mjs  svg → png
-```
+The app uses the opaque square TV icon directly. iOS applies its corner
+mask. The launch screen combines `app/resources/splash.svg` with the shared
+wordmark. Its centre stays visible when the system crops it to landscape.
+The Rust packaging step copies the resulting `Assets.xcassets` catalog.
+
+From the repository root, regenerate the catalogs and check the artwork with
 
 ```bash
-cd app && npm run assets:generate   # rasterises, then fills ios/App/App/Assets.xcassets
+node app/scripts/rasterize-assets.mjs --native
+node tests/mobile-art.mjs
 ```
-
-Edit the SVGs and re-run. iOS icons must be opaque and get their corners rounded by the
-system, so the source is flattened onto `#07070f` and keeps its content inside the middle
-~80%.
 
 ## 6. Everyday workflow
 
