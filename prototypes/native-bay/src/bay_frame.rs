@@ -61,15 +61,20 @@ impl Batch {
                     0.
                 };
                 let [x, y] = at(20.);
-                self.rect(x, y, 40., 40., 0x0b0c18);
-                self.rect(x, y, 38., 38., 0x32303b);
+                self.rect(x, y, 40., 40., 0x080a16);
+                self.rect(x, y, 38., 36., 0x232338);
+                self.rect(x, y, 32., 32., 0x101022);
 
-                // Split the 40-unit machine tile across the shaft. Slide the
-                // cap behind the stationary cylinder by less than two units.
-                let [x, y] = at(10.1 + 1.8 * wave);
-                self.machine([x, y, 36., 16.2], [340, 8, 40, 18], angle);
-                let [x, y] = at(28.1);
-                self.machine([x, y, 36., 19.8], [340, 26, 40, 22], angle);
+                // Mix two independent sets of 15 parts. Advance the cap
+                // selection on the second lap to keep all 26 pairs distinct.
+                let id = n as u32 + if side { 17 } else { 0 };
+                let tile = |k: u32, row| [320 + (k % 5) * 20, (k / 5) * 20 + row, 20, 10];
+                let cap = (id * 7 + id / 15 * 4) % 15;
+                let base = (id * 11 + 3) % 15;
+                let [x, y] = at(10. + 1.8 * wave);
+                self.machine([x, y, 40., 20.], tile(cap, 0), angle);
+                let [x, y] = at(30.);
+                self.machine([x, y, 40., 20.], tile(base, 10), angle);
 
                 let lamp = if side || n < s.slots {
                     tint(
@@ -80,8 +85,9 @@ impl Batch {
                 } else {
                     STEEL
                 };
-                let [x, y] = at(33.4);
-                self.rect(x, y, 2., 2., lamp);
+                let [x, y] = at(28.);
+                let [w, h] = if side { [2., 7.] } else { [7., 2.] };
+                self.rect(x, y, w, h, lamp);
             }
         }
         self.rect(wall + 20., floor + 20., 40., 40., NAVY);
@@ -173,7 +179,7 @@ fn piston_strokes_follow_the_bar_and_only_the_lamps_follow_transients() {
         for (a, b) in start.iter().zip(&accent) {
             assert_eq!(a.1, b.1);
             if a.2 != b.2 {
-                assert_eq!(a.1[2..], [2., 2.]);
+                assert_eq!(a.1[2..], if side { [2., 7.] } else { [7., 2.] });
                 assert_eq!(a.1[0] > 1280. - crate::TRIM, side);
             }
         }
@@ -196,6 +202,29 @@ fn piston_strokes_follow_the_bar_and_only_the_lamps_follow_transients() {
         sprites += 1;
     }
     assert_eq!(sprites, 52);
+}
+
+#[test]
+fn every_piston_has_a_distinct_stable_pair_of_parts() {
+    let pairs = |t| {
+        let mut b = Batch::default();
+        b.bay_frame(&Scene::default(), Beat::default(), t, true);
+        let parts =
+            b.0.iter()
+                .filter(|q| q.style[0] == 5.)
+                .map(|q| q.glyph[0])
+                .collect::<Vec<_>>();
+        parts.as_chunks::<2>().0.to_vec()
+    };
+    let parts = pairs(0.);
+    assert_eq!(parts, pairs(6.));
+    assert_eq!(
+        parts
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        26
+    );
 }
 
 #[test]

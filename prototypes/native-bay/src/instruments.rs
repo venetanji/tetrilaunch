@@ -53,23 +53,54 @@ const UNDO: [f32; 4] = [457., 612., 199., 83.];
 pub fn undo_at(x: f32, y: f32) -> bool {
     (x - UNDO[0]).abs() <= UNDO[2] / 2. && (y - UNDO[1]).abs() <= UNDO[3] / 2.
 }
-const INACTIVE: u32 = 0x9896a8;
 const BLUE: u32 = 0x7dcaff;
-fn slot(i: usize) -> [f32; 2] {
-    let y = if i < 5 {
-        580.
-    } else if crate::MOBILE {
-        644.
-    } else {
-        627.
-    };
-    [88. + (i % 5) as f32 * 106., y]
-}
-pub fn system_at(x: f32, y: f32) -> Option<usize> {
-    (0..10).find(|&i| {
-        let [cx, cy] = slot(i);
-        (x - cx).abs() < 52. && (y - cy).abs() < if crate::MOBILE && i >= 5 { 38. } else { 22. }
-    })
+
+// Keep the original system IDs when collapsing empty slots. A drill can
+// supply a tool without installing its upgrade, so count loaned charges too.
+#[derive(Clone, Copy, Default)]
+pub struct SystemRack([bool; 10]);
+
+impl SystemRack {
+    pub fn new(rig: [u8; 10], charges: [u8; 3]) -> Self {
+        let mut visible = rig.map(|tier| tier > 0);
+        for (bit, n) in visible[5..8].iter_mut().zip(charges) {
+            *bit |= n > 0;
+        }
+        Self(visible)
+    }
+
+    fn plates(self) -> impl Iterator<Item = (usize, [f32; 4])> {
+        let upper = self.0[..5].iter().filter(|v| **v).count();
+        let total = self.0.iter().filter(|v| **v).count();
+        self.0
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, on)| on.then_some(i))
+            .enumerate()
+            .map(move |(n, i)| {
+                let (col, count, y, height) = if total <= 5 {
+                    (n, total, if crate::MOBILE { 618. } else { 603. }, 72.)
+                } else if n < upper {
+                    (n, upper, 580., 44.)
+                } else if crate::MOBILE {
+                    (n - upper, total - upper, 644., 72.)
+                } else {
+                    (n - upper, total - upper, 627., 44.)
+                };
+                let x = 300. + (col as f32 - (count - 1) as f32 * 0.5) * 106.;
+                (i, [x, y, 103., height])
+            })
+    }
+
+    pub fn at(self, x: f32, y: f32) -> Option<usize> {
+        self.plates().find_map(|(i, [cx, cy, w, h])| {
+            ((x - cx).abs() <= w * 0.5 && (y - cy).abs() <= h * 0.5).then_some(i)
+        })
+    }
+
+    pub fn command(self, x: f32, y: f32) -> Option<usize> {
+        self.at(x, y).filter(|i| (5..=7).contains(i)).map(|i| i + 2)
+    }
 }
 
 const RAIL_X: f32 = 1280. + crate::RAIL * 0.5;
@@ -79,9 +110,6 @@ const BUTTONS: [(f32, f32, &str, usize); 3] = [
     (522., 144., "RIGHT", 2),
 ];
 pub fn touch_command(x: f32, y: f32) -> Option<usize> {
-    if let Some(i @ 5..=7) = system_at(x, y) {
-        return Some(i + 2);
-    }
     BUTTONS
         .iter()
         .find(|(cy, h, _, _)| (x - RAIL_X).abs() <= 68. && (y - cy).abs() <= h * 0.5)
@@ -202,15 +230,15 @@ impl Batch {
         }
     }
 
-    fn systems(&mut self, s: &Scene, h: &Hud, v: &View) {
+    fn systems(&mut self, s: &Scene, h: &Hud, v: &View, rack: SystemRack) {
         let key = |i: usize| {
             h.pad_hints
                 .as_ref()
                 .map_or(h.hint_keys[i].as_str(), |p| p[i])
         };
-        for (i, &tier) in h.rig.iter().enumerate() {
-            let [x, y] = slot(i);
-            let tall = crate::MOBILE && i >= 5;
+        for (i, rect @ [x, y, _, height]) in rack.plates() {
+            let tier = h.rig[i];
+            let tall = height > 44.;
             let stock = match i {
                 5 => Some((s.charges[0], 3)),
                 6 => Some((s.charges[1], 4)),
@@ -218,66 +246,48 @@ impl Batch {
                 _ => None,
             };
             let hot = i == 6 && s.active == 1;
-            let live = hot || tier > 0 || stock.is_some_and(|(n, _)| n > 0);
             let ink = if hot {
                 HOT
-            } else if !live {
-                INACTIVE
             } else if i < 5 {
                 COOL
             } else {
                 BLUE
             };
             let hover = v.hovered == Some(i);
-            let rim = if hover {
-                WHITE
-            } else if hot {
-                HOT
-            } else if live {
-                ink
-            } else {
-                STEEL
-            };
+            let rim = if hover { WHITE } else { ink };
             let face = if hot {
                 0x542638
             } else if hover {
                 0x363446
-            } else if live {
-                0x1d2a38
             } else {
-                NAVY
+                0x1d2a38
             };
-            self.switch_plate([x, y, 103., if tall { 72. } else { 44. }], face, rim);
-            let start = self.0.len();
-            let age = if v.fx && live {
+            self.switch_plate(rect, face, rim);
+            let age = if v.fx {
                 (v.time + i as f32 * 0.78) % 5.
             } else {
                 0.
             };
-            let active = stock.filter(|_| live);
-            let label_y = if tall && active.is_some() {
+            let label_y = if tall && stock.is_some() {
                 y - 22.
             } else {
                 y - 15.
             };
-            let icon = if active.is_some() {
+            let icon = if stock.is_some() {
                 [x - 34., label_y + 6.]
             } else {
                 [x - 32., y]
             };
-            self.system_art(i, icon, if active.is_some() { 25. } else { 34. }, age, ink);
-            if !live {
-                self.fade_from(start, 0.5);
-            }
+            self.system_art(i, icon, if stock.is_some() { 25. } else { 34. }, age, ink);
             self.fit(
-                if active.is_some() { x - 22. } else { x - 12. },
+                if stock.is_some() { x - 22. } else { x - 12. },
                 label_y,
-                if active.is_some() { 45. } else { 60. },
+                if stock.is_some() { 45. } else { 60. },
                 14.,
-                if live { WHITE } else { ink },
+                WHITE,
                 NAMES[i],
             );
-            let pips = if let Some((n, button)) = active {
+            let pips = if let Some((n, button)) = stock {
                 self.fit(
                     x + 29.,
                     label_y,
@@ -318,11 +328,11 @@ impl Batch {
                 );
             }
         }
-        if cfg!(any(target_os = "ios", target_os = "android")) {
+        if crate::MOBILE {
             return;
         }
         self.rect(300., 666., 532., 25., NAVY);
-        if let Some(i) = v.hovered.filter(|&i| i < SYSTEMS.len()) {
+        if let Some(i) = v.hovered.filter(|&i| rack.0.get(i) == Some(&true)) {
             self.fit(
                 45.,
                 659.,
@@ -736,8 +746,25 @@ impl Batch {
             if s.hint.is_empty() { LABEL } else { GOLD },
             &status,
         );
-        self.systems(s, h, v);
-        if h.bay.is_some() {
+        let rack = SystemRack::new(h.rig, [s.charges[0], s.charges[1], s.thaw]);
+        self.systems(s, h, v, rack);
+        if !rack.0.contains(&true) {
+            // Let the bay objective use the empty equipment row.
+            let (heading, detail) = if h.bay.is_some() {
+                (h.title.as_str(), h.objective.as_str())
+            } else {
+                (h.banner.as_str(), h.title.as_str())
+            };
+            self.fit(45., 576., 506., 17., LABEL, heading);
+            self.fit(
+                45.,
+                603.,
+                506.,
+                25.,
+                if h.bay.is_some() { GOLD } else { WHITE },
+                detail,
+            );
+        } else if h.bay.is_some() {
             self.fit(45., 685., 310., 17., WHITE, &h.title);
             self.fit(370., 686., 181., 15., GOLD, &h.objective);
         } else {
@@ -1246,7 +1273,8 @@ mod tests {
             rig: [3; 10],
             ..Default::default()
         };
-        b.systems(&scene, &hud, &view(0., false));
+        let rack = SystemRack::new(hud.rig, [2, 4, 6]);
+        b.systems(&scene, &hud, &view(0., false), rack);
         let plates: Vec<_> = b.0.iter().filter(|q| q.style[0] == 31.).collect();
         assert_eq!(plates.len(), 10);
         let icons: std::collections::HashSet<_> =
@@ -1258,7 +1286,7 @@ mod tests {
         let labels = glyphs(&b);
         for (i, plate) in plates.iter().enumerate() {
             let [x, y, w, h] = plate.rect;
-            assert_eq!(system_at(x, y), Some(i));
+            assert_eq!(rack.at(x, y), Some(i));
             assert_eq!(w, 103.);
             assert_eq!(h, if crate::MOBILE && i >= 5 { 72. } else { 44. });
             assert!(labels.contains(NAMES[i]), "{labels}");
@@ -1284,6 +1312,47 @@ mod tests {
     }
 
     #[test]
+    fn only_fitted_or_supplied_systems_draw_and_accept_input() {
+        let rig = [0, 0, 1, 0, 0, 0, 2, 0, 0, 1];
+        let hud = Hud {
+            rig,
+            ..Hud::default()
+        };
+        let scene = Scene {
+            thaw: 1,
+            ..Scene::default()
+        };
+        let rack = SystemRack::new(rig, [0, 0, 1]);
+        let mut b = Batch::default();
+        b.systems(&scene, &hud, &view(0., false), rack);
+        let plates = b.0.iter().filter(|q| q.style[0] == 31.).collect::<Vec<_>>();
+        assert_eq!(plates.len(), 4);
+        for (p, id) in plates.iter().zip([2, 6, 7, 9]) {
+            let [x, y, _, _] = p.rect;
+            assert_eq!(rack.at(x, y), Some(id));
+            assert_eq!(
+                rack.command(x, y),
+                match id {
+                    6 => Some(8),
+                    7 => Some(9),
+                    _ => None,
+                }
+            );
+            assert!(glyphs(&b).contains(NAMES[id]));
+        }
+        assert_eq!(rack.at(40., 600.), None);
+        assert_eq!(SystemRack::default().at(300., 603.), None);
+        let mut empty = Batch::default();
+        empty.systems(
+            &Scene::default(),
+            &Hud::default(),
+            &view(0., false),
+            SystemRack::default(),
+        );
+        assert!(!empty.0.iter().any(|q| q.style[0] == 31.));
+    }
+
+    #[test]
     fn budget_and_rack_read_the_live_bay() {
         let mut scene = Scene {
             launches_left: -1,
@@ -1303,20 +1372,20 @@ mod tests {
         assert_eq!(launches(&scene), 2);
         scene.settling = true;
         assert_eq!(launches(&scene), 0);
-        for i in 0..10 {
-            let [x, y] = slot(i);
-            assert_eq!(system_at(x, y), Some(i));
+        let rack = SystemRack::new([1; 10], [0; 3]);
+        for (i, [x, y, _, _]) in rack.plates() {
+            assert_eq!(rack.at(x, y), Some(i));
             assert!(crate::on_console(x, y));
         }
-        assert_eq!(system_at(600., 600.), None);
+        assert_eq!(rack.at(600., 600.), None);
     }
 }
 
 #[test]
 fn touch_targets_leave_the_pile_free() {
-    for (i, command) in [7, 8, 9].into_iter().enumerate() {
-        let [x, y] = slot(5 + i);
-        assert_eq!(touch_command(x, y), Some(command));
+    let rack = SystemRack::new([1; 10], [0; 3]);
+    for (i, [x, y, _, _]) in rack.plates().skip(5).take(3) {
+        assert_eq!(rack.command(x, y), Some(i + 2));
     }
     for (y, h, _, command) in BUTTONS {
         for dx in [-60., 0., 60.] {

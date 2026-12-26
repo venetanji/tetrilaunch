@@ -95,6 +95,7 @@ fn foreground() -> Vec<u8> {
         THEMES_Y - CARGO_HEIGHT,
         yard,
     );
+    cargo_art::paint_pistons(&mut yard[(TEXELS * WIDTH * 4) as usize..]);
     let mut luxury = vec![0; 480 * 120 * 4];
     read_sheet(
         include_bytes!("../assets/luxury.png"),

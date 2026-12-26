@@ -738,3 +738,87 @@ pub(super) fn paint(out: &mut [u8]) {
         }
     }
 }
+
+// The last five columns of the equipment strip fit 15 pairs of parts.
+// Use the cargo brush at three texels per unit, including the bolt heads
+// and broken highlights. Nothing here samples the gameplay random stream.
+pub(super) fn paint_pistons(out: &mut [u8]) {
+    use super::super::arc_jitter;
+    let mut p = Paint {
+        dots: vec![0; (W * H) as usize],
+        mirror: false,
+    };
+    for id in 0..15 {
+        p.dots.fill(0);
+        let pick = |step, count| ((arc_jitter(id, step, 21) + 1.) * 0.5 * count as f32) as i32;
+        let steel = [0x48445a, 0x424863, 0x514351, 0x394559][pick(1, 4) as usize];
+        let trim = [0x776773, 0x686080, 0x84634e, 0x516984][pick(2, 4) as usize];
+        let rod = 6 + pick(3, 3);
+        p.bar([20 - rod, 4, rod * 2, 16], INK);
+        p.bar([21 - rod, 5, rod * 2 - 2, 14], 0x59596d);
+        p.bar([22 - rod, 6, 3, 13], 0x96909a);
+        p.bar([23 - rod, 6, 1, 13], 0xc1aaa0);
+        p.bar([16 + rod, 6, 2, 13], 0x343149);
+        if id % 3 == 0 {
+            p.bar([19, 5, 2, 14], INK);
+            p.bar([22, 5, 1, 14], 0x887b82);
+        }
+        let cap = 13 + pick(4, 4);
+        p.panel([20 - cap, 1, cap * 2, 6], 2, 1, steel);
+        let collar = 10 + pick(5, 3);
+        let neck = 10 + pick(6, 4);
+        p.panel([20 - collar, neck, collar * 2, 4], 1, 1, trim);
+        if id % 3 == 1 {
+            p.bar([11, neck + 4, 18, 1], 0x43384a);
+        }
+        for x in [23 - cap, 17 + cap] {
+            p.disk(x, 4, 1, INK);
+        }
+
+        // The lower half stays fixed as the ram slides behind its lip.
+        let body = 12 + pick(7, 3);
+        p.panel([20 - body, 21, 2 * body, 15], 3, 2, steel);
+        p.panel([5, 20, 30, 4], 1, 1, trim);
+        p.panel([4, 33, 32, 5], 2, 1, steel);
+        for x in [10, 30] {
+            match id / 5 {
+                0 => {
+                    for y in [26, 28, 30] {
+                        p.bar([x - 2, y, 4, 1], INK);
+                    }
+                }
+                1 => {
+                    p.disk(x, 28, 2, INK);
+                    p.disk(x, 28, 1, trim);
+                }
+                _ => {
+                    p.bar([x - 1, 25, 2, 6], INK);
+                    p.bar([x - 1, 25, 1, 5], trim);
+                }
+            }
+        }
+        p.panel([14, 25, 12, 6], 2, 0, INK);
+        p.bar([16, 30, 8, 1], 0x575468);
+
+        let ox = (16 + id % 5) * TEXELS;
+        let oy = (id / 5) * TEXELS;
+        for y in 0..TEXELS {
+            for x in 0..TEXELS {
+                let mut c = p.dots[(y as i32 * W + x as i32) as usize];
+                if c == 0 {
+                    continue;
+                }
+                let grain = arc_jitter(id, x, y);
+                if (x + 2 * y + id * 17) % 71 < 2 && grain > -0.4 {
+                    c = tint(c, INK, 0.47);
+                } else if grain > 0.975 && c != INK {
+                    c = tint(c, MILK, 0.21);
+                } else {
+                    c = tint(c, INK, 0.14 + grain * 0.1);
+                }
+                let i = (((oy + y) * WIDTH + ox + x) * 4) as usize;
+                out[i..i + 4].copy_from_slice(&((c << 8) | 255).to_be_bytes());
+            }
+        }
+    }
+}

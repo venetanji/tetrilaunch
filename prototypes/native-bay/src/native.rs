@@ -424,6 +424,14 @@ impl Native {
             Some(winit::window::Fullscreen::Borderless(None))
         });
     }
+    fn system_rack(&self) -> art::SystemRack {
+        match (&self.c.bay, &self.sim) {
+            (Some(bay), Some(sim)) if bay.level.fit_room.is_none() => {
+                art::SystemRack::new(bay.rig, sim.report().charges)
+            }
+            _ => art::SystemRack::default(),
+        }
+    }
     fn fitting(&self) -> bool {
         self.c
             .bay
@@ -766,11 +774,11 @@ impl Native {
                 return;
             }
             self.launch_at = None;
-            self.view.hovered = art::system_at(x, y);
             if self.cursor.is_some() && !on_console(x, y) {
                 self.view.pointer = self.cursor;
                 s.aim_cursor(x, y, self.loft);
             }
+            self.view.hovered = self.system_rack().at(x, y);
         }
     }
     fn input_point(&self, d: &Display, p: winit::dpi::PhysicalPosition<f64>) -> [f32; 2] {
@@ -823,7 +831,9 @@ impl Native {
                     }
                     return;
                 }
-                if let Some(action) = art::touch_command(control_x, y) {
+                if let Some(action) = art::touch_command(control_x, y)
+                    .or_else(|| self.system_rack().command(control_x, y))
+                {
                     self.command(action);
                     return;
                 }
@@ -1768,6 +1778,28 @@ mod tests {
         game.pad_axis(Axis::LeftStickX, 1.);
         game.release();
         assert_eq!(game.stick, [0.; 2]);
+    }
+
+    #[test]
+    fn a_loaned_demolition_charge_uses_its_visible_slot_only() {
+        let mut storage = save::Storage::open(true).unwrap();
+        let mut c = storage.enter(140, false);
+        navigate(&mut c, Key::Enter);
+        navigate(&mut c, Key::Enter);
+        let bay = c.bay.as_mut().unwrap();
+        bay.rig = [0; 10];
+        bay.level.bomb_charges = 1;
+        bay.level.bond_breaker_charges = 0;
+        bay.level.thaw_charges = 0;
+        let mut game = Native::with_devices(c, storage, Default::default(), None);
+        game.load_bay();
+        game.touch(1, TouchPhase::Started, [194., 627.]);
+        assert_eq!(game.sim.as_ref().unwrap().scene().active, 0);
+        game.touch(2, TouchPhase::Started, [300., 610.]);
+        assert_eq!(game.sim.as_ref().unwrap().scene().active, 1);
+        game.command(0);
+        assert_eq!(game.sim.as_ref().unwrap().scene().bombs.len(), 1);
+        assert_eq!(game.system_rack().at(300., 610.), None);
     }
 
     #[test]

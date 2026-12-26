@@ -10,7 +10,7 @@ mod instruments;
 mod workshop;
 #[path = "yard.rs"]
 mod yard;
-pub use instruments::{system_at, touch_command, undo_at};
+pub use instruments::{touch_command, undo_at, SystemRack};
 pub use yard::{hit as yard_hit, Hit, PAGE};
 #[path = "belt.rs"]
 mod belt;
