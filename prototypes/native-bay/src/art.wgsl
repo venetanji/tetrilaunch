@@ -906,8 +906,8 @@ fn fs(v: Varyings) -> @location(0) vec4f {
         }
         case 7: {
             // Quiet the yard behind the pile without a hard edge at the top row.
-            let uv = (p + half) / (2.0 * half);
-            a *= 0.94 * smoothstep(0.0f, 0.40f, uv.x) * smoothstep(0.0f, 0.45f, uv.y);
+            let fade = smoothstep(vec2f(0.), bitcast<vec2f>(v.glyph), p + half);
+            a *= 0.94 * fade.x * fade.y;
         }
         case 32: {
             // Two swept, pixel-stepped filaments with a bright downwind tip.

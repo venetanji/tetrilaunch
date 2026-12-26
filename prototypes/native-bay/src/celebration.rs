@@ -257,7 +257,7 @@ impl Batch {
         } else {
             format!("FLIGHT  {flight:02} / 10")
         };
-        self.text(x - label.len() as f32 * 7., 275., 14., WHITE, &label);
+        self.lettering([x, 275.], [14., 14.], true, WHITE, &label);
         for i in 0..10 {
             let xx = x + (i as f32 - 4.5) * 22.;
             self.rect(xx, 304., 21., 12., NAVY);

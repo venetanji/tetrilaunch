@@ -349,7 +349,7 @@ impl Batch {
                 }
             }
             let name = crate::progression::SYSTEMS[i].to_uppercase();
-            self.condensed(913. - name.len() as f32 * 6., 296., 12., 14., COOL, &name);
+            self.lettering([913., 296.], [12., 14.], true, COOL, &name);
         } else {
             let art = choice.map_or("", |i| &i.action);
             // Expose the same markings on the belt selector, guide and draft
@@ -452,14 +452,7 @@ impl Batch {
         };
         self.rect(640., 681., 1080., 38., NAVY);
         let w = 13.;
-        self.condensed(
-            640. - text.len() as f32 * w * 0.5,
-            675.,
-            w,
-            15.,
-            WHITE,
-            &text,
-        );
+        self.lettering([640., 675.], [w, 15.], true, WHITE, &text);
     }
 }
 #[test]
@@ -609,11 +602,10 @@ impl Batch {
             if focus == 2 { GOLD } else { ink },
         );
         let label = go.label.to_uppercase();
-        self.condensed(
-            x - 9. * label.len() as f32,
-            y - 11.,
-            18.,
-            22.,
+        self.lettering(
+            [x, y - 11.],
+            [18., 22.],
+            true,
             if go.disabled {
                 LABEL
             } else if focus == 2 {

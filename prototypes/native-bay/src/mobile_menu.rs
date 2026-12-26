@@ -52,10 +52,16 @@ pub(super) fn place(shapes: &mut [Shape], content: [u32; 4], menu: &Menu) -> [f3
     let aspect = (width / 1280.) / (height / 720.);
     let spread = sx / sy;
     for q in shapes {
-        let [u, v, a, b] = q.rect;
+        let [mut u, v, a, b] = q.rect;
         let (wide, tall) = match q.style[0] {
-            // Distance-field text can grow into the extra line space.
-            10. => (spread.min(1.45), 1. + (spread - 1.) * 0.45),
+            // Scale the 48 x 56 font tile uniformly. Advance from each
+            // label's own anchor, including spaces, not the panel edge.
+            10. => {
+                let tall = (1. + (spread - 1.) * 0.45).min(a * spread * 56. / (b * 48.));
+                let wide = b * tall * 48. / (a * 56.);
+                u += q.style[3] * (wide / spread - 1.);
+                (wide, tall)
+            }
             0. | 1. | 31. => (spread, 1.),
             _ => (1., 1.),
         };
@@ -110,6 +116,37 @@ mod tests {
                             menu.items[i].label
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lettering_keeps_its_tile_ratio_spacing_and_anchor() {
+        let mut c = Career::default();
+        c.profile.licence = 10;
+        c.hub(1);
+        let menu = c.menu.as_ref().unwrap();
+        for content in [[120, 0, 2256, 1032], [0, 0, 1024, 745]] {
+            let [x, _, w, _] = field(content, menu);
+            let px = (content[2] as f32 / 1280.).max(content[3] as f32 / 720.);
+            let anchor = 640. + (x + w * 0.5 - content[0] as f32 - content[2] as f32 * 0.5) / px;
+            for (h, label, advance) in [(22., "A B", 28.), (26., "1 2", 33.), (54., "T L", 40.)] {
+                for centered in [true, false] {
+                    let mut batch = Batch::default();
+                    batch.lettering([640., 200.], [h * 0.85, h], centered, 0, label);
+                    place(&mut batch.0, content, menu);
+                    let [first, _, a, b] = batch.0[0].rect;
+                    let last = batch.0[1].rect[0];
+                    let step = a * advance / 48.;
+                    assert!((a / b - 48. / 56.).abs() < 0.001);
+                    assert!((last - first - 2. * step).abs() < 0.001);
+                    let actual = if centered {
+                        (first + last) * 0.5
+                    } else {
+                        first - step * 0.5
+                    };
+                    assert!((actual - anchor).abs() < 0.001);
                 }
             }
         }

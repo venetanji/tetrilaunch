@@ -152,6 +152,9 @@ impl Batch {
         self.condensed(x, y, size, size, c, s);
     }
     fn condensed(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, s: &str) {
+        self.lettering([x, y], [w, h], false, c, s);
+    }
+    fn lettering(&mut self, [x, y]: [f32; 2], [w, h]: [f32; 2], centered: bool, c: u32, s: &str) {
         // Keep tabular advances for animated values. The three distance
         // fields share one tile: JetBrains Mono, Orbitron, Press Start 2P.
         let (face, advance, line) = if h >= 50. {
@@ -168,11 +171,20 @@ impl Batch {
         // rectangle contains every printable contour and its smoothing.
         let gw = 48. * w / advance;
         let gh = 56. * h / line;
+        let start = if centered {
+            -0.5 * w * s.chars().count() as f32
+        } else {
+            0.
+        };
         for (i, ch) in s.chars().enumerate() {
             if ch.is_ascii_graphic() {
                 let code = ch as u32 - 32;
-                let rect = [x + w * (i as f32 + 0.5), y + h * 0.5 + gh / 28., gw, gh];
-                self.shape(rect, c, 10.).glyph = [code, face];
+                let pen = start + w * (i as f32 + 0.5);
+                let rect = [x + pen, y + h * 0.5 + gh / 28., gw, gh];
+                let letter = self.shape(rect, c, 10.);
+                letter.glyph = [code, face];
+                // Keep the signed distance to the line anchor until menu layout.
+                letter.style[3] = pen;
             }
         }
     }
@@ -431,7 +443,20 @@ impl Art {
         }
         let backdrop_end = b.0.len() as u32;
         let framed = scene.hud.is_some() && (scene.menu.is_none() || view.paused);
-        if scene.menu.is_none() || (scene.hud.is_some() && view.paused) {
+        let rail = crate::MOBILE && scene.menu.is_none() && scene.hud.is_some();
+        let left = rail && scene.hud.as_ref().is_some_and(|h| h.left_rail);
+        let safe_menu = crate::game_field(gpu.content, false, false);
+        let field = if framed {
+            crate::play_field(gpu.content, gpu.surface[1], rail, left)
+        } else {
+            safe_menu
+        };
+        let show_world = scene.menu.is_none() || (scene.hud.is_some() && view.paused);
+        if show_world {
+            b.pile_shade(field, gpu.surface);
+        }
+        let world_start = b.0.len() as u32;
+        if show_world {
             if view.fx && !scene.over {
                 b.crosswind(scene, view.time);
             }
@@ -530,11 +555,9 @@ impl Art {
         let menu = if let Some(m) = scene.menu.as_ref().filter(|_| crate::MOBILE) {
             mobile_menu::place(&mut b.0[menu_start as usize..], gpu.content, m)
         } else {
-            crate::game_field(gpu.content, false, false)
+            safe_menu
         };
         let board_end = b.0.len() as u32;
-        let rail = crate::MOBILE && scene.menu.is_none() && scene.hud.is_some();
-        let left = rail && scene.hud.as_ref().is_some_and(|h| h.left_rail);
         let mut controls = board_end;
         if rail {
             controls = b.touch_rail();
@@ -582,19 +605,15 @@ impl Art {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        let [x, y, w, h] = if framed {
-            crate::play_field(gpu.content, gpu.surface[1], rail, left)
-        } else {
-            menu
-        };
+        let [x, y, w, h] = field;
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.atlas, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         // The backdrop covers the drawable, including the gesture inset.
         // Menus keep their own safe-area mapping even while paused.
-        pass.draw(0..4, 0..backdrop_end);
+        pass.draw(0..4, 0..world_start);
         pass.set_viewport(x, y, w, h, 0., 1.);
-        pass.draw(0..4, backdrop_end..trim_start);
+        pass.draw(0..4, world_start..trim_start);
         if framed {
             let offset = crate::TRIM * w / 1280.;
             pass.set_viewport(
@@ -720,10 +739,23 @@ impl Batch {
         }
     }
 
+    // Draw with the full surface, before the board viewport clips at the
+    // last slot. Keep the fade anchored to the original 680 x 600 bay mask.
+    fn pile_shade(&mut self, [x, y, w, h]: [f32; 4], surface: [u32; 2]) {
+        let [sw, sh] = surface.map(|n| n as f32);
+        let left = (x * 1280. + w * 600.) / sw;
+        let top = (y * 720. + h * 120.) / sh;
+        let rect = [
+            (1280. + left) * 0.5,
+            (720. + top) * 0.5,
+            1280. - left,
+            720. - top,
+        ];
+        self.shape(rect, 0x090b1d, 7.).glyph =
+            [680. * 0.40 * w / sw, 600. * 0.45 * h / sh].map(f32::to_bits);
+    }
     fn rails(&mut self, s: &Scene, fx: bool, beat: Beat) {
         let overloaded = s.overloaded;
-        // Fade distant detail across the full press travel, including the extended bay.
-        self.shape([940., 420., 680., 600.], 0x090b1d, 7.);
         for i in 0..9 {
             self.rect(960. + 40. * i as f32, 540., 1., 360., 0x243450);
             self.rect(1120., 360. + 40. * i as f32, 320., 1., 0x243450);
@@ -1351,6 +1383,32 @@ impl Batch {
                 self.rect(px, py, size * 2., 2., ink);
                 self.rect(px, py, 2., size * 2., ink);
             }
+        }
+    }
+}
+
+#[test]
+fn pile_shade_covers_the_frame_and_keeps_the_fade_aligned() {
+    for (surface, content, rail, left) in [
+        ([2376, 1080], [120, 0, 2256, 1032], true, false),
+        ([2376, 1080], [0, 0, 2256, 1032], true, true),
+        ([3840, 2160], [0, 0, 3840, 2160], false, false),
+        ([1024, 768], [0, 15, 1024, 732], true, false),
+    ] {
+        let field = crate::play_field(content, surface[1], rail, left);
+        let [x, y, w, h] = field;
+        let mut batch = Batch::default();
+        batch.pile_shade(field, surface);
+        let shade = &batch.0[0];
+        let [cx, cy, a, b] = shade.rect;
+        let [dx, dy] = shade.glyph.map(f32::from_bits);
+        let [sw, sh] = surface.map(|n| n as f32);
+        assert!((cx + a * 0.5 - 1280.).abs() < 0.001 && (cy + b * 0.5 - 720.).abs() < 0.001);
+        for t in [0., 0.5, 1.] {
+            let u = (cx - a * 0.5 + dx * t) * sw / 1280.;
+            let v = (cy - b * 0.5 + dy * t) * sh / 720.;
+            assert!((u - x - (600. + 272. * t) * w / 1280.).abs() < 0.01);
+            assert!((v - y - (120. + 270. * t) * h / 720.).abs() < 0.01);
         }
     }
 }
