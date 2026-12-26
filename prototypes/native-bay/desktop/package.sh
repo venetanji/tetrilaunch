@@ -20,8 +20,16 @@ build() {
     local target=$1
     local flags=(--locked --release)
     if [[ $steam == true ]]; then flags+=(--features steam); fi
-    cargo build --target "$target" --bin tetrilaunch-bay \
-        "${flags[@]}" --message-format=json-render-diagnostics > "$stage/build.json"
+    # Only the packaged Windows executable needs the GUI subsystem. Keep
+    # the standard main entry point and avoid passing linker options to
+    # dependencies, debug tools, or the mobile library that includes main.rs.
+    local command=build
+    if [[ $target == x86_64-pc-windows-msvc ]]; then
+        command=rustc
+        flags+=(-- -C link-arg=-SUBSYSTEM:WINDOWS -C link-arg=-ENTRY:mainCRTStartup)
+    fi
+    cargo "$command" --target "$target" --bin tetrilaunch-bay \
+        --message-format=json-render-diagnostics "${flags[@]}" > "$stage/build.json"
     exe=$(jq -ser '[.[] | select(.reason=="compiler-artifact" and .target.name=="tetrilaunch-bay" and .executable!=null)|.executable] | last' "$stage/build.json" | tr -d '\r')
     if [[ $steam == true ]]; then
         sdk=$(jq -ser '[.[] | select(.reason=="build-script-executed" and (.package_id|contains("steamworks-sys")))|.out_dir] | last' "$stage/build.json" | tr -d '\r')
