@@ -165,27 +165,12 @@ pub fn phone(pulse: Pulse, _: &winit::event_loop::ActiveEventLoop) {
 
 #[cfg(target_os = "android")]
 pub fn phone(pulse: Pulse, el: &winit::event_loop::ActiveEventLoop) {
-    use jni::{
-        objects::{JObject, JValue},
-        JavaVM,
-    };
-    use winit::platform::android::ActiveEventLoopExtAndroid;
-
-    let app = el.android_app();
-    // SAFETY: the NativeActivity owns both handles throughout this callback.
-    // The activity is a borrowed global reference, never deleted here.
-    let Ok(vm) = (unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {
-        return;
-    };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return;
-    };
-    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-    let result: jni::errors::Result<()> = env.with_local_frame(16, |env| {
+    use jni::objects::JValue;
+    crate::android::with_activity(el, |env, activity| {
         let service = env.new_string("vibrator")?;
         let vibrator = env
             .call_method(
-                &activity,
+                activity,
                 "getSystemService",
                 "(Ljava/lang/String;)Ljava/lang/Object;",
                 &[JValue::Object(&service)],
@@ -235,10 +220,6 @@ pub fn phone(pulse: Pulse, el: &winit::event_loop::ActiveEventLoop) {
         }
         Ok(())
     });
-    if result.is_err() {
-        // A denied vibration must not poison the next JNI call.
-        let _ = env.exception_clear();
-    }
 }
 
 // Match the original Capacitor Android timings, including its fallback

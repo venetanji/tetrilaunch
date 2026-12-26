@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "android", test))]
+mod android;
 mod art;
 mod audio;
 mod bench;
@@ -126,6 +128,8 @@ fn right_rail_never_covers_the_field_or_clips_on_a_phone() {
 }
 
 struct Display {
+    #[cfg(target_os = "android")]
+    insets: android::Insets,
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -155,7 +159,14 @@ impl Display {
                 }
             }
         }
-        [0, 0, w, h]
+        #[cfg(target_os = "android")]
+        {
+            self.insets.content(w, h)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            [0, 0, w, h]
+        }
     }
 
     async fn new(el: &ActiveEventLoop, benchmark: bool) -> Self {
@@ -227,6 +238,8 @@ impl Display {
         surface.configure(&device, &config);
         let art = art::Art::new(&device, &queue, config.format);
         Self {
+            #[cfg(target_os = "android")]
+            insets: android::read(el),
             window,
             surface,
             device,
@@ -701,6 +714,17 @@ impl ApplicationHandler for App {
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(d) = &mut self.display else { return };
+        // Read Android system geometry only at layout transitions. Keep
+        // platform calls out of the frame loop and the touch path.
+        #[cfg(target_os = "android")]
+        if matches!(
+            event,
+            WindowEvent::Resized(_)
+                | WindowEvent::Focused(true)
+                | WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            d.insets = android::read(el);
+        }
         if let Some(trial) = &mut self.benchmark {
             match event {
                 WindowEvent::CloseRequested => el.exit(),
