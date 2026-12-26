@@ -4,7 +4,8 @@ use crate::campaign::{Menu, PadStyle};
 
 pub const PAGE: usize = if crate::MOBILE { 4 } else { 8 };
 const ROW: f32 = 400. / PAGE as f32;
-const FOOT: f32 = if crate::MOBILE { 78. } else { 40. };
+const FOOT: f32 = if crate::MOBILE { 66. } else { 40. };
+const ROW_FACE: f32 = ROW - if crate::MOBILE { 16. } else { 6. };
 pub enum Hit {
     Row(usize),
     Back,
@@ -41,9 +42,12 @@ pub fn hit(m: &Menu, focus: usize, x: f32, y: f32) -> Option<Hit> {
     }
     if (136.0..=650.).contains(&x) && (174.0..574.).contains(&y) {
         let i = focus / PAGE * PAGE + ((y - 174.) / ROW) as usize;
+        if crate::MOBILE && ((y - 174.) % ROW - ROW * 0.5).abs() > ROW_FACE * 0.5 {
+            return None;
+        }
         return (i < m.items.len()).then_some(Hit::Row(i));
     }
-    if (y - 613.).abs() <= if crate::MOBILE { 39. } else { 27. } {
+    if (y - 613.).abs() <= if crate::MOBILE { FOOT * 0.5 } else { 27. } {
         return match x {
             130.0..=336.0 if !m.back.is_empty() => Some(Hit::Back),
             397.0..=502.0 if focus >= PAGE => Some(Hit::Page(-1)),
@@ -132,7 +136,10 @@ impl Batch {
     }
     pub(super) fn yard(&mut self, menu: &Menu, focus: usize, v: &View, award_age: f32) {
         let home = menu.title == "Tetrilaunch";
-        self.shape([640., 360., 1280., 720.], 0x07071a, 0.).color[3] = if home { 65 } else { 149 };
+        if !crate::MOBILE {
+            self.shape([640., 360., 1280., 720.], 0x07071a, 0.).color[3] =
+                if home { 65 } else { 149 };
+        }
         self.casing(640., 350., 1080., 624.);
         self.rect(640., 106., 1032., 96., NAVY);
         self.rect(640., 155., 1032., 3., EDGE);
@@ -164,7 +171,7 @@ impl Batch {
             let y = 174. + ROW * (0.5 + (i - start) as f32);
             let on = i == focus;
             self.switch_plate(
-                [393., y, 514., ROW - 6.],
+                [393., y, 514., ROW_FACE],
                 if on { 0x3c3140 } else { NAVY },
                 if on {
                     GOLD
@@ -187,7 +194,7 @@ impl Batch {
                 146.,
                 y,
                 6.,
-                ROW - 16.,
+                ROW_FACE - 10.,
                 if on {
                     GOLD
                 } else if ch.selected {
@@ -204,11 +211,12 @@ impl Batch {
             if on {
                 self.light([215., y, 214., 39.], GOLD, 0.13);
             }
+            let font = if crate::MOBILE { 22. } else { 18. };
             if let Some(n) = system_choice(&ch.action) {
                 self.system_art(n, [176., y], 38., 0., color);
-                self.fit(202., y - 9., 403., 18., color, &ch.label);
+                self.fit(202., y - font * 0.5, 403., font, color, &ch.label);
             } else {
-                self.fit(165., y - 9., 441., 18., color, &ch.label);
+                self.fit(165., y - font * 0.5, 441., font, color, &ch.label);
             }
             if ch.disabled {
                 self.glyph(

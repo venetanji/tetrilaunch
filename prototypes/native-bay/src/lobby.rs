@@ -184,6 +184,10 @@ impl Career {
             && self.profile.claimed_contracts.is_empty()
     }
     pub fn front(&mut self) {
+        self.front_layout(crate::MOBILE);
+    }
+
+    pub(crate) fn front_layout(&mut self, mobile: bool) {
         if self.practice {
             return self.home();
         }
@@ -196,25 +200,36 @@ impl Career {
             } else {
                 "Fly the Tiers"
             }),
-            [1004., 255., 358., 88.],
+            if mobile {
+                [1020., 180., 380., 124.]
+            } else {
+                [1004., 255., 358., 88.]
+            },
         );
         m.panel(
             Choice::new("HOW TO PLAY", "mission:guide"),
-            [1004., 350., 358., if crate::MOBILE { 86. } else { 54. }],
+            if mobile {
+                [1020., 312., 380., 100.]
+            } else {
+                [1004., 350., 358., 54.]
+            },
         );
         m.panel(
             Choice::new("SETTINGS", "controls"),
-            [
-                1004.,
-                if crate::MOBILE { 510. } else { 484. },
-                358.,
-                if crate::MOBILE { 86. } else { 54. },
-            ],
+            if mobile {
+                [1020., 552., 380., 100.]
+            } else {
+                [1004., 484., 358., 54.]
+            },
         );
         if !self.store.full {
             m.panel(
                 Choice::new("TRIAL   /   UNLOCK", "store:front"),
-                [1004., 430., 358., 70.],
+                if mobile {
+                    [1020., 432., 380., 100.]
+                } else {
+                    [1004., 430., 358., 70.]
+                },
             );
         }
         self.show(m);
@@ -420,8 +435,8 @@ impl Career {
             [
                 900.,
                 126.,
-                if crate::MOBILE { 72. } else { 54. },
-                if crate::MOBILE { 74. } else { 54. },
+                if crate::MOBILE { 66. } else { 54. },
+                if crate::MOBILE { 64. } else { 54. },
             ],
         );
         m.panel(
@@ -429,8 +444,8 @@ impl Career {
             [
                 977.,
                 126.,
-                if crate::MOBILE { 72. } else { 54. },
-                if crate::MOBILE { 74. } else { 54. },
+                if crate::MOBILE { 66. } else { 54. },
+                if crate::MOBILE { 64. } else { 54. },
             ],
         );
         m.panel(
@@ -451,7 +466,12 @@ impl Career {
                     format!("floor:{t}"),
                 )
                 .selected(floor == t),
-                [330., 602. - 44. * t as f32, 140., 43.],
+                [
+                    330.,
+                    602. - 44. * t as f32,
+                    140.,
+                    if crate::MOBILE { 36. } else { 43. },
+                ],
             );
         }
         if self.tier_s {

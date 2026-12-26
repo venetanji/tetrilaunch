@@ -240,7 +240,16 @@ fn browse(c: &mut Career, id: usize, actions: bool) {
                 continue;
             };
             let (plate, mut choice) = merchandise(p, item, group);
-            choice.bounds = Some([x, cy, 61., 61.]);
+            choice.bounds = Some([
+                x,
+                cy,
+                61.,
+                if crate::MOBILE {
+                    (stride - 12.).min(65.)
+                } else {
+                    61.
+                },
+            ]);
             if item == id {
                 shop.selected = m.items.len();
             }
@@ -303,7 +312,7 @@ fn browse(c: &mut Career, id: usize, actions: bool) {
             [1060., 609., 272., if crate::MOBILE { 88. } else { 54. }]
         } else {
             let pos = if crate::MOBILE {
-                [764., 622. - row as f32 * 70., 280., 64.]
+                [764., 622. - row as f32 * 72., 280., 59.]
             } else {
                 [764., 609. - row as f32 * 51., 280., 44.]
             };

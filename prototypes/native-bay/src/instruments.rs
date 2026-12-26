@@ -137,7 +137,7 @@ impl Batch {
         }
     }
 
-    pub(super) fn touch_rail(&mut self) {
+    pub(super) fn touch_rail(&mut self) -> u32 {
         let x = RAIL_X - crate::RAIL;
         self.rect(x, 360., crate::RAIL, 720., NAVY);
         for sign in [-1., 1.] {
@@ -148,6 +148,7 @@ impl Batch {
                 self.rect(x + sign * 78., y + 1., 4., 4., NAVY);
             }
         }
+        let controls = self.0.len() as u32;
         for y in [212., 652.] {
             for i in 0..4 {
                 let row = y + i as f32 * 8.;
@@ -168,6 +169,7 @@ impl Batch {
             );
             self.caption(x, y + h * 0.5 - 23., 100., 17., WHITE, label);
         }
+        controls
     }
 }
 

@@ -4,6 +4,9 @@ mod bay_frame;
 mod celebration;
 #[path = "front.rs"]
 mod front;
+#[path = "mobile_menu.rs"]
+mod mobile_menu;
+pub use mobile_menu::menu_field;
 #[path = "instruments.rs"]
 mod instruments;
 #[path = "workshop.rs"]
@@ -524,11 +527,17 @@ impl Art {
             b.overlay(scene, view);
         }
 
+        let menu = if let Some(m) = scene.menu.as_ref().filter(|_| crate::MOBILE) {
+            mobile_menu::place(&mut b.0[menu_start as usize..], gpu.content, m)
+        } else {
+            crate::game_field(gpu.content, false, false)
+        };
         let board_end = b.0.len() as u32;
         let rail = crate::MOBILE && scene.menu.is_none() && scene.hud.is_some();
         let left = rail && scene.hud.as_ref().is_some_and(|h| h.left_rail);
+        let mut controls = board_end;
         if rail {
-            b.touch_rail();
+            controls = b.touch_rail();
             if left {
                 for q in &mut b.0[board_end as usize..] {
                     q.rect[0] -= 1280. - crate::RAIL;
@@ -573,7 +582,6 @@ impl Art {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        let menu = crate::game_field(gpu.content, false, false);
         let [x, y, w, h] = if framed {
             crate::play_field(gpu.content, gpu.surface[1], rail, left)
         } else {
@@ -611,8 +619,12 @@ impl Art {
             } else {
                 (x + shift).min((gpu.content[0] + gpu.content[2]) as f32 - w)
             };
+            // The casing continues behind the home indicator. The controls
+            // still share the safe world viewport and its inverse touch map.
+            pass.set_viewport(origin, 0., w, sh, 0., 1.);
+            pass.draw(0..4, board_end..controls);
             pass.set_viewport(origin, y, w, h, 0., 1.);
-            pass.draw(0..4, board_end..b.0.len() as u32);
+            pass.draw(0..4, controls..b.0.len() as u32);
         }
     }
 }

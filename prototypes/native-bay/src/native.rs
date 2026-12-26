@@ -791,7 +791,7 @@ impl Native {
                 self.c.settings.left_rail,
             )
         } else {
-            game_field(d.content(), false, false)
+            art::menu_field(d.content(), self.error.as_ref().or(self.c.menu.as_ref()))
         };
         field_point(field, p.x as f32, p.y as f32)
     }

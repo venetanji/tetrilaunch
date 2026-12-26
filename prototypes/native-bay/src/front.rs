@@ -109,7 +109,9 @@ impl Lobby {
         if matches!(m.layout, Layout::List) {
             return false;
         }
-        b.shape([640., 360., 1280., 720.], 0x070817, 0.).color[3] = 192;
+        if !crate::MOBILE {
+            b.shape([640., 360., 1280., 720.], 0x070817, 0.).color[3] = 192;
+        }
         match &m.layout {
             Layout::Front => {
                 if v.fx {
@@ -193,7 +195,14 @@ impl Batch {
                 self.rect(x + side * (w / 2. + 3.), y, 4., h * 0.5, GOLD);
             }
         }
-        self.caption(x, y, w - 18., if w > 265. { 19. } else { 16. }, ink, label);
+        let size = if crate::MOBILE && w > 265. {
+            23.
+        } else if w > 265. {
+            19.
+        } else {
+            16.
+        };
+        self.caption(x, y, w - 18., size, ink, label);
     }
     fn front(&mut self, m: &Menu, focus: usize, live: bool) {
         if live {
@@ -203,6 +212,9 @@ impl Batch {
                 self.condensed(141., y, 47., 54., ink, name);
             }
         } else {
+            if crate::MOBILE {
+                self.casing(443., 349., 722., 261.);
+            }
             self.fit(95., 270., 682., 62., COOL, "TETRILAUNCH");
             self.paragraph(97.,358.,654.,124.,WHITE,"Load the cannon, arc your cargo across the bay and feed full rows into the compactor. Clear ten bays and choose a new hazard at each stop.");
         }
@@ -220,9 +232,19 @@ impl Batch {
                 continue;
             }
             if i == 0 {
-                self.glyph([891., y, 24., 24.], NAVY, [1, 7, 31, 127, 127, 31, 7, 1]);
-                self.fit(930., 227., 222., 26., NAVY, &c.label);
-                self.fit(931., 266., 230., 14., NAVY, &c.detail);
+                let size = if crate::MOBILE { 35. } else { 24. };
+                self.glyph(
+                    [x - 113., y, size, size],
+                    NAVY,
+                    [1, 7, 31, 127, 127, 31, 7, 1],
+                );
+                if crate::MOBILE {
+                    self.fit(x - 68., y - 38., 238., 36., NAVY, &c.label);
+                    self.fit(x - 67., y + 14., 238., 19., NAVY, &c.detail);
+                } else {
+                    self.fit(930., 227., 222., 26., NAVY, &c.label);
+                    self.fit(931., 266., 230., 14., NAVY, &c.detail);
+                }
             } else {
                 let icon = if i == 1 {
                     [0, 127, 73, 73, 73, 73, 127, 0]
@@ -230,7 +252,11 @@ impl Batch {
                     [24, 90, 126, 231, 231, 126, 90, 24]
                 };
                 self.glyph(
-                    [x - 125., y, 22., 22.],
+                    if crate::MOBILE {
+                        [x - 141., y, 29., 29.]
+                    } else {
+                        [x - 125., y, 22., 22.]
+                    },
                     if focus == i { GOLD } else { COOL },
                     icon,
                 );
@@ -239,10 +265,14 @@ impl Batch {
         if m.items.iter().any(|c| c.action == "store:front") {
             return;
         }
-        let badge = if crate::MOBILE { 430. } else { 417. };
-        self.rect(1004., badge, 358., 53., 0x825330);
-        self.rect(1004., badge, 354., 49., 0x30202a);
-        self.caption(1004., badge, 302., 18., GOLD, "* FULL GAME");
+        let (x, badge, w) = if crate::MOBILE {
+            (1020., 432., 380.)
+        } else {
+            (1004., 417., 358.)
+        };
+        self.rect(x, badge, w, 53., 0x825330);
+        self.rect(x, badge, w - 4., 49., 0x30202a);
+        self.caption(x, badge, 302., 18., GOLD, "* FULL GAME");
     }
 
     fn puzzle_board(&mut self, m: &Menu, bays: &[Bay], focus: usize) {
@@ -613,6 +643,9 @@ impl Batch {
                 self.caption(905., 300., 162., 14., COOL, "+15 SALVAGE EACH");
             }
         } else {
+            if crate::MOBILE {
+                self.rect(716., 399., 592., 268., NAVY);
+            }
             let (name, desc) = match h.floor {
                 0 => (
                     "FLIGHT SCHOOL",

@@ -44,6 +44,9 @@ impl Batch {
     }
     pub(super) fn workshop(&mut self, m: &Menu, shop: &Workshop, focus: usize, v: &View) {
         let t = if v.fx { v.time } else { 0. };
+        if crate::MOBILE {
+            self.rect(640., 70., 1194., 102., NAVY);
+        }
         self.fit(61., 34., 350., 15., COOL, "BETWEEN RUNS");
         self.condensed(59., 58., 39., 48., WHITE, "WORKSHOP");
         self.fit(417., 71., 367., 17., LABEL, &m.subtitle);
@@ -208,6 +211,9 @@ impl Batch {
         left: i32,
         cost: i32,
     ) {
+        if crate::MOBILE {
+            self.rect(640., 76., 1194., 112., NAVY);
+        }
         self.fit(63., 30., 500., 15., COOL, &m.subtitle);
         self.fit(60., 56., 560., 37., WHITE, "YARD & DRY DOCK");
         self.fit(
