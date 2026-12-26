@@ -27,8 +27,8 @@ TRIPLE_CLEAR,name,Triple Sweep
 TRIPLE_CLEAR,description,Clear 3 or more lines at once.
 QUAD_CLEAR,name,Quad Sweep
 QUAD_CLEAR,description,Clear 4 or more lines at once.
-FIRST_CONTRACT,name,First Delivery
-FIRST_CONTRACT,description,Complete a daily Contract.
+FIRST_CONTRACT,name,Perfect Fit
+FIRST_CONTRACT,description,Solve your first shape puzzle.
 SYSTEMS_HALF,name,Half the Workshop
 SYSTEMS_HALF,description,"Own at least 5 of the 10 Workshop systems, including stowed systems."
 SYSTEMS_ALL,name,Fully Equipped

@@ -1,0 +1,66 @@
+/* The public pages share a reading layout. Keep native legal text intact. */
+:root {
+  color-scheme: dark light;
+  --bg: #121127;
+  --surface: #201d38;
+  --line: #42405e;
+  --text: #fff4de;
+  --text-dim: #d4d1eb;
+  --text-muted: #c9c7e4;
+  --accent: #80f5d8;
+  --gold: #ffc557;
+  scrollbar-color: var(--text-muted) var(--bg);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f7f6ff;
+    --surface: #e4e4f8;
+    --line: #c0bddd;
+    --text: #121127;
+    --text-dim: #282441;
+    --text-muted: #565068;
+    --accent: #006354;
+    --gold: #8b3c00;
+  }
+}
+* { box-sizing: border-box; margin: 0; padding: 0 }
+::selection { background: var(--accent); color: var(--bg) }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 1rem/1.65 system-ui, sans-serif;
+  padding: 2rem 6% 5rem;
+  overflow-wrap: anywhere;
+  -webkit-text-size-adjust: 100%;
+}
+main { max-width: 45rem; margin: auto }
+a { color: var(--accent); text-underline-offset: .2em }
+a:hover { color: var(--gold) }
+a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px }
+main > a:first-child {
+  display: inline-flex;
+  gap: .75rem;
+  align-items: center;
+  padding-block: .5rem;
+  margin-bottom: 2.6rem;
+  font: .85rem 'Press Start 2P', monospace;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+h1 { font: clamp(1.22rem, 4.5vw, 2.4rem)/1.4 'Press Start 2P', monospace; color: var(--gold); text-wrap: balance }
+h2 {
+  font: 700 1.75rem/1.2 Rajdhani, sans-serif;
+  margin: 2.25rem 0 .65rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+h3 { font-size: 1rem; margin: 1.4rem 0 .25rem }
+p, li { color: var(--text-dim) }
+p { margin: .75rem 0 }
+ul { margin: .75rem 0 .75rem 1.4rem }
+li { margin: .4rem 0 }
+strong { color: var(--text); font-weight: 600 }
+.updated { color: var(--text-muted); font-size: .9rem; margin-top: .5rem }
+.callout, .contact { background: var(--surface); padding: 1.25rem; margin: 1.5rem 0 }
+.callout p, .contact p { color: var(--text); margin: 0 }
+footer { margin-top: 2.75rem; padding-top: 1.25rem; border-top: 1px solid var(--line); color: var(--text-muted); font-size: .95rem }

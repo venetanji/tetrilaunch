@@ -27,7 +27,7 @@ The four skill achievements are earned once across eligible game modes:
 | Quad Sweep | Clear at least 4 lines in one clear event. |
 
 A four-line clear earns both Triple Sweep and Quad Sweep. Board clears and
-multiline clears count during real daily Contracts, Deep Runs and Skydeck runs.
+multiline clears count during Deep Runs and Skydeck runs, before bonus play.
 Clear Passage requires a full run, and congestion history persists across bay
 retries. Flight School, system drills, Tier S practice and Sandbox cannot award
 skill achievements. These skills are not inferred from older saves, which do not
@@ -35,7 +35,7 @@ record the necessary evidence.
 
 | Name | API name | Requirement |
 | --- | --- | --- |
-| First Delivery | `FIRST_CONTRACT` | Win a real daily Contract. |
+| Perfect Fit | `FIRST_CONTRACT` | Solve any of the 30 shape puzzles. |
 | Half the Workshop | `SYSTEMS_HALF` | Own at least 5 of the 10 Workshop systems. |
 | Fully Equipped | `SYSTEMS_ALL` | Own all 10 Workshop systems. |
 | Above and Beyond | `SKYDECK_OPEN` | Finish the tier ladder and hold all 10 seals. |
@@ -74,8 +74,11 @@ or filling the `setid` column in definitions.
 grayscale versions of the achieved icons, dimmed to 70%. Both states are supplied,
 so the dashboard's automatic grayscale generation is optional.
 
-The art follows the game's square-ended glyphs, neon palette, dark grid and
-stepped industrial frames. Tier numerals use geometry, and the achievement
+The puzzle award preserves the original achievement identifier. Existing
+unlocks and imported records carry forward.
+
+The art follows the game's square-ended glyphs, warm metal trim, scan lines and
+bolted industrial frames. Tier numerals use geometry, and the achievement
 families retain distinct silhouettes in grayscale. The contact sheet shows
 achieved art at 128 px alongside each unachieved icon at 64 px.
 
@@ -85,6 +88,10 @@ From `app/`, regenerate or verify without changing the imports in Steamworks:
 node scripts/steam-achievements.mjs
 node scripts/steam-achievements.mjs --check
 ```
+
+For matching PNG bytes use the bundled libvips 8.14.5. A system libvips can
+encode the same pixels differently. On Linux run `SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm ci`
+from `app/` before regenerating or checking the icons, as the marketing CI does.
 
 The generator uses the existing `sharp` dependency from `@capacitor/assets`, as
 the project's other asset scripts do. It adds no dependencies and does not

@@ -15,81 +15,33 @@
     <title>Support — Tetrilaunch</title>
     <meta name="description" content="Help, troubleshooting and contact for Tetrilaunch." />
     <meta name="color-scheme" content="dark light" />
-    <style>
-      :root {
-        --bg: #07070f; --surface: #12121f; --line: #2e2e4a;
-        --text: #eaeaff; --text-dim: #b6b6df; --text-muted: #8080ac;
-        --accent: #00f0ff; --accent-2: #7a5cff;
-      }
-      * { box-sizing: border-box; margin: 0; padding: 0; }
-      body {
-        background: var(--bg); color: var(--text);
-        font: 16px/1.65 "Segoe UI", system-ui, -apple-system, sans-serif;
-        padding: 40px 20px 80px;
-        -webkit-text-size-adjust: 100%;
-      }
-      main { max-width: 720px; margin: 0 auto; }
-      .eyebrow {
-        font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase;
-        color: var(--accent); font-weight: 700; margin-bottom: 10px;
-      }
-      h1 { font-size: clamp(28px, 6vw, 40px); line-height: 1.15; letter-spacing: -0.01em; }
-      h2 {
-        font-size: 19px; margin: 36px 0 10px;
-        padding-top: 20px; border-top: 1px solid var(--line);
-      }
-      h3 { font-size: 16px; margin: 20px 0 4px; color: var(--text); }
-      p, li { color: var(--text-dim); }
-      p { margin: 10px 0; }
-      ul { margin: 10px 0 10px 22px; }
-      li { margin: 7px 0; }
-      strong { color: var(--text); font-weight: 600; }
-      a { color: var(--accent); }
-      .contact {
-        background: var(--surface); border: 1px solid var(--line);
-        border-left: 3px solid var(--accent-2);
-        border-radius: 8px; padding: 18px; margin: 24px 0;
-      }
-      .contact p { margin: 0; color: var(--text); }
-      .contact a { font-weight: 600; }
-      footer {
-        margin-top: 44px; padding-top: 20px; border-top: 1px solid var(--line);
-        color: var(--text-muted); font-size: 14px;
-      }
-      @media (prefers-color-scheme: light) {
-        :root {
-          --bg: #ffffff; --surface: #f4f4f8; --line: #d8d8e4;
-          --text: #16162a; --text-dim: #3d3d55; --text-muted: #6a6a85;
-          --accent: #0072a3; --accent-2: #5a3fd6;
-        }
-      }
-    </style>
+    <link rel="icon" href="/art/shortcut.png">
+    <link rel="apple-touch-icon" href="/art/shortcut.png">
+    <link rel="stylesheet" href="/fonts/fonts.css">
+    <link rel="stylesheet" href="/help.css">
     <script src="/retire-pwa.js" defer></script>
   </head>
   <body>
     <main>
-      <p class="eyebrow">Tetrilaunch</p>
+      <a href="/"><img width="36" height="36" alt="" src="/art/shortcut.png">Tetrilaunch</a>
       <h1>Support</h1>
 
       <div class="contact">
         <p>
-          Bug reports, refund questions, anything else:
+          For bug reports, refund questions or help with your account, email
           <a href="mailto:gio@shicheng.com.hk">gio@shicheng.com.hk</a>
         </p>
       </div>
 
       <p>
-        Tetrilaunch is a physics cannon puzzle: you fire tetrominoes from a cannon,
-        stack what lands, and clear lines to fulfil contracts. The game plays in
-        landscape. This website provides information and support, not browser play.
+        Tetrilaunch is a landscape puzzle game. Aim the cannon, stack the pieces and clear rows to earn cash.
       </p>
 
       <h2>Previous browser players</h2>
       <p>
         The full browser game is no longer available on this website. The website
-        update leaves your existing locally saved progress and settings in place;
-        it does not delete them. Keep the same browser profile and avoid clearing
-        site data if you want to retain those records.
+        update leaves your existing locally saved progress and settings in place.
+        Keep the same browser profile and avoid clearing site data if you want to retain those records.
       </p>
       <p>
         Browser saves are not automatically transferred to another device or a
@@ -102,45 +54,43 @@
         <a href="mailto:gio@shicheng.com.hk">gio@shicheng.com.hk</a>.
         Explain which platform you used and what you need help with. Do not email
         passwords or full payment-card details. Any purchase or account resolution
-        must be confirmed individually; no automatic store entitlement, transfer,
-        or refund is promised here.
+        must be confirmed individually. We cannot guarantee a transfer or refund.
       </p>
 
       <h2>App support</h2>
 
       <h3>My progress disappeared</h3>
       <p>
-        Progress is saved on your device only — signing in recovers purchase ownership,
-        but cloud save is not implemented yet.
-        Deleting the app, or clearing your browser's site data, erases it permanently.
-        In a browser, note that "private" or "incognito" windows discard storage when
-        you close them, and some browsers clear site data automatically after a period
-        of inactivity.
+        Mobile progress is saved locally. Deleting the app can erase it, and restoring
+        a purchase does not restore your save. For a previous browser save, see the notes above.
       </p>
 
       <h3>I bought the Full Game but it isn't showing</h3>
       <p>
-        In the iOS or Android app, open <strong>Settings</strong> and tap
-        <strong>Restore Purchases</strong>. If it still does not unlock, email us.
-        For a previous web purchase, use the contact instructions above instead;
-        there is no Player Account sign-in on this website.
+        In the iOS or Android app, open <strong>Settings</strong> and look for
+        <strong>Restore purchases</strong>. If you see a submenu, choose
+        <strong>Full game / Restore purchases</strong> first. If it still does not unlock, email us.
+        For a previous web purchase, use the contact instructions above instead.
       </p>
 
       <h3>How do I delete my player account?</h3>
       <p>
-        In the iOS or Android app, open
-        <strong>Settings → Player Account → Delete Account</strong>. This removes
+        If your mobile edition has a Player Account, open
+        <strong>Settings → Player Account → Delete Account</strong>.
+        Deleting the account removes
         the purchase-identity record (the RevenueCat customer) and the sign-in stored
         on your device — the only places the account exists. It does not automatically
         erase transaction records that Apple, Google or a payment provider must retain.
+        If you cannot find this option, email us for help.
       </p>
 
       <h3>What does the mobile Full Game purchase unlock?</h3>
       <p>
-        It is a one-time purchase: it opens earned Tiers 4–10 and gives unlimited,
-        on-demand Contracts. It does not skip progression or unlock the Skydeck;
-        those are still earned by playing. Refunds are handled by Apple and Google
-        under their own policies, but tell us what happened and we'll help.
+        Tiers 1–3 are free. A one-time purchase opens Tiers 4–10 as you earn them.
+        If your tier elevator offers Puzzles, the trial includes nine and the full game includes all 30.
+        In earlier editions, the purchase also removes the limit on Contracts.
+        You still earn the Skydeck by playing. Apple and Google handle refunds under
+        their own policies. Tell us what happened and we’ll help.
       </p>
 
       <h3>The game is stuck in portrait</h3>

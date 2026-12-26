@@ -1,0 +1,276 @@
+:root {
+  color-scheme: dark;
+  --ink: #121127;
+  --deep: #09091c;
+  --cream: #fff4de;
+  --lilac: #c9c7e4;
+  --mint: #80f5d8;
+  --gold: #ffc557;
+  --steel: #393653;
+  --button: 'JetBrains Mono', monospace;
+  --pixel: 'Press Start 2P', monospace;
+  --page: min(88%, 86rem);
+  --section: clamp(3.5rem, 6.8vw, 7.5rem);
+  scrollbar-color: var(--lilac) var(--deep);
+  accent-color: var(--mint);
+}
+
+* { box-sizing: border-box }
+::selection { background: var(--mint); color: var(--ink) }
+body, h1, h2, p, fieldset, figure { margin: 0 }
+body { font: 500 clamp(1.2rem, 1.5vw, 1.5rem)/1.42 Rajdhani, sans-serif; background: var(--ink); color: var(--cream) }
+.wrap { width: var(--page); margin-inline: auto }
+img { display: block; width: 100%; height: auto }
+a { color: inherit; text-decoration: none; text-underline-offset: .22em }
+a:hover, summary:hover { color: var(--mint) }
+summary, label { cursor: pointer }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+:focus-visible, input:focus-visible + label { outline: 3px solid var(--cream); outline-offset: 5px }
+h2 { font: 400 clamp(1.6rem, 3.3vw, 3.1rem)/1.35 var(--pixel); letter-spacing: -.03em; text-wrap: balance }
+
+header { position: absolute; inset: 0 0 auto; z-index: 2; background: linear-gradient(#121127aa, transparent) }
+nav, footer { display: flex; align-items: center; gap: clamp(1.2rem, 3vw, 3.25rem); min-height: clamp(4.6rem, 6.5vw, 6.5rem) }
+nav a, footer { font: 700 clamp(.85rem, 1.05vw, 1.05rem)/1.4 var(--button) }
+nav a, footer a { padding-block: .85rem }
+.brand { font: 400 clamp(.8rem, 1.05vw, 1.12rem) var(--pixel); text-transform: uppercase; display: flex; align-items: center; gap: 12px }
+.brand img { width: 2.35rem }
+.brand, footer span { margin-right: auto }
+nav a:hover, footer a:hover { text-decoration: underline }
+footer { min-height: 6.5rem; color: var(--lilac) }
+
+/* Anchor the sparks inside the painting. The mobile crop follows the TV. */
+.hero {
+  position: relative;
+  isolation: isolate;
+  background: #1d1939;
+  display: grid;
+  align-items: center;
+  min-height: max(35rem, 48vw);
+  padding: clamp(5rem, 6.4vw, 7rem) 0 3.5vw;
+  overflow: hidden;
+}
+.sky {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: max(109vw, 75rem);
+  aspect-ratio: 7 / 3;
+}
+.sky { mask-image: linear-gradient(transparent, black 12%) }
+.sky::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(90deg, #10102780, #10102736 36%, transparent 54%);
+}
+.sky i {
+  position: absolute;
+  left: 70%;
+  top: 54%;
+  width: .28%;
+  aspect-ratio: 1;
+  background: #ffeca8;
+  color: #ff873c;
+  box-shadow: .62em .8em currentColor, -.6em -1.4em #ffc665, 1.4em -.5em currentColor;
+  opacity: 0;
+}
+.sky i:nth-of-type(2) { --x: -2vw; --y: -8vw; animation-delay: -.55s }
+.sky i:nth-of-type(3) { --x: -5vw; --y: 6vw; animation-delay: -1.2s }
+.sky i:nth-of-type(4) { --x: -9vw; --y: -1vw; animation-delay: -1.65s }
+@keyframes sparks {
+  0% { opacity: 0; transform: translate(0,0) }
+  12% { opacity: 1 }
+  80%, 100% { opacity: 0; transform: translate(var(--x,-6vw), var(--y,-5vw)) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sky i { animation: sparks 2.3s cubic-bezier(.19,1,.22,1) 2 }
+}
+.hero .wrap { width: clamp(70%, 86rem, 88%) }
+h1 { width: min(44.5%, 43rem); margin-left: -1.35% }
+.hero p {
+  font: 700 clamp(1.6rem, 2.4vw, 2.65rem)/1.1 Rajdhani, sans-serif;
+  margin: .24em 0 .88em;
+  text-shadow: 0 2px 8px var(--deep), 0 1px 3px var(--deep);
+}
+.steam, .challenge label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .8em;
+  background: var(--mint);
+  color: var(--deep);
+  padding: 1em 1.65em;
+  font: 700 clamp(1rem, 1.32vw, 1.35rem)/1.3 var(--button);
+  border: 3px solid var(--deep);
+  box-shadow: inset 0 4px #d6fff5, inset 0 -5px #399f96, 0 6px 14px #0906234a;
+}
+.steam:hover { --mint: #bbffeb; color: var(--deep); transform: translateY(-2px) }
+.steam:active { transform: translateY(2px) }
+
+#game { padding-block: var(--section) }
+.intro { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 5% }
+.intro h2 { color: var(--gold) }
+.intro p { max-width: 51ch }
+fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(13rem, 1fr);
+  grid-template-rows: 1fr repeat(4, auto) 1fr;
+  column-gap: 4%;
+  min-width: 0;
+  margin-top: clamp(2rem, 4vw, 4rem);
+  border: none;
+  padding: 0;
+}
+fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  grid-column: 2;
+  padding: clamp(1rem, 1.65vw, 1.75rem) .5rem;
+  font: 700 clamp(1rem, 1.35vw, 1.42rem)/1.25 var(--button);
+  color: var(--lilac);
+  border-top: 2px solid var(--steel);
+}
+:where(label[for=launch]) { grid-row: 2 }
+:where(label[for=foundry]) { grid-row: 3 }
+:where(label[for=cryo]) { grid-row: 4 }
+:where(label[for=gravity]) { grid-row: 5; border-bottom: 2px solid var(--steel) }
+fieldset label span { font: 400 max(.7em, .7rem) var(--pixel); font-variant-numeric: tabular-nums }
+fieldset label:hover { color: var(--cream) }
+fieldset input:checked + label { color: var(--mint) }
+fieldset input:checked + label::after {
+  content: "";
+  margin-left: auto;
+  width: 14px;
+  height: 18px;
+  background: currentColor;
+  clip-path: polygon(0 0, 33% 0, 33% 17%, 66% 17%, 66% 34%, 100% 34%, 100% 66%, 66% 66%, 66% 83%, 33% 83%, 33% 100%, 0 100%);
+}
+.monitor { min-width: 0; grid-area: 1 / 1 / -1 / 2 }
+.monitor figure { display: none }
+.monitor img { border: 4px solid var(--steel); outline: 3px solid var(--deep) }
+.monitor figcaption { font-size: clamp(1.1rem, 1.35vw, 1.4rem); margin-top: 1em; color: var(--lilac) }
+#launch:checked ~ .monitor figure:nth-of-type(1),
+#foundry:checked ~ .monitor figure:nth-of-type(2),
+#cryo:checked ~ .monitor figure:nth-of-type(3),
+#gravity:checked ~ .monitor figure:nth-of-type(4) { display: block }
+.workshop { max-width: 56ch; margin: 1em 0 0 }
+
+#puzzles { background: var(--gold); color: var(--ink) }
+#puzzles .wrap { display: grid; grid-template-columns: 44% 1fr; gap: 5%; align-items: center; padding-block: var(--section) }
+.challenge p { margin-top: .85em; font-weight: 600; max-width: 44ch }
+.challenge label {
+  margin-top: 1.45rem;
+  background: var(--ink);
+  color: var(--cream);
+  box-shadow: inset 0 4px #373451, inset 0 -5px #07071c;
+  font-size: 1rem;
+}
+.challenge label:hover { color: var(--mint) }
+#solution:focus-visible + .challenge label { outline: 3px solid var(--ink); outline-offset: 5px }
+#solution:not(:checked) ~ .challenge span:last-child, #solution:checked ~ .challenge span:first-child { display: none }
+.diagram {
+  position: relative;
+  aspect-ratio: 9 / 4;
+}
+.diagram p { position: absolute; width: 44%; top: 50%; transform: translateY(-50%); font-weight: 700; font-size: clamp(1rem, 1.8vw, 1.7rem); line-height: 1.15; opacity: 0; visibility: hidden }
+#solution:checked ~ .diagram p { opacity: 1; visibility: visible }
+.diagram svg { position: absolute; width: 44.444%; top: 12.5%; right: 0; overflow: visible; fill: #ffdb8399; stroke: var(--ink); stroke-width: 5 }
+.diagram path + path { fill: none; stroke-width: 2; stroke-dasharray: 9 9 }
+.diagram img { position: absolute; filter: drop-shadow(0 5px 3px #71371145) }
+.keyboard { width: 44.444%; left: 0; top: 69%; transform: rotate(4deg) }
+.bumper { width: 33.333%; left: 6%; top: 4%; transform: rotate(-10deg) }
+#solution:checked ~ .diagram .keyboard { transform: translate(125%, -26%) }
+#solution:checked ~ .diagram .bumper { transform: translate(182%, 17%) rotate(180deg) }
+@media (prefers-reduced-motion: no-preference) {
+  #solution:checked ~ .diagram p { transition: opacity .25s .48s }
+  .diagram img { transition: transform .55s cubic-bezier(.19,1,.22,1) }
+  #solution:checked ~ .diagram .bumper { transition-delay: .22s }
+}
+
+#stores {
+  background: linear-gradient(var(--ink) 0 calc(100% - 25vw), transparent calc(100% - 11vw)),
+    url(/art/skyline.webp) center bottom / max(100%, 68rem) auto no-repeat,
+    linear-gradient(var(--ink) 47%, #512b59 70%, #f67458 92%);
+  padding-block: var(--section) max(17vw, 12rem);
+}
+#stores .wrap { max-width: 48rem }
+#stores h2 { text-align: center }
+.platforms { margin-top: 2rem }
+.platforms > * {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6em;
+  padding: 1em .3em;
+  border-top: 1px solid #5a5378;
+}
+.platforms strong { font: 700 clamp(1.3rem, 1.8vw, 1.85rem) Rajdhani, sans-serif }
+.platforms span { font: 700 clamp(.875rem, 1.12vw, 1.1rem)/1.35 var(--button); text-align: right }
+.platforms [aria-disabled] { color: var(--lilac); border-bottom: 1px solid #5a5378 }
+.platforms a span, details a { color: var(--mint); text-decoration: underline }
+.platforms a span::after { content: ""; display: inline-block; width: .91em; height: .91em; margin-left: .6em; background: currentColor; clip-path: polygon(0 0,100% 0,100% 100%,80% 100%,80% 35%,16% 100%,0 84%,65% 20%,0 20%) }
+.platforms a:hover span, details a:hover { color: var(--gold) }
+#stores p, details { font-size: 1.15rem; margin-top: 1em; text-shadow: 0 2px 4px var(--ink) }
+summary { font-weight: 700; padding-block: .5em; width: fit-content }
+details a { display: inline-block; padding: .65em 1em .65em 0 }
+
+@media (min-width: 1921px) {
+  :root { font-size: max(1rem, .833333vw) }
+}
+@media (max-width: 1020px) {
+  :root { --page: 91% }
+  .hero { min-height: 32rem }
+  .sky { width: 69rem; left: 51% }
+  .intro { gap: 2rem }
+  #puzzles .wrap { grid-template-columns: 1fr 1fr; gap: 1rem }
+}
+@media (max-width: 760px) {
+  :root { --page: 88% }
+  nav, footer { min-height: 3.6rem; gap: 1rem }
+  nav a, footer { font-size: .83rem }
+  .brand { gap: .6rem; font-size: .7rem }
+  .brand img { width: 2rem }
+  nav a[href="/support"] { display: none }
+  .hero { min-height: 0; text-align: center; padding: 4.3rem 0 0; display: flex; flex-direction: column }
+  .sky { position: relative; order: 2; width: 165%; transform: none; left: -26%; margin-top: -1% }
+  .sky::before { display: none }
+  h1 { width: min(77%, 20rem); margin: auto }
+  .hero p { margin: 0 0 .65em; font-size: 1.45rem }
+  .steam { padding: .85em 1.25em }
+  .intro, #puzzles .wrap { display: flex; flex-direction: column; align-items: start; gap: 1rem }
+  .intro br { display: none }
+  .intro p { max-width: 62ch }
+  fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto auto; column-gap: 1rem; margin-top: 1.25rem }
+  fieldset label { grid-column: auto; grid-row: auto; font-size: .95rem; gap: .7em; padding: .8em .15em }
+  fieldset label span { margin-right: .1rem }
+  fieldset label[for=gravity] { border-bottom: none }
+  fieldset input:checked + label::after { display: none }
+  fieldset input:checked + label { border-top-color: currentColor }
+  .monitor { grid-area: 3 / 1 / 4 / -1; margin-top: 1rem }
+  .diagram { align-self: center; width: min(100%, 31rem); margin-top: 1rem }
+  #stores h2 { text-align: left }
+  #stores { padding-bottom: 9rem; background-size: cover, 50rem auto, cover }
+  .platforms > * { flex-wrap: wrap; padding-block: .85em }
+  .platforms span { text-align: left }
+}
+@media (max-width: 520px) {
+  nav, footer { gap: .87rem }
+  nav a, footer { font-size: .75rem }
+  .brand { font-size: 0; gap: 0 }
+  .brand img { width: 2.15rem }
+  nav a[href="/support"] { display: block }
+  .platforms > * { display: grid; gap: .2em }
+  .platforms span { font-size: .86rem }
+  footer { flex-wrap: wrap; gap: .75rem }
+  footer span { flex-basis: 100%; margin-top: 1rem }
+  footer a { padding-top: 0 }
+}
+@media (max-width: 380px) {
+  nav a[href="/support"] { display: none }
+  fieldset label { font-size: .8rem; gap: .55em }
+  .hero p { font-size: 1.3rem }
+}

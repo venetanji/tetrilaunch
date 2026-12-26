@@ -1,23 +1,28 @@
 # Tetrilaunch 🚀
 
-A neon-arcade **physics cannon puzzle**. Load the cannon, arc tetrominoes across the bay
-with an Angry-Birds-style drag, and feed full rows into the sweeping compactor before it
-clears them away.
+Fire a television from a cannon, fill rows with breakable scrap and make quota
+by the last beat of each song. Each tier also opens three shape puzzles with
+a fixed queue and no clock.
 
-> **This repo is a port** of the original Python/pygame prototype (`design/prototype/main.py`, kept for
-> reference) to a **Capacitor.js** app targeting **Android · iOS · desktop**, with a separate public marketing site, deployed on
-> **Cloudflare Workers** with a **D1-backed leaderboard**.
+The [Rust game](prototypes/native-bay/README.md) ships on desktop, Android and
+iOS. Start with the [native build and release checklist](docs/NATIVE.md).
+The earlier Capacitor and Electron game remains in `app/` for comparison
+and the limited browser demo.
 
 **Website:** https://tetrilaunch.com/
 
 This branch separates the public marketing artifact from the full native game.
-`npm run build` at the repository root builds only `marketing/dist`; game development
-and native packaging remain under `app/`. The separate demo build reuses School plus only the first bay of Tier 1.
+`npm run build` at the repository root builds only `marketing/dist`.
+The separate demo build reuses School plus only the first bay of Tier 1.
 `npm run build:demo` emits `demo/dist`; it is not part of the apex deployment.
 See [the web distribution boundary](docs/WEB-DISTRIBUTION.md) for migration, validation
 and the store-link publication checklist. This is not a claim that the live site has changed.
 
-## 🎮 How it plays
+## Earlier web game and demo reference
+
+The gameplay and development notes below describe the previous game. For the current controls, puzzles and song-length bays, see the [Rust player guide](prototypes/native-bay/README.md).
+
+### 🎮 How it plays
 
 **Two halves.** *The run* is the exam — long, permadeath, it can beat you.
 *Contracts* are the opposite by design: short, free to fail, endlessly retryable.

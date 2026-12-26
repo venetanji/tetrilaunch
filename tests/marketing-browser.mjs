@@ -24,7 +24,7 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 self.addEventListener('fetch', event => {
   if (event.request.mode === 'navigate') event.respondWith(caches.match('/index.html'));
 });`;
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2' };
 const server = createServer(async (req, res) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
   res.setHeader('Cache-Control', 'no-store');
@@ -64,7 +64,7 @@ try {
     assert.equal(await page.locator('h1').count(), 1, `${name}: one descriptive H1`);
     assert.equal(await page.locator('canvas, iframe, link[rel="manifest"]').count(), 0, `${name}: marketing only`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${name}: no horizontal overflow`);
-    for (const image of await page.locator('img').all()) {
+    for (const image of await page.locator('img:visible').all()) {
       await image.scrollIntoViewIfNeeded();
       await image.evaluate(image => image.decode());
     }
@@ -74,6 +74,33 @@ try {
     });
     const brokenImages = await page.locator('img').evaluateAll(images => images.filter(image => !image.complete || !image.naturalWidth).map(image => image.src));
     assert.deepEqual(brokenImages, [], `${name}: images load`);
+    for (const id of ['foundry', 'cryo', 'gravity', 'launch']) {
+      await page.locator('label[for="' + id + '"]').click();
+      assert.equal(await page.locator('.monitor img:visible').count(), 1);
+      assert.equal(await page.locator('.monitor img:visible').getAttribute('src'), '/art/' + id + '.webp');
+    }
+    const monitor = await page.locator('.monitor img:visible').boundingBox();
+    assert.ok(monitor.width >= width * (width <= 760 ? .85 : .56), name + ': full-size screenshot');
+    const solution = page.locator('#solution');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await solution.focus();
+    await page.keyboard.press('Space');
+    assert.ok(await solution.isChecked(), name + ': reveal is keyboard accessible');
+    assert.ok(await page.locator('.diagram [role=status]').isVisible(), name + ': answer revealed');
+    const outline = await page.locator('.diagram svg').boundingBox();
+    const keyboard = await page.locator('.keyboard').boundingBox();
+    const bumper = await page.locator('.bumper').boundingBox();
+    assert.ok(Math.abs(keyboard.x - outline.x) < 1 && Math.abs(keyboard.y + keyboard.height - outline.y - outline.height) < 1,
+      name + ': keyboard forms base of outline');
+    assert.ok(Math.abs(bumper.x + bumper.width - outline.x - outline.width) < 1 && Math.abs(bumper.y - outline.y) < 1,
+      name + ': bumper fills top-right of outline');
+    await page.locator('label[for=solution]').click();
+    assert.ok(!await solution.isChecked(), name + ': tap resets diagram');
+    await page.locator('summary').click();
+    assert.ok(await page.getByRole('link', { name: 'TestFlight beta' }).isVisible());
+    assert.ok(await page.getByRole('link', { name: 'Android testing group' }).isVisible());
+    await page.locator('summary').click();
+    await page.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); });
     await page.screenshot({ path: resolve(shotDir, `${name}.png`), fullPage: true });
   }
   const hrefs = await page.locator('a[href]').evaluateAll(links => links.map(link => link.getAttribute('href')));
@@ -82,13 +109,31 @@ try {
   }
   assert.ok(hrefs.some(href => /privacy/.test(href)), 'Privacy link');
   assert.ok(hrefs.some(href => /support/.test(href)), 'Support link');
-  assert.ok(!hrefs.some(href => /store\.steampowered\.com|apps\.apple\.com|play\.google\.com/.test(href)), 'Unverified stores must not be live links');
-  assert.equal(await page.locator('#stores [aria-disabled="true"]').count(), 2, 'Steam and mobile pending cards are explicitly disabled');
+  const stores = [
+    ['Wishlist on Steam', 'https://store.steampowered.com/app/5270760/Tetrilaunch/'],
+    ['Download on the App Store', 'https://apps.apple.com/hk/app/tetrilaunch/id6807063851'],
+  ];
+  assert.deepEqual(hrefs.filter(h => /store\.steampowered\.com|apps\.apple\.com|play\.google\.com/.test(h)), [stores[0][1], stores[0][1], stores[1][1]]);
+  assert.equal(await page.locator('main a').first().getAttribute('href'), stores[0][1], 'First CTA leads to the Steam listing');
+  for (const [name, href] of stores) {
+    const link = page.locator('#stores').getByRole('link', { name, exact: false });
+    assert.equal(await link.count(), 1, `${name}: one accessible store link`);
+    assert.equal(await link.getAttribute('href'), href, `${name}: verified product destination`);
+    assert.equal(await link.getAttribute('aria-disabled'), null, `${name}: enabled link`);
+    assert.equal(await link.getAttribute('target'), '_blank', `${name}: opens separately`);
+    assert.ok((await link.getAttribute('rel')).split(/\s+/).includes('noopener'), `${name}: isolates the opened page`);
+    await link.focus();
+    assert.ok(await link.evaluate(el => el === document.activeElement), `${name}: keyboard focusable`);
+  }
+  assert.ok(!hrefs.some(href => /play\.google\.com/.test(href)), 'Unverified Android store must not be a live link');
+  assert.equal(await page.locator('#stores [aria-disabled="true"]').count(), 1, 'Only Android remains explicitly disabled');
+  assert.match(await page.locator('#stores [aria-disabled="true"]').textContent(), /Android/);
   assert.equal(await page.locator('#stores [aria-disabled="true"] a[href], #stores a[aria-disabled="true"][href]').count(), 0, 'Disabled store cards cannot navigate');
   await page.keyboard.press('Tab');
-  assert.ok(await page.evaluate(() => document.activeElement instanceof HTMLAnchorElement || document.activeElement instanceof HTMLButtonElement), 'Keyboard can reach an interactive control');
-  for (const route of ['/about', '/privacy', '/terms', '/support']) {
+  assert.ok(await page.evaluate(() => document.activeElement.matches('a[href], button, summary')), 'Keyboard can reach an interactive control');
+  for (const route of ['/about', '/privacy', '/terms', '/support', '/404.html']) {
     const response = await page.goto(origin + route, { waitUntil: 'networkidle' });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), route + ': no overflow');
     assert.equal(response.status(), 200, `Route ${route} exists`);
     assert.equal(await page.locator('canvas, link[rel="manifest"]').count(), 0, `Route ${route} is not the game`);
   }

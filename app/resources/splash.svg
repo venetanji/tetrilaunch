@@ -1,25 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2732 2732" width="2732" height="2732">
-  <!-- Launch-screen source. Square because Capacitor centre-crops the same
-       image for every device aspect ratio, so the mark stays inside the middle
-       third and everything outside it is flat background. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="2732" height="2732" viewBox="0 0 2732 2732">
+  <!-- Safe centre for the shared mint and amber lettering. The outer
+       limits are cropped differently by wide phones and by tablets. -->
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#00f0ff"/>
-      <stop offset="1" stop-color="#7a5cff"/>
+    <linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset=".22" stop-color="#090c21"/>
+      <stop offset=".42" stop-color="#201b4c"/>
+      <stop offset=".55" stop-color="#722d66"/>
+      <stop offset=".63" stop-color="#df4e58"/>
+      <stop offset=".675" stop-color="#ff995f"/>
+      <stop offset=".68" stop-color="#141429"/>
+      <stop offset=".87" stop-color="#09091a"/>
     </linearGradient>
-    <radialGradient id="bg" cx="50%" cy="42%" r="70%">
-      <stop offset="0" stop-color="#12122c"/>
-      <stop offset="1" stop-color="#07070f"/>
-    </radialGradient>
-    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="10" result="b"/>
-      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffd780"/><stop offset="1" stop-color="#ff5559"/>
+    </linearGradient>
+    <clipPath id="disc"><circle cx="2090" cy="1570" r="244"/></clipPath>
+    <g id="star" fill="#ffebb3"><path d="M-10 -2H-2V-10H2V-2H10V2H2V10H-2V2H-10Z"/></g>
+    <path id="tower" d="M0 190V40H12V15H24V40H48V0H62V190ZM72 190V95H110V70H136V95H162V190Z"/>
   </defs>
-  <rect width="2732" height="2732" fill="url(#bg)"/>
-  <g transform="translate(1366 1366) scale(2.8) translate(-253 -270)" filter="url(#glow)" fill="none" stroke-linejoin="round">
-    <rect x="70" y="266" width="96" height="96" rx="14" stroke="url(#g)" stroke-width="18"/>
-    <path d="M172 300 Q300 40 442 320" stroke="#00ff85" stroke-width="12" stroke-dasharray="10 26" stroke-linecap="round"/>
-    <rect x="372" y="262" width="70" height="70" rx="12" fill="#ffe500" stroke="#fff6a0" stroke-width="6"/>
+  <g shape-rendering="crispEdges">
+    <rect width="2732" height="2732" fill="url(#dusk)"/>
+    <g clip-path="url(#disc)" fill="url(#sun)">
+      <path d="M1820 1310H2350V1570H1820ZM1820 1578H2350V1618H1820ZM1820 1630H2350V1660H1820ZM1820 1676H2350V1700H1820ZM1820 1720H2350V1736H1820ZM1820 1760H2350V1772H1820Z"/>
+    </g>
+    <g fill="#fdadd0">
+      <path d="M100 1100H112V1112H100ZM646 1352H658V1364H646ZM1920 976H1932V988H1920ZM1420 758H1432V770H1420ZM2390 1200H2402V1212H2390ZM2500 1464H2512V1476H2500ZM896 878H908V890H896ZM490 948H502V960H490Z"/>
+      <use href="#star" x="492" y="1204"/><use href="#star" x="1868" y="1152"/>
+      <use href="#star" x="2110" y="832"/><use href="#star" x="840" y="1066"/>
+      <use href="#star" x="2576" y="962"/><use href="#star" x="1652" y="950"/>
+    </g>
+    <path d="M0 1460L698 1250 290 1460 0 1610M200 1560L790 1345 386 1548" fill="#bb3263" opacity=".32"/>
+    <g fill="#311e49">
+      <path d="M0 1490H150V1610H268V1660H445V1580H612V1730H750V1760H972V1694H1062V1774H1576V1746H1736V1692H1950V1754H2104V1674H2250V1624H2544V1502H2732V1892H0Z"/>
+      <use href="#tower" x="349" y="1480"/><use href="#tower" x="1895" y="1610"/>
+      <use href="#tower" x="2352" y="1456"/><use href="#tower" x="772" y="1590"/>
+    </g>
+    <path fill="#141429" d="M0 1698H178V1640H228V1720H392V1776H679V1716H751V1786H877V1810H1184V1840H1696V1814H1948V1796H2240V1682H2390V1730H2616V1648H2732V1868H0Z"/>
+    <g fill="none" stroke="#141429">
+      <path stroke-width="42" d="M244 1724L574 1338"/><path stroke-width="10" d="M252 1714V1464L574 1338V1486"/>
+      <path stroke-width="14" d="M560 1486H588M574 1488V1520"/>
+    </g>
+    <path fill="#ff9b50" d="M222 1640H240V1654H222ZM566 1322H580V1336H566ZM266 1746H300V1752H266ZM318 1746H352V1752H318ZM2290 1710H2304V1720H2290ZM2326 1710H2340V1720H2326ZM2356 1710H2370V1720H2356Z"/>
   </g>
 </svg>
