@@ -82,7 +82,7 @@ not the A button) — being fixed separately. Before applying:
       controller support, so players get the gamepad layout automatically instead
       of having to switch it by hand (as we had to on the test Deck).
 - [ ] Full controller playthrough on the Deck — menus, tutorial, a full run,
-      contracts, refit, sandbox — nothing needs the touchscreen.
+      shape puzzles, refit, sandbox — nothing needs the touchscreen.
 - [ ] Apply for **Deck Verified** (only after the store page is live).
 
 ---
@@ -98,12 +98,12 @@ retired licences are not achievement requirements.
 - Ten tier-unlock achievements, including the initially available Tier 1.
 - Four global feats: finish a ten-bay run without congestion, empty the board
   with a line clear, and clear at least three/four lines in one event.
-- First real daily Contract, five/all ten owned Workshop systems (including
+- First solved shape puzzle (existing `FIRST_CONTRACT` ID), five/all ten owned Workshop systems (including
   stowed systems and the stock Reactor), a full-chain run bay, opening/winning
   the Skydeck, and the hidden Tier S beacon discovery.
 
-Real daily Contracts, ordinary Deep Runs (including lower-tier replays) and
-Skydeck runs qualify for clear feats. Training and developer practice do not.
+Deep Runs (including lower-tier replays) and Skydeck runs qualify for clear feats
+before bonus play. Training and developer practice do not.
 Congestion history survives bay changes and retries. The congestion-free feat
 requires a full Deep Run or Skydeck win; retrying alone does not disqualify it.
 
