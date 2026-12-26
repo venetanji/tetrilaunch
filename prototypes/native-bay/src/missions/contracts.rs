@@ -32,7 +32,6 @@ pub struct Ticket {
     pub id: String,
     pub tier: u8,
     pub detail: String,
-    pub hint: &'static str,
     pub bay: Bay,
     pub(super) pattern: Option<Pattern>,
 }
@@ -130,7 +129,6 @@ pub fn ticket(
         id: format!("{day}-{tier}-{slot}"),
         tier,
         detail,
-        hint: "",
         pattern,
         bay: Bay {
             rig: [0; 10],

@@ -54,12 +54,8 @@ pub struct Level {
     pub piece_queue: Option<Vec<u8>>,
     pub standing_wall: Vec<u8>,
     pub standing_wall_material: u8,
-    // Optional puzzle overlays, in wall-outward column and floor-up row order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub obstacles: Vec<[u8; 3]>,
-    // Fixed material per shipment. Bombs consume neither this nor piece_queue.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub piece_materials: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit_room: Option<usize>,
     pub hide_next_preview: bool,
     pub cooldown_ms: u32,
     pub time_limit_sec: u32,
@@ -104,7 +100,7 @@ pub struct Level {
 
 #[derive(Clone, Debug, Default)]
 pub struct Bay {
-    // The first lessons use stock machinery. Puzzles and drills loan a
+    // The first lessons use stock machinery. Drills loan a
     // specific build, even when the pilot owns different equipment.
     pub rig: [u8; 10],
     pub level: Level,
@@ -241,8 +237,7 @@ impl Default for Level {
             piece_queue: None,
             standing_wall: vec![],
             standing_wall_material: 0,
-            obstacles: vec![],
-            piece_materials: vec![],
+            fit_room: None,
             hide_next_preview: false,
             cooldown_ms: 1350,
             time_limit_sec: 180,
@@ -309,8 +304,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 pub struct Hud {
+    pub fit_room: Option<usize>,
     pub left_rail: bool,
-    pub puzzle_brief: Option<String>,
     pub banner: String,
     pub bay: Option<u8>,
     pub wind_max: f32,
@@ -900,8 +895,8 @@ impl Career {
         let b = self.bay.as_ref().unwrap();
         let r = self.run.as_ref();
         Hud {
+            fit_room: b.level.fit_room,
             left_rail: self.settings.left_rail,
-            puzzle_brief: (b.mode == "contract").then(|| missions::brief(self).to_owned()),
             banner: r.map_or_else(
                 || {
                     match b.mode.as_str() {
@@ -937,6 +932,7 @@ impl Career {
                 Some(LessonGoal::Combo { .. }) => "CHAIN",
                 Some(LessonGoal::TimedStreak { .. }) => "STREAK",
                 Some(LessonGoal::Grade { .. }) => "GRADE",
+                None if b.level.fit_room.is_some() => "FILLED",
                 None => "LINES",
             },
             hazards: r.map_or([0; 11], |r| r.hazards),

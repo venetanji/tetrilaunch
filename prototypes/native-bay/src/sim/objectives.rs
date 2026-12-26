@@ -1,8 +1,62 @@
 use super::*;
 
 impl Sim {
+    pub(super) fn fit_room(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|l| l.level.fit_room.is_some())
+    }
+
+    pub(crate) fn fit_cells(&self) -> Vec<[i32; 2]> {
+        self.bodies
+            .iter()
+            .filter_map(|(h, b)| {
+                if !self.has_cargo(h) || b.linvel().norm_squared() >= 45. * 45. {
+                    return None;
+                }
+                let p = b.translation();
+                let col = ((1260. - p.x) / CELL).round();
+                let row = ((700. - p.y) / CELL).round();
+                ((1260. - col * CELL - p.x).abs() <= 17.
+                    && (700. - row * CELL - p.y).abs() <= 17.
+                    && (0.0..8.0).contains(&col)
+                    && (0.0..9.0).contains(&row))
+                .then_some([col as i32, row as i32])
+            })
+            .collect()
+    }
+
+    pub(super) fn finish_fit(&mut self, events: &mut Vec<Event>) -> bool {
+        if self.pieces_left() > 0 || self.live.as_ref().unwrap().level.landing_target.is_none() {
+            return false;
+        }
+        let met = self.objective_met();
+        if met {
+            let start = self.quota_since.get_or_insert(self.elapsed);
+            if self.elapsed - *start >= 42 {
+                events.push(Event::Sound(Cue::Settle));
+                return true;
+            }
+        } else {
+            self.quota_since = None;
+        }
+        // No dead-end timer. Undo is available even after the final miss.
+        false
+    }
+
     pub(super) fn task(&self) -> (u32, u32) {
         let l = self.live.as_ref().unwrap();
+        if self.fit_room() {
+            let cells = self.fit_cells();
+            let Some(target) = &l.level.landing_target else {
+                return (0, u32::MAX);
+            };
+            let filled = target
+                .iter()
+                .filter(|c| cells.contains(&[c.col, c.row]))
+                .count();
+            return (filled as u32, target.len() as u32);
+        }
         match &l.level.lesson_goal {
             Some(LessonGoal::AtOnce { lines }) => (l.best_clear, *lines),
             Some(LessonGoal::Combo { to }) => (l.best_combo, *to),
@@ -46,10 +100,7 @@ impl Sim {
     pub(super) fn exhaustion(&mut self) -> Option<bool> {
         let l = self.live.as_ref()?;
         let pieces = self.pieces_left();
-        // Gold survives a sale and can contribute again. A single-use
-        // area bound would end a repeat-sale puzzle before its first shot.
-        let reusable = l.level.obstacles.iter().any(|p| p[2] == GOLD);
-        let impossible = if pieces >= 0 && l.level.objective_lines > self.lines && !reusable {
+        let impossible = if pieces >= 0 && l.level.objective_lines > self.lines {
             let available = self
                 .bodies
                 .iter()

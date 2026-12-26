@@ -198,6 +198,7 @@ pub struct Native {
     storage: save::Storage,
     error: Option<Menu>,
     sim: Option<sim::Sim>,
+    before_shots: Vec<sim::Sim>,
     view: View,
     audio: audio::Audio,
     events: Vec<Event>,
@@ -280,6 +281,7 @@ impl Native {
             storage,
             error: None,
             sim: None,
+            before_shots: Vec::new(),
             clear_until: 0.,
             view: View {
                 practice_track: 13,
@@ -356,6 +358,7 @@ impl Native {
     }
     fn load_bay(&mut self) {
         self.release();
+        self.before_shots.clear();
         self.sim = self.c.bay.as_ref().map(sim::Sim::for_bay);
         self.playhead = tempo::Playhead::default();
         if self.c.bay.as_ref().is_some_and(|b| b.level.song_ticks > 0) {
@@ -407,6 +410,7 @@ impl Native {
             self.carry = 0.;
             self.last = Instant::now();
         } else if self.c.bay.is_none() && self.sim.take().is_some() {
+            self.before_shots.clear();
             self.release();
             self.events.clear();
             self.clear_until = 0.;
@@ -420,12 +424,33 @@ impl Native {
             Some(winit::window::Fullscreen::Borderless(None))
         });
     }
+    fn fitting(&self) -> bool {
+        self.c
+            .bay
+            .as_ref()
+            .is_some_and(|b| b.level.fit_room.is_some())
+    }
     fn command(&mut self, i: usize) {
         if self.c.menu.is_some() || self.error.is_some() {
             return;
         }
         if i == 0 {
             self.apply_target();
+            if self.fitting() {
+                if let Some(s) = self.sim.as_ref().filter(|s| s.ready()) {
+                    self.before_shots.push(s.clone());
+                }
+            }
+        } else if i == 7 && self.fitting() {
+            if let Some(before) = self.before_shots.pop() {
+                self.sim = Some(before);
+                self.release();
+                self.carry = 0.;
+                self.events.clear();
+                self.events.push(Event::Sound(Cue::Pick));
+                self.c.feedback = Some(Pulse::Tap);
+            }
+            return;
         }
         let Some(s) = self.sim.as_mut() else { return };
         if matches!(i, 1 | 2 | 7..=11) {
@@ -507,6 +532,8 @@ impl Native {
             }
         } else if k == Key::Escape {
             self.command(11)
+        } else if self.fitting() && matches!(k, Key::Backspace | Key::KeyZ) && bind.is_none() {
+            self.command(7);
         } else if let Some(i) = bind {
             self.command(i);
         }
@@ -781,6 +808,12 @@ impl Native {
                 } else {
                     x
                 };
+                if self.fitting() && (0.0..=570.).contains(&control_x) && y >= 390. {
+                    if art::undo_at(control_x, y) {
+                        self.command(7);
+                    }
+                    return;
+                }
                 if let Some(action) = art::touch_command(control_x, y) {
                     self.command(action);
                     return;
@@ -803,6 +836,16 @@ impl Native {
             self.drag = None;
         }
         if phase == TouchPhase::Cancelled {
+            return;
+        }
+        // A drag starting on the puzzle grid shares the mouse and stick
+        // target. Pulling from the cannon still uses the normal slingshot.
+        if self.fitting() && a >= 960. {
+            self.view.pointer = Some([x, y]);
+            self.apply_target();
+            if phase == TouchPhase::Ended {
+                self.command(0);
+            }
             return;
         }
         if let Some(s) = self.sim.as_mut() {
@@ -843,9 +886,12 @@ impl Native {
                 None => (),
             }
             self.launch_at = self.cursor;
+        } else if self.fitting() && art::undo_at(x, y) {
+            self.command(7);
         } else if self.launch_at.is_none() && !on_console(x, y) {
             if let Some(id) = touch {
-                self.view.pointer = None;
+                self.view.pointer = (self.fitting() && x >= 960.).then_some([x, y]);
+                self.apply_target();
                 self.drag = Some((id, [x, y]));
             } else {
                 self.click = true;
@@ -1495,6 +1541,68 @@ mod tests {
         let mut game = Native::with_devices(c, storage, Default::default(), None);
         game.load_bay();
         game
+    }
+
+    fn puzzle_game() -> Native {
+        let mut game = aiming_game();
+        for action in ["skip", "mission:contracts", "mission:ticket:0"] {
+            game.c.action(action);
+        }
+        game.load_bay();
+        assert!(game.fitting());
+        game
+    }
+
+    #[test]
+    fn puzzle_touch_can_correct_the_last_shot_without_disturbing_the_first() {
+        let mut game = puzzle_game();
+        let fire = |game: &mut Native, target: [f32; 2]| {
+            game.touch(1, TouchPhase::Started, [1020., 520.]);
+            game.touch(1, TouchPhase::Moved, target);
+            game.touch(1, TouchPhase::Ended, target);
+            for _ in 0..480 {
+                game.sim.as_mut().unwrap().step();
+            }
+        };
+        fire(&mut game, [1200., 675.]);
+        let pile = game.sim.as_ref().unwrap().fit_cells();
+        assert_eq!(pile.len(), 4);
+        fire(&mut game, [990., 675.]);
+        assert!(!game.sim.as_ref().unwrap().finished());
+        game.touch(2, TouchPhase::Started, [457., 612.]);
+        game.touch(2, TouchPhase::Ended, [457., 612.]);
+        assert_eq!(game.sim.as_ref().unwrap().fit_cells(), pile);
+        fire(&mut game, [1260., 660.]);
+        assert!(game.sim.as_ref().unwrap().report().won);
+    }
+
+    #[test]
+    fn puzzle_undo_restores_the_pile_and_ammo_after_a_miss() {
+        let mut game = puzzle_game();
+        let n = game.sim.as_ref().unwrap().scene().pieces_left;
+        assert!(n >= 2);
+        for _ in 0..n {
+            game.view.pointer = Some([660., 610.]);
+            game.command(0);
+            game.command(0); // Reloading must not add an undo entry.
+            for _ in 0..480 {
+                game.sim.as_mut().unwrap().step();
+            }
+        }
+        let sim = game.sim.as_ref().unwrap();
+        assert_eq!(sim.scene().pieces_left, 0);
+        assert!(!sim.report().won);
+        assert!(!sim.ready());
+        assert_eq!(game.before_shots.len(), n as usize);
+        for expected in 1..=n {
+            game.command(7);
+            let sim = game.sim.as_ref().unwrap();
+            assert_eq!(sim.scene().pieces_left, expected);
+            assert!(sim.ready());
+        }
+        assert!(game.sim.as_ref().unwrap().fit_cells().is_empty());
+        assert_eq!(game.sim.as_ref().unwrap().report().shots, 0);
+        assert!(game.before_shots.is_empty());
     }
 
     #[test]

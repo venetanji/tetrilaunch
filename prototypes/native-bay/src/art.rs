@@ -8,7 +8,7 @@ mod instruments;
 mod workshop;
 #[path = "yard.rs"]
 mod yard;
-pub use instruments::{system_at, touch_command};
+pub use instruments::{system_at, touch_command, undo_at};
 pub use yard::{hit as yard_hit, Hit, PAGE};
 #[path = "belt.rs"]
 mod belt;
@@ -352,7 +352,7 @@ impl Art {
         let b = &mut self.batch;
         b.0.truncate(self.skyline_len);
         let bay = location(scene, view);
-        let puzzle = scene.hud.as_ref().is_some_and(|h| h.puzzle_brief.is_some());
+        let puzzle = scene.hud.as_ref().is_some_and(|h| h.fit_room.is_some());
         if puzzle {
             self.stage.load(gpu.queue, bay as u8)
         }
@@ -419,7 +419,12 @@ impl Art {
             b.rails(scene, view.fx, view.beat);
             for &[x, y] in &scene.target_cells {
                 b.shape([x, y, 38., 38.], COOL, 0.).color[3] = 70;
-                b.circle(x, y, 16., 2., COOL);
+                if puzzle {
+                    b.rect(x, y, 9., 2., COOL);
+                    b.rect(x, y, 2., 9., COOL);
+                } else {
+                    b.circle(x, y, 16., 2., COOL);
+                }
             }
             if view.fx {
                 self.furnace.draw(b, view.time);
@@ -448,6 +453,35 @@ impl Art {
             // Keep the silhouette readable when aiming through settled cargo.
             b.landing_preview(scene, landing);
             b.cargo_set(cargo_start, bay);
+            if puzzle {
+                // Trace only exposed edges so the silhouette reads through the cargo.
+                for &[x, y] in &scene.target_cells {
+                    let ink = if scene.fit_covered.contains(&[x, y]) {
+                        GOLD
+                    } else {
+                        COOL
+                    };
+                    for (dx, dy) in [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)] {
+                        if !scene.target_cells.contains(&[x + dx * 40., y + dy * 40.]) {
+                            let (cx, cy) = (x + dx * 18., y + dy * 18.);
+                            b.rect(
+                                cx,
+                                cy,
+                                if dx == 0. { 40. } else { 5. },
+                                if dy == 0. { 40. } else { 5. },
+                                NAVY,
+                            );
+                            b.rect(
+                                cx,
+                                cy,
+                                if dx == 0. { 40. } else { 3. },
+                                if dy == 0. { 40. } else { 3. },
+                                ink,
+                            );
+                        }
+                    }
+                }
+            }
             for &(start, event, angle) in &self.bursts {
                 b.burst(event, view.time - start, angle);
             }

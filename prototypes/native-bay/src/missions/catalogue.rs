@@ -390,7 +390,7 @@ pub const TOPICS: &[Topic] = &[
         tier: 3,
         name: "Bond Breaker",
         summary: "Shatters every joint on the field at once. A run-long consumable, not a per-bay refill.",
-        body: "One charge shatters every joint in the bay into loose cubes, which settle flatter and pack into rows far more easily - the answer to a pile that has stopped cooperating, and the only thing that splits rebar. Charges come from the Bond Emitter and are a magazine for the WHOLE RUN, one spent in bay 3 is gone in bay 4. The trigger is held, not tapped.",
+        body: "Press Bond Breaker once to split connected cells, even rebar. You can use it in flight or after landing. Tar welds hold. The Bond Emitter supplies charges for the entire run, so a charge spent in bay 3 is gone in bay 4.",
     },
     Topic {
         id: "deeprun",
@@ -405,8 +405,8 @@ pub const TOPICS: &[Topic] = &[
         chapter: 5,
         tier: 1,
         name: "Puzzles",
-        summary: "One bay, no clock, no launch cost. Failing costs nothing and you can retry forever.",
-        body: "Each tier opens three optional puzzles. Gold walls stay in place after a row clears. Read the gaps and plan your shots around the fixed pieces and loaned tools. Retrying resets every piece and charge.",
+        summary: "Fill an outline with a limited set of cargo. No timer.",
+        body: "Each tier opens three optional puzzles. Fire the cargo in the order shown. Rotate and aim so every piece comes to rest inside the outline. The press stays parked. Undo a shot to try another angle.",
     },
     Topic {
         id: "setpiece",

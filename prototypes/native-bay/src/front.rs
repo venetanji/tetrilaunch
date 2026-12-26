@@ -255,7 +255,7 @@ impl Batch {
             475.,
             15.,
             LABEL,
-            "Fixed pieces   /   Loaned gear   /   Free retries",
+            "Fixed order   /   Aim, rotate and fire",
         );
         for (i, ch) in m.items.iter().enumerate() {
             let bounds = ch.bounds.unwrap();
@@ -283,60 +283,33 @@ impl Batch {
                 &ch.label,
             );
             self.fit(170., y + 5., 304., 16., LABEL, &b.objective);
-            let l = &b.level;
-            let w = usize::from(l.compactor_min_line_cells);
-            let rows = l
-                .obstacles
-                .iter()
-                .map(|cell| cell[1] + 1)
-                .max()
-                .unwrap_or(1);
-            let size = (88. / f32::from(rows)).min(22.);
-            for row in 0..rows {
-                for col in 0..w {
-                    let cx = 590. + (w as f32 * 0.5 - col as f32 - 0.5) * size;
-                    let cy = y + (f32::from(rows) * 0.5 - f32::from(row) - 0.5) * size;
-                    self.rect(cx, cy, size - 1., size - 1., STEEL);
-                    if let Some(cell) = l
-                        .obstacles
-                        .iter()
-                        .find(|c| c[0] as usize == col && c[1] == row)
-                    {
-                        self.special(cx, cy, size, 0., cell[2], false);
+            let index = b.level.fit_room.unwrap();
+            let room = &crate::fit_rooms::ROOMS[index];
+            let cols = room.rows[0].len() as f32;
+            let rows = room.rows.len() as f32;
+            let size = (82. / rows).min(153. / cols).min(22.);
+            for (dy, row) in room.rows.iter().enumerate() {
+                for (dx, ch) in row.bytes().enumerate() {
+                    if ch != b'.' {
+                        let x = 548. + (dx as f32 + 0.5 - cols / 2.) * size;
+                        let cy = y + (dy as f32 + 0.5 - rows / 2.) * size;
+                        self.rect(x, cy, size - 1., size - 1., if on { GOLD } else { COOL });
                     }
                 }
             }
-            let belt = l.piece_queue.as_deref().unwrap_or_default();
-            let step = (310. / belt.len() as f32).min(74.);
+            let step = (397. / room.pieces.len() as f32).min(82.);
             let start = self.0.len();
-            for (j, (&piece, &material)) in belt.iter().zip(&l.piece_materials).enumerate() {
-                let px = 865. + (j as f32 + 0.5 - belt.len() as f32 * 0.5) * step;
-                let scale = (step / 4.4).min(16.);
-                if l.piece_size == 4 {
-                    self.preview(piece, material, 0, [px, y - 9.], scale);
-                } else {
-                    let pts = crate::sim::special_cells(piece, l.piece_size);
-                    let half = pts.iter().map(|p| p[0]).fold(0., f32::max) * 0.5;
-                    for [dx, dy] in pts {
-                        self.special(
-                            px + (dx - half) * scale,
-                            y - 12. + dy * scale,
-                            scale,
-                            0.,
-                            material,
-                            false,
-                        );
-                    }
-                }
+            for (j, &kind) in room.pieces.iter().enumerate() {
+                let px = 847. + (j as f32 + 0.5 - room.pieces.len() as f32 * 0.5) * step;
+                self.preview(
+                    kind,
+                    0,
+                    crate::sim::initial_turn(kind),
+                    [px, y],
+                    (step / 4.3).min(21.),
+                );
             }
-            self.cargo_set(start, usize::from(l.id));
-            let mut tx = 836.;
-            for (j, &rank) in b.rig.iter().enumerate() {
-                if rank > 0 {
-                    self.system_art(j, [tx, y + 30.], 29., 0., COOL);
-                    tx += 48.;
-                }
-            }
+            self.cargo_set(start, 1 + index / 3);
             if ch.selected {
                 self.glyph([1082., y, 31., 31.], COOL, [0, 1, 3, 134, 204, 120, 48, 0]);
             } else {
@@ -613,7 +586,7 @@ impl Batch {
                 322.,
                 15.,
                 LABEL,
-                "Optional   /   Fixed pieces and loaned gear",
+                "Optional   /   Fill the outline",
             );
             if h.floor == h.top && !h.cleared {
                 for (i, bay) in [3, 6, 9, 10].into_iter().enumerate() {

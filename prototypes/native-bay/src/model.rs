@@ -125,6 +125,7 @@ pub struct Scene {
     pub survey: Option<f32>,
     pub press_top: f32,
     pub press_width: f32,
+    pub fit_covered: Vec<[f32; 2]>,
     pub target_cells: Vec<[f32; 2]>,
     pub loaded_cells: Vec<[f32; 2]>,
     pub preview_cells: Vec<[f32; 2]>,

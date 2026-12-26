@@ -49,6 +49,10 @@ pub(super) struct Counters {
 const NAMES: [&str; 10] = [
     "Bay", "Coils", "Press", "Loader", "Reactor", "Bond", "Demo", "Thaw", "Cushion", "Burner",
 ];
+const UNDO: [f32; 4] = [457., 612., 199., 83.];
+pub fn undo_at(x: f32, y: f32) -> bool {
+    (x - UNDO[0]).abs() <= UNDO[2] / 2. && (y - UNDO[1]).abs() <= UNDO[3] / 2.
+}
 const INACTIVE: u32 = 0x9896a8;
 const BLUE: u32 = 0x7dcaff;
 fn slot(i: usize) -> [f32; 2] {
@@ -215,9 +219,6 @@ impl Batch {
             };
             let hot = i == 6 && s.active == 1;
             let live = hot || tier > 0 || stock.is_some_and(|(n, _)| n > 0);
-            if h.puzzle_brief.is_some() && !live {
-                continue;
-            }
             let ink = if hot {
                 HOT
             } else if !live {
@@ -321,10 +322,7 @@ impl Batch {
             return;
         }
         self.rect(300., 666., 532., 25., NAVY);
-        if let Some(i) = v
-            .hovered
-            .filter(|&i| i < SYSTEMS.len() && (h.puzzle_brief.is_none() || h.rig[i] > 0))
-        {
+        if let Some(i) = v.hovered.filter(|&i| i < SYSTEMS.len()) {
             self.fit(
                 45.,
                 659.,
@@ -618,95 +616,126 @@ impl Batch {
         }
         self.fit(447., 434., 110., 30., ink, &value);
         self.rect(300., 509., 534., 38., RECESS);
-        if let Some(brief) = &h.puzzle_brief {
-            self.fit(45., 501., 511., 17., WHITE, &h.objective.to_uppercase());
-            self.paragraph(45., 535., 511., 62., LABEL, brief);
-            if h.rig.iter().all(|&r| r == 0) {
-                self.fit(
-                    45.,
-                    619.,
-                    490.,
-                    15.,
-                    COOL,
-                    "No tools   /   Use the pieces in order",
-                );
-            }
-        } else {
-            for (x, w, label, value, color) in [
-                (45., 83., "ROW", s.row_pay, GOLD),
-                (224., 85., "COST", s.cost, if low { HOT } else { WHITE }),
-            ] {
-                self.fit(x, 493., w, 13., LABEL, label);
-                self.fit(x, 509., w, 17., color, &format!("${value}"));
-            }
-            // The balance already includes this bay's earnings. Show those
-            // earnings beside it throughout the bay, including with effects off.
-            self.resource_icon(Resource::Scrap, [325., 500.], 16., GOLD);
-            self.fit(338., 493., 66., 13., LABEL, "SCRAP");
-            self.fit(317., 509., 43., 17., GOLD, &scrap.to_string());
-            if s.scrap > 0 {
-                self.light([383., 517., 60., 30.], COOL, bank * 0.38);
-                self.fit(
-                    364.,
-                    509.,
-                    41.,
-                    16.,
-                    if bank > 0.7 { WHITE } else { COOL },
-                    &format!("+{}", s.scrap),
-                );
-            }
-            let load = s.blocks.len();
-            let ink = if s.overloaded {
-                HOT
-            } else if load >= h.limit.saturating_sub(8) {
-                GOLD
-            } else {
-                COOL
-            };
+        if let Some(index) = h.fit_room {
             self.fit(
-                416.,
-                493.,
-                132.,
-                13.,
-                ink,
-                if s.severe {
-                    "JAM 2X"
-                } else if s.overloaded {
-                    "JAM 1.5X"
+                45.,
+                501.,
+                507.,
+                17.,
+                WHITE,
+                if met {
+                    "HOLD THE SHAPE"
+                } else if shots == 0 {
+                    "Let it settle or undo the last shot"
+                } else if crate::MOBILE {
+                    "Aim on the grid and lift to fire"
                 } else {
-                    "BAY LOAD"
+                    "Fill the outline with every piece"
                 },
             );
-            self.gauge(415., 517., 8, 11., load as f32 / h.limit.max(1) as f32, ink);
-            self.fit(510., 509., 47., 16., ink, &format!("{load:02}"));
-            self.combo(s, h.goal_label == "STREAK", chain, c.chain.change < 0);
-            let status = if !quota && s.objective_goal > 0 {
-                format!(
-                    "{} {}/{}   {}",
-                    h.goal_label, s.objective_current, s.objective_goal, s.hint
-                )
-            } else if !s.hint.is_empty() {
-                s.hint.clone()
-            } else if s.timed {
-                format!("{} LINES   {} LOST", s.lines, s.lost)
-            } else if quota {
-                if s.pieces_left >= 0 {
-                    format!("{} SHIPMENTS LEFT", s.pieces_left)
-                } else {
-                    "NO LAUNCH FEE".to_string()
-                }
+            let disabled = s.launches == 0;
+            let undo = if let Some(pad) = h.pad_hints {
+                format!("{}  UNDO", pad[3])
+            } else if crate::MOBILE {
+                "UNDO".into()
             } else {
-                format!("{} LOST", s.lost)
+                format!("{}  UNDO", h.hint_keys[3])
             };
+            self.lobby_button(UNDO, &undo, false, false, disabled);
+            let pieces = crate::fit_rooms::ROOMS[index].pieces;
+            self.fit(45., 552., 292., 14., LABEL, "FIRING ORDER");
+            let step = (294. / pieces.len() as f32).min(70.);
+            let start = self.0.len();
+            for (i, &kind) in pieces.iter().enumerate() {
+                let x = 45. + step * (i as f32 + 0.5);
+                let n = self.0.len();
+                let turn = crate::sim::initial_turn(kind);
+                self.preview(kind, 0, turn, [x, 614.], (step / 4.4).min(17.));
+                if i < (s.launches as usize) {
+                    self.fade_from(n, 0.28);
+                } else if i == s.launches as usize {
+                    self.rect(x, 652., step - 5., 4., GOLD);
+                }
+            }
+            self.cargo_set(start, index / 3 + 1);
+            self.fit(45., 686., 170., 15., COOL, &h.banner);
+            self.fit(219., 685., 339., 17., WHITE, &h.title);
+            return;
+        }
+        for (x, w, label, value, color) in [
+            (45., 83., "ROW", s.row_pay, GOLD),
+            (224., 85., "COST", s.cost, if low { HOT } else { WHITE }),
+        ] {
+            self.fit(x, 493., w, 13., LABEL, label);
+            self.fit(x, 509., w, 17., color, &format!("${value}"));
+        }
+        // The balance already includes this bay's earnings. Show those
+        // earnings beside it throughout the bay, including with effects off.
+        self.resource_icon(Resource::Scrap, [325., 500.], 16., GOLD);
+        self.fit(338., 493., 66., 13., LABEL, "SCRAP");
+        self.fit(317., 509., 43., 17., GOLD, &scrap.to_string());
+        if s.scrap > 0 {
+            self.light([383., 517., 60., 30.], COOL, bank * 0.38);
             self.fit(
-                247.,
-                536.,
-                311.,
-                14.,
-                if s.hint.is_empty() { LABEL } else { GOLD },
-                &status,
+                364.,
+                509.,
+                41.,
+                16.,
+                if bank > 0.7 { WHITE } else { COOL },
+                &format!("+{}", s.scrap),
             );
         }
+        let load = s.blocks.len();
+        let ink = if s.overloaded {
+            HOT
+        } else if load >= h.limit.saturating_sub(8) {
+            GOLD
+        } else {
+            COOL
+        };
+        self.fit(
+            416.,
+            493.,
+            132.,
+            13.,
+            ink,
+            if s.severe {
+                "JAM 2X"
+            } else if s.overloaded {
+                "JAM 1.5X"
+            } else {
+                "BAY LOAD"
+            },
+        );
+        self.gauge(415., 517., 8, 11., load as f32 / h.limit.max(1) as f32, ink);
+        self.fit(510., 509., 47., 16., ink, &format!("{load:02}"));
+        self.combo(s, h.goal_label == "STREAK", chain, c.chain.change < 0);
+        let status = if !quota && s.objective_goal > 0 {
+            format!(
+                "{} {}/{}   {}",
+                h.goal_label, s.objective_current, s.objective_goal, s.hint
+            )
+        } else if !s.hint.is_empty() {
+            s.hint.clone()
+        } else if s.timed {
+            format!("{} LINES   {} LOST", s.lines, s.lost)
+        } else if quota {
+            if s.pieces_left >= 0 {
+                format!("{} SHIPMENTS LEFT", s.pieces_left)
+            } else {
+                "NO LAUNCH FEE".to_string()
+            }
+        } else {
+            format!("{} LOST", s.lost)
+        };
+        self.fit(
+            247.,
+            536.,
+            311.,
+            14.,
+            if s.hint.is_empty() { LABEL } else { GOLD },
+            &status,
+        );
         self.systems(s, h, v);
         if h.bay.is_some() {
             self.fit(45., 685., 310., 17., WHITE, &h.title);

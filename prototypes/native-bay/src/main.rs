@@ -5,6 +5,7 @@ mod audio;
 mod bench;
 mod campaign;
 mod draft;
+mod fit_rooms;
 mod haptics;
 mod missions;
 mod model;

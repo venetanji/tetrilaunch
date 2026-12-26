@@ -55,7 +55,7 @@ impl Sim {
         self.next = self.next_shape(self.serial, &mut bag, &mut seed);
         self.bag = bag;
         self.seed = seed;
-        self.finish = self.live.as_mut().unwrap().draw_material(self.serial);
+        self.finish = self.live.as_mut().unwrap().belt.draw();
         self.rotation = 0;
     }
 
@@ -141,7 +141,10 @@ impl Sim {
         let mut torn = vec![];
         let half = self.press_width() / 2.;
         let near = |p: &Vector<f32>| {
-            (p.x - (face - half)).abs() < half + CELL && p.y > self.press_top() - CELL * 0.3
+            // A parked piston cannot shear a piece. Stretch still breaks joints.
+            level.fit_room.is_none()
+                && (p.x - (face - half)).abs() < half + CELL
+                && p.y > self.press_top() - CELL * 0.3
         };
         for (id, j) in self.impulse.iter() {
             if self.welded(id) || self.cargo[slot(j.body1)].finish == REBAR {

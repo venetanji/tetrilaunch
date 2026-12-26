@@ -39,7 +39,7 @@ pub(crate) fn puzzle_count(p: &crate::progression::Profile, tier: u8) -> usize {
     (1..=3)
         .filter(|i| {
             p.claimed_contracts
-                .contains(&format!("puzzle-{:02}", start + i))
+                .contains(&format!("fit-{:02}", start + i))
         })
         .count()
 }
@@ -50,7 +50,7 @@ fn board(c: &mut Career, tier: u8) {
     }
     leave(c);
     let claims = &c.profile.claimed_contracts;
-    c.missions.board = contracts::board(0, tier, claims);
+    c.missions.board = contracts::board(tier);
     let total: usize = (1..=10).map(|n| puzzle_count(&c.profile, n)).sum();
     let mut m = Menu::new(format!(
         "Puzzles   /   {}",
@@ -58,7 +58,7 @@ fn board(c: &mut Career, tier: u8) {
     ))
     .back("home")
     .subtitle(format!("Set {tier} of 10     {total} / 30 solved"))
-    .info("Clear a tier to open three more puzzles. Retries keep the same pieces.");
+    .info("Each tier opens three more shapes. Fit every piece inside the outline.");
     m.layout =
         crate::campaign::Layout::Puzzles(c.missions.board.iter().map(|t| t.bay.clone()).collect());
     let mut first = None;
@@ -93,10 +93,6 @@ fn board(c: &mut Career, tier: u8) {
     m.panel(Choice::new("BACK", "home"), [224., 618., 176., 75.]);
     c.show(m);
     c.focus = first.unwrap_or(0);
-}
-
-pub(crate) fn brief(c: &Career) -> &str {
-    c.missions.ticket.as_ref().map_or("", |t| t.detail.as_str())
 }
 
 fn launch_ticket(c: &mut Career, t: Ticket) {
@@ -220,18 +216,13 @@ pub fn finish(c: &mut Career, r: Report) {
         m.title = if r.won {
             "Puzzle solved"
         } else {
-            "Out of pieces"
+            "Puzzle unfinished"
         }
         .into();
-        if !r.won {
-            m.info = c.missions.ticket.as_ref().map_or("", |t| t.hint).into();
-        }
         m.subtitle = format!(
-            "{}   /   {}   /   {} shot{}",
+            "{}   /   {} pieces placed",
             c.bay.as_ref().unwrap().title,
-            c.bay.as_ref().unwrap().objective,
-            r.shots,
-            if r.shots == 1 { "" } else { "s" }
+            r.shots
         );
         if r.won {
             m.medal = Some(if m.info.starts_with("All 30") {

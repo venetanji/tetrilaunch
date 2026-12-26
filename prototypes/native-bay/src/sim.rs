@@ -218,6 +218,10 @@ pub use aim::special_cells;
 mod materials;
 use materials::MaterialBelt;
 mod bay;
+
+pub(crate) fn initial_turn(shape: u8) -> u8 {
+    [0, 0, 2, 0, 0, 3, 1][shape as usize]
+}
 mod trajectory;
 use bay::Live;
 #[cfg(test)]
@@ -229,7 +233,16 @@ mod payload;
 #[path = "grades.rs"]
 mod grades;
 
+// Rapier stores the world in bodies, colliders, contacts and joints. Its
+// pipeline only owns scratch buffers, so an undo can start with empty scratch.
 #[derive(Default)]
+struct Scratch(PhysicsPipeline);
+impl Clone for Scratch {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+#[derive(Default, Clone)]
 pub struct Sim {
     live: Option<Live>,
     aim_steps: Option<f32>,
@@ -245,7 +258,7 @@ pub struct Sim {
     bomb: Option<RigidBodyHandle>,
     press: RigidBodyHandle,
     tick: u32,
-    pipeline: PhysicsPipeline,
+    pipeline: Scratch,
     islands: IslandManager,
     broad: BroadPhaseMultiSap,
     narrow: NarrowPhase,
@@ -427,6 +440,9 @@ impl Sim {
         }
     }
     fn stroke(&self) -> u32 {
+        if self.fit_room() {
+            return STROKE;
+        }
         if let Some(cfg) = self.config {
             let span = cfg.closed - cfg.open;
             let speed = cfg.press_speed * span / (4. * CELL);
@@ -1072,7 +1088,9 @@ impl Sim {
         let stroke = self.stroke();
         self.elapsed += 1;
         let dwell = self.dwell();
-        let advance_clock = if let Some(l) = &mut self.live {
+        let advance_clock = if self.fit_room() {
+            false
+        } else if let Some(l) = &mut self.live {
             l.press_credit += if self.tick < stroke { drag } else { 1. };
             if l.press_credit >= 1. {
                 l.press_credit -= 1.;
@@ -1112,7 +1130,7 @@ impl Sim {
                 (face - width * 0.5 - self.bodies[self.press].translation().x) / DT;
             existing.extend(self.volatile_contacts(&primed));
         }
-        self.pipeline.step(
+        self.pipeline.0.step(
             &Vector::zeros(),
             &params,
             &mut self.islands,
@@ -1257,6 +1275,9 @@ impl Sim {
     }
 
     fn campaign_finished(&mut self, events: &mut Vec<Event>) -> bool {
+        if self.fit_room() {
+            return self.finish_fit(events);
+        }
         let timed_song = self.live.as_ref().is_some_and(|l| l.level.song_ticks > 0);
         let met = self.objective_met();
         if timed_song && met {

@@ -332,10 +332,8 @@ fn each_floor_adds_exactly_three_optional_puzzles() {
             choose(&mut c, &format!("mission:ticket:{idx}"));
             assert_eq!(c.bay.as_ref().unwrap().track, usize::from(tier - 1));
             if idx == 0 {
-                let hint = c.missions.ticket.as_ref().unwrap().hint;
                 let bay = c.bay.as_ref().unwrap().clone();
                 c.finish(Report::default());
-                assert_eq!(c.menu.as_ref().unwrap().info, hint);
                 choose(&mut c, "mission:retry");
                 assert_eq!(c.bay.as_ref().unwrap().level, bay.level);
             }
