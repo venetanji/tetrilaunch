@@ -1,4 +1,4 @@
-use super::{Batch, Scene, GOLD, HOT, IRON, WHITE};
+use super::{Batch, Scene, GOLD, HOT, WHITE};
 
 // Fourteen columns cover the widest configured bay. Only count slow
 // cargo supported from the floor, including an overhang one cell across.
@@ -48,6 +48,25 @@ impl Furnace {
     }
 
     pub(super) fn draw(&self, b: &mut Batch, time: f32) {
+        // Normal pressure has a broad, dim halo behind each supported stack.
+        // Let the existing heat ramp bring both the flames and sparks up
+        // to full opacity at the first congestion level.
+        let t = (self.heat * 2.).min(1.);
+        let ignition = t * t * (3. - 2. * t);
+        if ignition < 1. {
+            for (i, &h) in self.height.iter().enumerate() {
+                let alpha = (13. * (h / 100.).min(1.) * (1. - ignition)).round() as u8;
+                if alpha > 0 {
+                    let x = 740. + 40. * i as f32;
+                    b.shape([x, 720. - h + 14., 160., 184.], 0xd57b5c, 30.)
+                        .color[3] = alpha;
+                }
+            }
+        }
+        if ignition == 0. {
+            return;
+        }
+
         // Edge heights are shared by adjacent strips. Keep the texture
         // anchored in world space while a clear lowers the entire crest.
         let mut left = 0.;
@@ -59,16 +78,19 @@ impl Furnace {
                 (h + self.height[i + 1]) * 0.5
             };
             let high = f32::max(left, right);
-            if high > 2. && self.heat == 0. {
-                b.rod([x, 718. - left], [x + 40., 718. - right], 2., IRON);
-            } else if high > 2. {
+            if high > 2. {
                 // Include the tallest tongue and its halo (shader case 8).
                 let span = (high + 36. + 72. * self.heat).ceil();
                 let strip = b.shape([x + 20., 720. - span * 0.5, 40., span], HOT, 8.);
                 strip.style[3] = time;
                 strip.glyph = [left.to_bits(), right.to_bits()];
                 // The shader reads normalized heat and the world column index.
-                strip.color = [(self.heat * 255.).round() as u8, i as u8, 0, 255];
+                strip.color = [
+                    (self.heat * 255.).round() as u8,
+                    i as u8,
+                    0,
+                    (255. * ignition).round() as u8,
+                ];
                 // Keep existing embers in phase when more sparks fade in.
                 for j in 0..6 {
                     let strength = (2. + 4. * self.heat - j as f32).min(1.);
@@ -94,7 +116,7 @@ impl Furnace {
                         ink,
                         0.,
                     )
-                    .color[3] = (a * 235.) as u8;
+                    .color[3] = (a * 235. * ignition) as u8;
                 }
             }
             left = right;
@@ -178,8 +200,11 @@ fn furnace_pressure_lifts_the_crest_and_adds_sparks_without_moving_the_pile() {
         let mut batch = Batch::default();
         f.draw(&mut batch, 0.3);
         if stage == 0 {
-            assert_eq!(batch.0.len(), 2);
-            assert!(batch.0.iter().all(|q| q.style[0] == 0. && q.rect[3] == 2.));
+            assert_eq!(batch.0.len(), 1);
+            let glow = batch.0[0];
+            assert_eq!(glow.style[0], 30.);
+            assert_eq!(glow.rect, [1260., 614., 160., 184.]);
+            assert_eq!(glow.color[3], 13);
             continue;
         }
         let strip = batch
@@ -188,9 +213,33 @@ fn furnace_pressure_lifts_the_crest_and_adds_sparks_without_moving_the_pile() {
             .find(|q| q.style[0] == 8. && q.color[1] == 13)
             .unwrap();
         assert_eq!(strip.color[0], heat);
+        assert_eq!(strip.color[3], 255);
         assert_eq!(f32::from_bits(strip.glyph[1]), 120.);
         assert_eq!(strip.rect[3], 120. + 36. + 36. * stage as f32);
         // Two strips share the slope leading up to the right wall.
         assert_eq!(batch.0.len(), 2 * (1 + sparks));
+    }
+}
+
+#[test]
+fn furnace_crossfades_the_glow_into_fire_and_sparks_only_during_congestion() {
+    let mut f = Furnace::default();
+    f.height[13] = 120.;
+    for (heat, opacity) in [(0., 0), (0.125, 40), (0.25, 128), (0.5, 255)] {
+        f.heat = heat;
+        let mut batch = Batch::default();
+        f.draw(&mut batch, 0.);
+        let glow = batch.0.iter().find(|q| q.style[0] == 30.);
+        let fire = batch.0.iter().find(|q| q.style[0] == 8.);
+        let spark = batch
+            .0
+            .iter()
+            .filter(|q| q.style[0] == 0.)
+            .map(|q| q.color[3])
+            .max();
+        assert_eq!(glow.is_some(), opacity < 255);
+        assert_eq!(fire.map_or(0, |q| q.color[3]), opacity);
+        assert_eq!(spark.is_some(), heat > 0.);
+        assert!(spark.unwrap_or(0) <= opacity);
     }
 }

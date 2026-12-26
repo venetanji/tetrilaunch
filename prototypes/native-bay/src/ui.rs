@@ -127,8 +127,7 @@ impl Batch {
         } else {
             (NAVY, COOL)
         };
-        self.rect(r.0, r.1 + 4., r.2, r.3, NAVY);
-        self.rect(r.0, r.1, r.2, r.3, paint);
+        self.switch_plate([r.0, r.1, r.2, r.3], paint, if on { COOL } else { EDGE });
         self.center(r.0, r.1 - 9., 18., ink, label);
     }
     pub(super) fn equipment(&mut self, i: usize, x: f32, y: f32, size: f32, age: f32) {

@@ -9,27 +9,13 @@ pub fn control_at(x: f32, y: f32) -> Option<usize> {
         .position(|cx| (x - cx).abs() < 31. && (y - RACK_Y).abs() < 26.)
 }
 
-// Mirror the app's rotation arrows and pack the controls as glyphs.
-const TURN: [u8; 8] = [0x80, 0xdc, 0xe2, 0xf3, 0x03, 0xc3, 0x66, 0x3c];
-const ICONS: [([u8; 8], &str); 6] = [
-    (
-        [0x20, 0xb0, 0xf0, 0x78, 0x1c, 0x0e, 0x07, 0x02],
-        "TAB  BUILD",
-    ),
-    (TURN, "Q  ROTATE RIGHT"),
-    (
-        [0x01, 0x3b, 0x47, 0xcf, 0xc0, 0xc3, 0x66, 0x3c],
-        "E  ROTATE LEFT",
-    ),
-    (
-        [0x30, 0x18, 0x0c, 0x7e, 0x38, 0x18, 0x0c, 0x04],
-        "B  BOND BREAKER",
-    ),
-    (
-        [0x80, 0x50, 0x0c, 0x3e, 0x77, 0x7f, 0x3e, 0x1c],
-        "X  DEMOLITION",
-    ),
-    ([0x00, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x00], "P  PAUSE"),
+const HINTS: [&str; 6] = [
+    "TAB  BUILD",
+    "Q  ROTATE RIGHT",
+    "E  ROTATE LEFT",
+    "B  BOND BREAKER",
+    "X  DEMOLITION",
+    "P  PAUSE",
 ];
 
 const SETUP: [(&str, &str); 10] = [
@@ -113,7 +99,7 @@ impl Batch {
                 self.rect(284. + 12. * i as f32, y, 6., 24., NAVY);
             }
         }
-        for (i, (&x, &(bits, hint))) in CENTERS.iter().zip(&ICONS).enumerate() {
+        for (i, (&x, hint)) in CENTERS.iter().zip(HINTS).enumerate() {
             if campaign && (i == 3 || i == 4) {
                 continue;
             }
@@ -136,13 +122,34 @@ impl Batch {
                 4 => HOT,
                 _ => WHITE,
             };
-            if selected || armed {
-                self.rect(x, y, 60., 46., if armed { 0x733422 } else { EDGE });
-                self.rect(x, y + 22., 60., 3., color);
-            }
-            let center = if stock.is_some() { x - 8. } else { x };
+            let face = if armed {
+                0x733422
+            } else if selected {
+                EDGE
+            } else {
+                NAVY
+            };
+            self.switch_plate(
+                [x, y, 60., 46.],
+                face,
+                if armed || selected { color } else { EDGE },
+            );
             let cy = y;
-            self.glyph([center, cy, 24., 24.], color, bits);
+            match i {
+                0 => self.glyph(
+                    [x, y, 24., 24.],
+                    color,
+                    [0x20, 0xb0, 0xf0, 0x78, 0x1c, 0x0e, 0x07, 0x02],
+                ),
+                3 | 4 => {
+                    let start = self.0.len();
+                    self.system_art(i + 2, [x - 8., y], 31., 0., color);
+                    if stock == Some(0) {
+                        self.fade_from(start, 0.5);
+                    }
+                }
+                _ => self.control_symbol([x, y], 28., i == 5, i == 2),
+            }
             if let Some(n) = stock {
                 self.condensed(x + 9., cy - 7., 12., 14., color, &n.to_string());
             }
@@ -174,7 +181,7 @@ impl Batch {
             ),
         );
         for (x, glyph) in [(852., "<"), (1070., ">")] {
-            self.rect(x, 130., 52., 46., RECESS);
+            self.switch_plate([x, 130., 52., 46.], RECESS, COOL);
             self.text(x - 10., 120., 20., COOL, glyph);
         }
         self.text(898., 121., 18., WHITE, &format!("TIER {:02}", build.tier));
@@ -192,10 +199,14 @@ impl Batch {
             } else {
                 LABEL
             };
-            self.rect(x + 216., y + 26., 445., 52., RECESS);
+            self.switch_plate([x + 216., y + 26., 445., 52.], RECESS, c);
             self.rect(x + 18., y + 26., 30., 30., c);
             self.text(x + 10., y + 18., 16., NAVY, &((i + 1) % 10).to_string());
-            self.setup_part(i, x + 67., y + 26.);
+            if i < 5 {
+                self.system_art(i, [x + 67., y + 26.], 48., 0., c);
+            } else {
+                self.setup_part(i, x + 67., y + 26.);
+            }
             self.condensed(x + 97., y + 8., 14., 16., c, name);
             self.condensed(x + 97., y + 30., 11., 13., WHITE, effect);
             self.text(

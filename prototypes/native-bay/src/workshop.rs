@@ -82,14 +82,7 @@ impl Batch {
             } else {
                 EDGE
             };
-            self.rect(x, y, w, h, rim);
-            self.rect(
-                x,
-                y,
-                w - if selected { 6. } else { 4. },
-                h - if selected { 6. } else { 4. },
-                if selected { 0x253846 } else { NAVY },
-            );
+            self.switch_plate([x, y, w, h], if selected { 0x253846 } else { NAVY }, rim);
             let color = if p.opens.is_some() {
                 DIM
             } else if p.rung > 0 {

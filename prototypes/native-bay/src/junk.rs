@@ -38,7 +38,8 @@ fn read_sheet(bytes: &[u8], width: u32, height: u32, pixels: &mut [u8]) {
     );
 }
 
-const SCENERY_HEIGHT: u32 = 144 + 360 * 9;
+pub(super) const CONTROL_Y: u32 = 144 + 360 * 9;
+const SCENERY_HEIGHT: u32 = CONTROL_Y + 512;
 const TYPE_HEIGHT: u32 = 640;
 
 fn scenery() -> Vec<u8> {
@@ -60,6 +61,8 @@ fn scenery() -> Vec<u8> {
         TYPE_HEIGHT,
         lettering,
     );
+    let (background, tools) = background.split_at_mut(640 * CONTROL_Y as usize * 4);
+    read_sheet(include_bytes!("../assets/controls.png"), 640, 512, tools);
     read_sheet(
         include_bytes!("../assets/locations.png"),
         640,

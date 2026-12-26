@@ -176,24 +176,14 @@ impl Batch {
         } else {
             EDGE
         };
-        self.rect(x, y + 4., w, h, NAVY);
-        self.rect(x, y, w, h, rim);
-        self.rect(
-            x,
-            y,
-            w - 6.,
-            h - 6.,
-            if filled {
-                COOL
-            } else if on {
-                0x3c3041
-            } else {
-                PANEL
-            },
-        );
-        if filled {
-            self.rect(x, y - h / 2. + 4., w - 8., 2., WHITE);
-        }
+        let face = if filled {
+            COOL
+        } else if on {
+            0x3c3041
+        } else {
+            PANEL
+        };
+        self.switch_plate([x, y, w, h], face, rim);
         if on {
             for side in [-1., 1.] {
                 self.rect(x + side * (w / 2. + 3.), y, 4., h * 0.5, GOLD);
@@ -299,11 +289,9 @@ impl Batch {
             } else {
                 COOL
             };
-            self.rect(
-                x,
-                y,
-                w,
-                height,
+            self.switch_plate(
+                [x, y, w, height],
+                if ch.selected { 0x193239 } else { PANEL },
                 if on {
                     GOLD
                 } else if ch.selected {
@@ -311,13 +299,6 @@ impl Batch {
                 } else {
                     STEEL
                 },
-            );
-            self.rect(
-                x,
-                y,
-                w - 4.,
-                height - 4.,
-                if ch.selected { 0x193239 } else { PANEL },
             );
             self.rect(276., y, 8., height, NAVY);
             self.caption(
@@ -503,7 +484,13 @@ impl Batch {
         self.fit(519., 218., 250., 14., LABEL, &m.items[0].detail);
         self.rect(716., 590., 592., 73., EDGE);
         self.rect(716., 590., 588., 69., NAVY);
-        self.equipment(4, 461., 589., 53., if v.fx { v.time % 4. } else { 0. });
+        self.system_art(
+            4,
+            [461., 589.],
+            53.,
+            if v.fx { v.time % 4. } else { 0. },
+            COOL,
+        );
         self.fit(510., 569., 224., 18., WHITE, "WORKSHOP");
         self.resource_icon(
             super::instruments::Resource::Salvage,
@@ -543,8 +530,7 @@ impl Batch {
                     } else {
                         WHITE
                     };
-                    self.rect(x, y, w, height, if on { GOLD } else { EDGE });
-                    self.rect(x, y, w - 5., height - 5., NAVY);
+                    self.switch_plate([x, y, w, height], NAVY, if on { GOLD } else { EDGE });
                     self.fit(x - 80., 305., 138., 15., ink, &ch.label);
                     self.rect(
                         x + 71.,

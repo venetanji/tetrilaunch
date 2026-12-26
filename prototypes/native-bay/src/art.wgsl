@@ -764,8 +764,13 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let texel = min(pixel,size - 1u);
             let source = origin + texel;
             if style == 9 {
-                let tile = textureLoad(atlas, source, 0);
+                let u = select(texel.x, size.x-1u-texel.x, v.style.w < 0.);
+                let tile = textureLoad(atlas, origin + vec2u(u, texel.y), 0);
                 c = tile.rgb;
+                if v.style.w > 0. {
+                    let sweep = dot(p/half,vec2f(0.38,0.16)) + 0.5;
+                    c += 0.25 * (1.-smoothstep(0.,0.095,abs(sweep-v.style.w)));
+                }
                 a *= tile.a;
                 break;
             }
@@ -826,6 +831,32 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let uv = (p + half) / (2.0 * half);
             a *= 0.94 * smoothstep(0.0f, 0.40f, uv.x) * smoothstep(0.0f, 0.45f, uv.y);
         }
+        case 31: {
+            // Nine-slice the 256px key. Keep its screws round even on
+            // wide menu rows, and fit a thinner edge to the small HUD keys.
+            let border = select(min(10.,half.y*0.32),24.,v.style.w > 0.);
+            let inset = half - abs(p);
+            let coord = select(44.+84.*(inset-border)/max(half-border,vec2f(1.)),
+                               inset*(44./border),inset<vec2f(border));
+            let uv = select(coord,256.-coord,p>vec2f(0.));
+            let face = textureLoad(atlas,vec2u(0u,v.glyph.y)+vec2u(clamp(uv,vec2f(0.),vec2f(255.))),0);
+            let rim = unpack4x8unorm(v.glyph.x).rgb;
+            // Recolor the mint enamel inlay for focus, power and armed states.
+            let edge = min(min(coord.x,coord.y), (coord.x+coord.y-34.)*0.7071);
+            let stripe = 1.-smoothstep(1.5,4.,abs(edge-20.));
+            let steel = face.rgb * (0.62 + 0.52*rim);
+            let panel = c + (face.rgb - vec3f(0.06,0.06,0.115))*0.52;
+            c = mix(steel,panel,smoothstep(17.,26.,edge));
+            c = mix(c,rim, max(stripe,step(0.24,face.g-face.r)));
+            a *= face.a;
+        }
+        case 30: {
+            // A continuous falloff lets neighboring pockets of warmth merge
+            // without a visible crest, center dot or edge at the column seam.
+            let uv = p / half;
+            let fade = max(0., 1. - dot(uv, uv));
+            a *= fade * fade * fade;
+        }
         case 8: {
             // A pixelated furnace behind the scrap. One narrow quad per
             // occupied column, with the same wave at both sides of a seam.
@@ -852,7 +883,7 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             let inner = 1.0-smoothstep(-6.0f,2.0f,d);
             c = mix(mix(coal,fire,0.25+band*0.55),mix(fire,core,inner),crown);
             let glow = 1.0-smoothstep(0.0f,16.0f+heat*20.0f,d);
-            a = smoothstep(16.0f,122.0f-50.0*heat,height) * glow *
+            a *= smoothstep(16.0f,122.0f-50.0*heat,height) * glow *
                 mix(0.34+heat*0.38,0.78+heat*0.20,crown);
         }
         default: {}

@@ -163,11 +163,9 @@ impl Batch {
         for (i, ch) in menu.items.iter().enumerate().skip(start).take(PAGE) {
             let y = 174. + ROW * (0.5 + (i - start) as f32);
             let on = i == focus;
-            self.rect(
-                393.,
-                y,
-                514.,
-                ROW - 6.,
+            self.switch_plate(
+                [393., y, 514., ROW - 6.],
+                if on { 0x3c3140 } else { NAVY },
                 if on {
                     GOLD
                 } else if ch.selected {
@@ -176,7 +174,6 @@ impl Batch {
                     STEEL
                 },
             );
-            self.rect(393., y, 510., ROW - 10., if on { 0x3c3140 } else { NAVY });
             let color = if ch.disabled {
                 DIM
             } else if on {
@@ -236,7 +233,7 @@ impl Batch {
             );
         }
         if !menu.back.is_empty() {
-            self.rect(230., 613., 190., FOOT, STEEL);
+            self.switch_plate([230., 613., 190., FOOT], RECESS, EDGE);
             self.fit(
                 157.,
                 605.,
@@ -256,8 +253,8 @@ impl Batch {
             );
         }
         if menu.items.len() > PAGE {
-            self.rect(449., 613., 101., FOOT, STEEL);
-            self.rect(599., 613., 101., FOOT, STEEL);
+            self.switch_plate([449., 613., 101., FOOT], RECESS, EDGE);
+            self.switch_plate([599., 613., 101., FOOT], RECESS, EDGE);
             self.fit(
                 411.,
                 605.,
@@ -488,12 +485,9 @@ impl Batch {
             let ch = &menu.items[i];
             let on = i == focus;
             let ink = if ch.selected { COOL } else { GOLD };
-            self.rect(x, y + 4., w, h, NAVY);
-            self.rect(
-                x,
-                y,
-                w,
-                h,
+            self.switch_plate(
+                [x, y, w, h],
+                NAVY,
                 if on {
                     GOLD
                 } else if ch.selected {
@@ -502,9 +496,8 @@ impl Batch {
                     EDGE
                 },
             );
-            self.rect(x, y, w - 6., h - 6., NAVY);
-            self.rect(x, 242., w - 8., 128., if on { 0x39293a } else { RECESS });
-            self.rect(x, 306., w - 8., 3., if ch.selected { COOL } else { STEEL });
+            self.rect(x, 245., w - 16., 122., if on { 0x39293a } else { RECESS });
+            self.rect(x, 306., w - 16., 3., if ch.selected { COOL } else { STEEL });
             let left = x - w / 2. + 20.;
             self.fit(
                 left,
@@ -596,17 +589,14 @@ impl Batch {
         let [x, y, w, h] = DRAFT[2];
         let go = &menu.items[2];
         let ink = if go.disabled { STEEL } else { COOL };
-        self.rect(x, y, w, h, if focus == 2 { GOLD } else { ink });
-        self.rect(
-            x,
-            y,
-            w - 8.,
-            h - 8.,
+        self.switch_plate(
+            [x, y, w, h],
             if focus == 2 && !go.disabled {
                 COOL
             } else {
                 NAVY
             },
+            if focus == 2 { GOLD } else { ink },
         );
         let label = go.label.to_uppercase();
         self.condensed(

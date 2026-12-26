@@ -49,7 +49,7 @@ pub(super) struct Counters {
 const NAMES: [&str; 10] = [
     "Bay", "Coils", "Press", "Loader", "Reactor", "Bond", "Demo", "Thaw", "Cushion", "Burner",
 ];
-const INACTIVE: u32 = 0x73758a;
+const INACTIVE: u32 = 0x9896a8;
 const BLUE: u32 = 0x7dcaff;
 fn slot(i: usize) -> [f32; 2] {
     let y = if i < 5 {
@@ -85,41 +85,56 @@ pub fn touch_command(x: f32, y: f32) -> Option<usize> {
 }
 
 impl Batch {
+    // One quad per machined plate. Store the frame color in screen RGB
+    // and keep legends, charge readouts and level lights live on top.
+    pub(super) fn switch_plate(&mut self, rect: [f32; 4], face: u32, rim: u32) -> &mut Shape {
+        let key = self.shape(rect, face, 31.);
+        key.glyph = [(rim << 8 | 255).swap_bytes(), junk::CONTROL_Y];
+        key
+    }
+
+    pub(super) fn control_symbol(&mut self, [x, y]: [f32; 2], size: f32, pause: bool, left: bool) {
+        let tile = if pause {
+            [512, junk::CONTROL_Y, 128, 128]
+        } else {
+            [256, junk::CONTROL_Y, 256, 256]
+        };
+        self.refit_sprite([x, y, size, size], tile, 0.);
+        if left {
+            self.0.last_mut().unwrap().style[3] = -1.; // mirror the clockwise arrow
+        }
+    }
+
     pub(super) fn touch_rail(&mut self) {
         let x = RAIL_X - crate::RAIL;
         self.rect(x, 360., crate::RAIL, 720., NAVY);
-        self.rect(x - 82., 360., 4., 720., STEEL);
-        for (y, h, label, command) in BUTTONS {
-            let ink = if command == 11 { LABEL } else { COOL };
-            self.rect(x, y + 5., 136., h, STEEL);
-            self.rect(x, y, 136., h, ink);
-            self.rect(x, y, 130., h - 6., RECESS);
-            if command == 11 {
-                for dx in [-10., 10.] {
-                    self.rect(x + dx, y - 14., 12., 34., ink);
-                }
-            } else {
-                let sign = if command == 1 { -1. } else { 1. };
-                let center = y - 14.;
-                self.rect(x, center, 28., 28., STEEL);
-                self.rect(x, center, 20., 20., NAVY);
-                for i in 0..18 {
-                    let point = |i: i32| {
-                        let a = i as f32 * TAU / 24.;
-                        [x + sign * a.sin() * 36., center - a.cos() * 36.]
-                    };
-                    self.rod(point(i), point(i + 1), 8., ink);
-                }
-                for side in [-1., 1.] {
-                    self.rod(
-                        [x - sign * 36., center - 6.],
-                        [x - sign * 36. + side * 14., center + 10.],
-                        8.,
-                        ink,
-                    );
-                }
+        for sign in [-1., 1.] {
+            self.rect(x + sign * 78., 360., 8., 720., STEEL);
+            self.rect(x + sign * 76., 360., 2., 720., EDGE);
+            for y in [29., 183., 260., 626., 699.] {
+                self.rect(x + sign * 78., y, 6., 8., IRON);
+                self.rect(x + sign * 78., y + 1., 4., 4., NAVY);
             }
-            self.caption(x, y + h * 0.5 - 23., 112., 20., WHITE, label);
+        }
+        for y in [212., 652.] {
+            for i in 0..4 {
+                let row = y + i as f32 * 8.;
+                self.rect(x, row, 78., 5., RECESS);
+                self.rect(x, row - 1., 78., 3., 0x090915);
+            }
+        }
+        for (y, h, label, command) in BUTTONS {
+            let pause = command == 11;
+            let ink = if pause { GOLD } else { COOL };
+            let face = if pause { 0x39293a } else { 0x17333e };
+            self.switch_plate([x, y, 136., h], face, ink).style[3] = 1.;
+            self.control_symbol(
+                [x, y - 12.],
+                if pause { 53. } else { 82. },
+                pause,
+                command == 1,
+            );
+            self.caption(x, y + h * 0.5 - 23., 100., 17., WHITE, label);
         }
     }
 }
@@ -169,17 +184,17 @@ impl Batch {
 
     pub(super) fn system_art(&mut self, i: usize, at: [f32; 2], size: f32, age: f32, ink: u32) {
         let [x, y] = at;
-        if i < 5 {
-            self.equipment(i, x, y, size, age);
-        } else {
-            let bits = [
-                [0x30, 0x18, 0x0c, 0x7e, 0x38, 0x18, 0x0c, 0x04],
-                [0x80, 0x50, 0x0c, 0x3e, 0x77, 0x7f, 0x3e, 0x1c],
-                [0x18, 0x5a, 0x3c, 0xff, 0x3c, 0x5a, 0x18, 0],
-                [0x18, 0x7e, 0xff, 0x18, 0x3c, 0x66, 0x3c, 0xff],
-                [0x10, 0x18, 0x3a, 0x7e, 0xff, 0xe7, 0x66, 0x3c],
-            ][i - 5];
-            self.glyph([x, y, size * 0.72, size * 0.72], ink, bits);
+        // The two rows follow the HUD order. Keep the same silhouette in
+        // Workshop and the guide, with a brief glint on powered equipment.
+        let u = (i % 5) as u32 * 128;
+        let v = junk::CONTROL_Y + 256 + (i / 5) as u32 * 128;
+        let side = size * 0.84;
+        self.refit_sprite([x, y, side, side], [u, v, 128, 128], 0.);
+        if (0.42..0.74).contains(&age) {
+            self.0.last_mut().unwrap().style[3] = (age - 0.42) / 0.32;
+        }
+        if ink == HOT {
+            self.light([x, y, size, size], HOT, 0.2);
         }
     }
 
@@ -210,21 +225,25 @@ impl Batch {
                 BLUE
             };
             let hover = v.hovered == Some(i);
-            self.rect(
-                x,
-                y,
-                103.,
-                if tall { 72. } else { 44. },
-                if hover {
-                    EDGE
-                } else if hot {
-                    0x542638
-                } else if live {
-                    RECESS
-                } else {
-                    NAVY
-                },
-            );
+            let rim = if hover {
+                WHITE
+            } else if hot {
+                HOT
+            } else if live {
+                ink
+            } else {
+                STEEL
+            };
+            let face = if hot {
+                0x542638
+            } else if hover {
+                0x363446
+            } else if live {
+                0x1d2a38
+            } else {
+                NAVY
+            };
+            self.switch_plate([x, y, 103., if tall { 72. } else { 44. }], face, rim);
             let start = self.0.len();
             let age = if v.fx && live {
                 (v.time + i as f32 * 0.78) % 5.
@@ -232,8 +251,13 @@ impl Batch {
                 0.
             };
             let active = stock.filter(|_| live);
+            let label_y = if tall && active.is_some() {
+                y - 22.
+            } else {
+                y - 15.
+            };
             let icon = if active.is_some() {
-                [x - 36., y - 9.]
+                [x - 34., label_y + 6.]
             } else {
                 [x - 32., y]
             };
@@ -243,7 +267,7 @@ impl Batch {
             }
             self.fit(
                 if active.is_some() { x - 22. } else { x - 12. },
-                y - 15.,
+                label_y,
                 if active.is_some() { 45. } else { 60. },
                 14.,
                 if live { WHITE } else { ink },
@@ -252,7 +276,7 @@ impl Batch {
             let pips = if let Some((n, button)) = active {
                 self.fit(
                     x + 29.,
-                    y - 15.,
+                    label_y,
                     18.,
                     15.,
                     if n == 0 && !hot { LABEL } else { GOLD },
@@ -260,17 +284,23 @@ impl Batch {
                 );
                 self.fit(
                     x - 43.,
-                    y + 1.,
+                    if tall { y - 1. } else { y },
                     87.,
                     13.,
                     if n == 0 && !hot { LABEL } else { ink },
-                    if cfg!(any(target_os = "ios", target_os = "android")) {
-                        "TAP"
+                    if crate::MOBILE {
+                        if hot {
+                            "ARMED"
+                        } else if n == 0 {
+                            "EMPTY"
+                        } else {
+                            "TAP"
+                        }
                     } else {
                         key(button)
                     },
                 );
-                y + 18.
+                y + if tall { 22. } else { 15. }
             } else {
                 y + 9.
             };
@@ -1151,6 +1181,56 @@ mod tests {
         assert_eq!(c.update(450, 3., true), (450, 0.));
         assert_eq!(c.update(320, 3.1, false), (320, 0.));
         assert_eq!(c.update(120, 0., true), (120, 0.));
+    }
+
+    #[test]
+    fn ten_system_plates_keep_their_icons_counters_and_levels() {
+        let mut b = Batch::default();
+        let scene = Scene {
+            charges: [2, 4],
+            thaw: 6,
+            active: 1,
+            ..Default::default()
+        };
+        let hud = Hud {
+            rig: [3; 10],
+            ..Default::default()
+        };
+        b.systems(&scene, &hud, &view(0., false));
+        let plates: Vec<_> = b.0.iter().filter(|q| q.style[0] == 31.).collect();
+        assert_eq!(plates.len(), 10);
+        let icons: std::collections::HashSet<_> =
+            b.0.iter()
+                .filter(|q| q.style[0] == 9.)
+                .map(|q| q.glyph[0])
+                .collect();
+        assert_eq!(icons.len(), 10);
+        let labels = glyphs(&b);
+        for (i, plate) in plates.iter().enumerate() {
+            let [x, y, w, h] = plate.rect;
+            assert_eq!(system_at(x, y), Some(i));
+            assert_eq!(w, 103.);
+            assert_eq!(h, if crate::MOBILE && i >= 5 { 72. } else { 44. });
+            assert!(labels.contains(NAMES[i]), "{labels}");
+        }
+        assert!(
+            labels.contains("Bond2") && labels.contains("Demo4") && labels.contains("Thaw6"),
+            "{labels}"
+        );
+        assert_eq!(plates[6].glyph[0], (HOT << 8 | 255).swap_bytes());
+        let mut rail = Batch::default();
+        rail.touch_rail();
+        let faces: Vec<_> = rail.0.iter().filter(|q| q.style[0] == 31.).collect();
+        assert_eq!(faces.len(), 3);
+        let symbols: Vec<_> = rail.0.iter().filter(|q| q.style[0] == 9.).collect();
+        assert_eq!(symbols.len(), 3);
+        assert_ne!(symbols[0].glyph, symbols[1].glyph);
+        assert_eq!(symbols[1].glyph, symbols[2].glyph);
+        assert_eq!([symbols[1].style[3], symbols[2].style[3]], [-1., 0.]);
+        for (face, (y, h, _, command)) in faces.into_iter().zip(BUTTONS) {
+            assert_eq!(face.rect, [RAIL_X - crate::RAIL, y, 136., h]);
+            assert_eq!(touch_command(face.rect[0] + crate::RAIL, y), Some(command));
+        }
     }
 
     #[test]
