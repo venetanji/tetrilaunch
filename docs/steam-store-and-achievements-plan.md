@@ -37,19 +37,10 @@ images so filling the UI is paste-and-upload, then walk the checklist to green.
 
 ### 1a. Copy to draft (prepare, then paste into the store page editor)
 
-Match the existing Play listing's voice (`store/play/`) and the game's real
-mechanics (a neon-arcade physics cannon puzzle: fire blocks into orbit, clear
-the bays).
+Use the [Rust edition copy and artwork](../store/steam/art/README.md) for the short description, About This Game, controls and support links.
 
-- [ ] **Short description** — ≤ 300 characters, the hook.
-- [ ] **Full description** — "About This Game" with a few short sections
-      (the loop, the tiers/Marks, the contracts, the endgame). Keep it honest;
-      no feature we don't ship.
-- [ ] **System requirements** — min + recommended, per OS. It's an Electron app:
-      a modern dual-core, ~2 GB RAM, ~1 GB disk, any GPU with a browser-grade
-      WebGL/canvas. Linux: glibc-based, SteamOS covered.
-- [ ] **Controller support description** — full controller support (see Part 2's
-      Deck work); write it to match what actually ships.
+- [ ] **System requirements** — measure on each shipping platform with the final Rust packages.
+- [ ] **Controller support** — verify a complete run on the SteamOS build before claiming full support.
 - [ ] **Store tags** — pick from Steam's list: Puzzle, Arcade, Physics, Casual,
       Singleplayer, Difficult, Colorful, 2D, Score Attack, Controller.
 - [ ] **Support info** — support URL/email.
@@ -58,21 +49,7 @@ the bays).
 
 ### 1b. Images — produce at Steam's exact dimensions
 
-Sources: `store/play/screenshots/`, `store/play/screenshots-16x9/`,
-`app/resources/`, and `scripts/store-graphics.mjs`. Steam's sizes differ from
-Play's, so these are re-exports, not copies.
-
-| Asset | Dimensions (px) | Notes |
-| --- | --- | --- |
-| Header capsule | 460 × 215 | the store-page banner |
-| Small capsule | 231 × 87 | search/rows — legible logo at this size |
-| Main capsule | 616 × 353 | front-page features |
-| Vertical capsule | 374 × 448 | daily-deal / some shelves |
-| Library capsule | 600 × 900 | the box art in a player's library |
-| Library hero | 3840 × 1240 | the wide banner on the library page |
-| Library logo | transparent PNG | overlaid on the hero |
-| Page background | 1438 × 810 | optional |
-| Screenshots | 1920 × 1080 (16:9) | **5 minimum**; show real gameplay |
+Use the [current upload list](../store/steam/art/README.md) and the [Steamworks dimensions](https://partner.steamgames.com/doc/store/assets). The store and library files share the Rust game's cargo, cannon and sunset yard. Check the transparent logo over the library hero and the small capsule in a search result.
 
 Watch the colour-vision constraint: every distinction the capsules and
 screenshots rely on must survive a deutan simulation (carry it on shape, not just
@@ -83,7 +60,7 @@ red/green). See the palette memory before exporting.
 - [ ] **Content Survey** — the maturity/content questionnaire.
 - [ ] **Pricing** — set *and publish* pricing for package **1822574** (the store
       package). Paid up front.
-- [ ] **Trailer** — record and upload (recommended, not strictly required).
+- [ ] **Trailer** — review the [gameplay cut](../store/steam/art/trailer.mp4) before uploading.
 - [ ] **Release date** — see Part 3 for the constraint.
 
 ### 1d. Exit criteria

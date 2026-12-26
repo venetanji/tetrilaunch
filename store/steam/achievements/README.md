@@ -74,8 +74,8 @@ or filling the `setid` column in definitions.
 grayscale versions of the achieved icons, dimmed to 70%. Both states are supplied,
 so the dashboard's automatic grayscale generation is optional.
 
-The art follows the game's square-ended glyphs, neon palette, dark grid and
-stepped industrial frames. Tier numerals use geometry, and the achievement
+The art follows the game's square-ended glyphs, warm metal trim, scan lines and
+bolted industrial frames. Tier numerals use geometry, and the achievement
 families retain distinct silhouettes in grayscale. The contact sheet shows
 achieved art at 128 px alongside each unachieved icon at 64 px.
 
@@ -85,6 +85,10 @@ From `app/`, regenerate or verify without changing the imports in Steamworks:
 node scripts/steam-achievements.mjs
 node scripts/steam-achievements.mjs --check
 ```
+
+For matching PNG bytes use the bundled libvips 8.14.5. A system libvips can
+encode the same pixels differently. On Linux run `SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm ci`
+from `app/` before regenerating or checking the icons, as the marketing CI does.
 
 The generator uses the existing `sharp` dependency from `@capacitor/assets`, as
 the project's other asset scripts do. It adds no dependencies and does not
