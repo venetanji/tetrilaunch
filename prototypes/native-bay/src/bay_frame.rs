@@ -1,17 +1,51 @@
 use super::*;
 
+// The caps slide by fractions of a pixel. Only those sprites need
+// continuous sampling along their local Y axis (art.wgsl, style 16).
+const SLIDING_CAP: f32 = 16.;
+
+// The music cursor advances in buffers. Ease the frame independently of
+// the gameplay clock so a loud transient never steps the mechanism.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Pistons {
+    phase: f32,
+    lamps: [f32; 2],
+}
+
+impl Pistons {
+    pub(super) fn target(beat: Beat, time: f32) -> Self {
+        if !beat.available {
+            return Self {
+                phase: (time * 0.26).fract(),
+                lamps: [0.; 2],
+            };
+        }
+        Self {
+            phase: beat.bar,
+            lamps: [beat.dynamics.bass, beat.dynamics.mid].map(|band| {
+                (0.6 * band + 0.25 * beat.dynamics.hit + 0.15 * beat.energy).clamp(0., 1.)
+            }),
+        }
+    }
+
+    pub(super) fn follow(&mut self, target: Self, dt: f32) {
+        // Follow the short arc even across the fifth beat of Foundry.
+        let delta = target.phase - self.phase;
+        self.phase =
+            (self.phase + (delta - delta.round()) * (1. - (-dt / 0.055).exp())).rem_euclid(1.);
+        for (lamp, level) in self.lamps.iter_mut().zip(target.lamps) {
+            *lamp += (level - *lamp) * (1. - (-dt / 0.085).exp());
+        }
+    }
+}
+
 // The trim is rendered in a separate viewport shifted down and right by a
 // cell. Only the machinery moves. The grid and the collision planes stay put.
 impl Batch {
-    pub(super) fn bay_frame(&mut self, s: &Scene, beat: Beat, time: f32, fx: bool) {
+    pub(super) fn bay_frame(&mut self, s: &Scene, pistons: Pistons, fx: bool) {
         let d = crate::TRIM;
         let floor = 720. - d;
         let wall = 1280. - d;
-        let phase = if beat.available {
-            beat.bar
-        } else {
-            time * 0.26
-        };
         // A continuous bed under the console, with the exposed drive train
         // directly below the press. The right-hand returns face the rows.
         self.rect(wall * 0.5, floor + 18., wall, 36., 0x0c0d1b);
@@ -34,15 +68,8 @@ impl Batch {
             } else {
                 0.
             };
-            // Bass catches the floor lamps, mids the side rail. Keep quick
-            // transients out of the stroke so impacts stay easy to read.
-            let band = if side {
-                beat.dynamics.mid
-            } else {
-                beat.dynamics.bass
-            };
-            let drive = if fx && beat.available {
-                (0.6 * band + 0.25 * beat.dynamics.hit + 0.15 * beat.energy).clamp(0., 1.)
+            let drive = if fx {
+                pistons.lamps[usize::from(side)]
             } else {
                 0.
             };
@@ -56,7 +83,7 @@ impl Batch {
                     }
                 };
                 let wave = if fx {
-                    (TAU * (phase - n as f32 * 0.071)).cos() * 0.5 + 0.5
+                    (TAU * (pistons.phase - n as f32 * 0.071)).cos() * 0.5 + 0.5
                 } else {
                     0.
                 };
@@ -73,18 +100,23 @@ impl Batch {
                 let base = (id * 11 + 3) % 15;
                 let [x, y] = at(10. + 1.8 * wave);
                 self.machine([x, y, 40., 20.], tile(cap, 0), angle);
+                self.0.last_mut().unwrap().style[0] = SLIDING_CAP;
                 let [x, y] = at(30.);
                 self.machine([x, y, 40., 20.], tile(base, 10), angle);
 
-                let lamp = if side || n < s.slots {
-                    tint(
-                        0x714122,
-                        if s.overloaded { HOT } else { GOLD },
-                        0.12 + drive * (0.23 + 0.18 * wave),
-                    )
+                // The press crosses one cell at a time. Fade at the
+                // interpolated face instead of blinking at a slot boundary.
+                let open = if side {
+                    1.
                 } else {
-                    STEEL
+                    ((1280. - s.press_x) / 40. - n as f32).clamp(0., 1.)
                 };
+                let warm = tint(
+                    0x714122,
+                    if s.overloaded { HOT } else { GOLD },
+                    0.12 + drive * (0.23 + 0.18 * wave),
+                );
+                let lamp = tint(STEEL, warm, open);
                 let [x, y] = at(28.);
                 let [w, h] = if side { [2., 7.] } else { [7., 2.] };
                 self.rect(x, y, w, h, lamp);
@@ -133,14 +165,15 @@ fn trim_moves_only_outside_the_field_and_stops_with_effects_off() {
     };
     let sample = |fx, t| {
         let mut b = Batch::default();
-        b.bay_frame(&scene, Beat::default(), t, fx);
+        b.bay_frame(&scene, Pistons::target(Beat::default(), t), fx);
         for shape in &b.0 {
             let [x, y, w, h] = shape.rect;
-            let (w, h) = if shape.style[0] == 5. && shape.style[2].abs() > 0.99 {
-                (h, w)
-            } else {
-                (w, h)
-            };
+            let (w, h) =
+                if matches!(shape.style[0], 5. | SLIDING_CAP) && shape.style[2].abs() > 0.99 {
+                    (h, w)
+                } else {
+                    (w, h)
+                };
             assert!(x - w * 0.5 >= 1280. - crate::TRIM || y - h * 0.5 >= 720. - crate::TRIM);
         }
         b.0.into_iter()
@@ -159,7 +192,7 @@ fn piston_strokes_follow_the_bar_and_only_the_lamps_follow_transients() {
     };
     let sample = |beat, time, fx| {
         let mut b = Batch::default();
-        b.bay_frame(&scene, beat, time, fx);
+        b.bay_frame(&scene, Pistons::target(beat, time), fx);
         b.0.into_iter()
             .map(|q| (q.style[0], q.rect, q.color))
             .collect::<Vec<_>>()
@@ -188,8 +221,13 @@ fn piston_strokes_follow_the_bar_and_only_the_lamps_follow_transients() {
     assert_eq!(off, sample(beat, 10., false));
     let end = sample(beat, 10., true);
     let mut sprites = 0;
-    for (a, b) in start.iter().zip(&end).filter(|(a, _)| a.0 == 5.) {
+    for (a, b) in start
+        .iter()
+        .zip(&end)
+        .filter(|(a, _)| matches!(a.0, 5. | SLIDING_CAP))
+    {
         if sprites % 2 == 0 {
+            assert_eq!(a.0, SLIDING_CAP);
             let [x, y, _, _] = a.1;
             let travel = (x - b.1[0]).hypot(y - b.1[1]);
             assert!(travel <= 1.81);
@@ -197,6 +235,7 @@ fn piston_strokes_follow_the_bar_and_only_the_lamps_follow_transients() {
                 assert!(travel > 1.7);
             }
         } else {
+            assert_eq!(a.0, 5.);
             assert_eq!(a, b);
         }
         sprites += 1;
@@ -205,13 +244,62 @@ fn piston_strokes_follow_the_bar_and_only_the_lamps_follow_transients() {
 }
 
 #[test]
+fn piston_motion_continues_between_audio_buffers_and_wraps_forward() {
+    let mut p = Pistons {
+        phase: 0.99,
+        lamps: [0.; 2],
+    };
+    let next = Pistons {
+        phase: 0.02,
+        lamps: [1., 0.],
+    };
+    p.follow(next, 0.);
+    assert_eq!(p.phase, 0.99);
+    assert_eq!(p.lamps, [0., 0.]);
+    for _ in 0..6 {
+        let previous = p;
+        p.follow(next, 1. / 120.);
+        let step = (p.phase - previous.phase).rem_euclid(1.);
+        assert!(step > 0. && step < 0.005);
+        assert!(p.lamps[0] > previous.lamps[0] && p.lamps[0] - previous.lamps[0] < 0.1);
+        assert_eq!(p.lamps[1], 0.);
+    }
+    assert!(p.phase < next.phase);
+}
+
+#[test]
+fn floor_lamp_does_not_snap_when_the_slot_count_changes() {
+    let lamp = |press_x, slots| {
+        let mut b = Batch::default();
+        b.bay_frame(
+            &Scene {
+                press_x,
+                slots,
+                ..Default::default()
+            },
+            Pistons::default(),
+            true,
+        );
+        b.0.iter()
+            .filter(|q| q.rect[2..] == [7., 2.])
+            .nth(8)
+            .unwrap()
+            .color
+    };
+    assert_ne!(lamp(960., 8), lamp(920., 9));
+    let a = lamp(940.1, 8);
+    let b = lamp(939.9, 9);
+    assert!(a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1));
+}
+
+#[test]
 fn every_piston_has_a_distinct_stable_pair_of_parts() {
     let pairs = |t| {
         let mut b = Batch::default();
-        b.bay_frame(&Scene::default(), Beat::default(), t, true);
+        b.bay_frame(&Scene::default(), Pistons::target(Beat::default(), t), true);
         let parts =
             b.0.iter()
-                .filter(|q| q.style[0] == 5.)
+                .filter(|q| matches!(q.style[0], 5. | SLIDING_CAP))
                 .map(|q| q.glyph[0])
                 .collect::<Vec<_>>();
         parts.as_chunks::<2>().0.to_vec()

@@ -822,7 +822,7 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             c=tile.rgb;
             a*=tile.a;
         }
-        case 5, 9, 11, 13: {
+        case 5, 9, 11, 13, 16: {
             let origin = vec2u(v.glyph.x & 65535u, v.glyph.x >> 16u);
             let size = vec2u(v.glyph.y & 65535u, v.glyph.y >> 16u);
             let pixel = vec2u((p/half + 1.0)*0.5 * vec2f(size));
@@ -843,6 +843,19 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             // miniatures and the menu demo without a second scale setting.
             let density = world_per_pixel * f32(size.y) / (2.0 * half.y);
             let lod = select(0u,1u,density >= 1.7) + select(0u,1u,density >= 3.4);
+            if style == 16 {
+                // Keep the grain across the piston crisp. Blend along the
+                // stroke before rotation so both rails glide between rows.
+                // Clamp to mip texel centers to avoid sampling the housing.
+                let stride = f32(1u << lod);
+                let row = (p.y / half.y + 1.) * 0.5 * f32(size.y);
+                let col = (floor(f32(texel.x) / stride) + 0.5) * stride;
+                let uv = vec2f(origin) + vec2f(col, clamp(row, 0.5*stride, f32(size.y)-0.5*stride));
+                let cap = textureSampleLevel(yard,lettering,uv / vec2f(textureDimensions(yard)),f32(lod));
+                c = cap.rgb;
+                a *= cap.a;
+                break;
+            }
             if style == 13 {
                 // Reflect the mint lead and shift the other bird to coral.
                 let u=select(texel.x,size.x-1u-texel.x,v.style.w<0.);

@@ -229,6 +229,7 @@ fn location(scene: &Scene, view: &View) -> usize {
 
 pub struct Art {
     sky: Beat,
+    pistons: bay_frame::Pistons,
     lobby: front::Lobby,
     counters: instruments::Counters,
     furnace: Furnace,
@@ -294,6 +295,7 @@ impl Art {
         let stage = junk::PuzzleArt::new(device);
         Self {
             sky: Beat::default(),
+            pistons: Default::default(),
             lobby: Default::default(),
             counters: Default::default(),
             furnace: Furnace::default(),
@@ -323,6 +325,7 @@ impl Art {
         self.award_at = None;
         self.counters = Default::default();
         self.last_time = 0.;
+        self.pistons = Default::default();
         self.furnace = Furnace::default();
         self.bursts.clear();
     }
@@ -492,7 +495,9 @@ impl Art {
         }
         let trim_start = b.0.len() as u32;
         if framed {
-            b.bay_frame(scene, view.beat, view.time, view.fx);
+            self.pistons
+                .follow(bay_frame::Pistons::target(view.beat, view.time), elapsed);
+            b.bay_frame(scene, self.pistons, view.fx);
         }
         let menu_start = b.0.len() as u32;
         if !scene
