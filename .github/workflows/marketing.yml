@@ -14,6 +14,18 @@ on:
       - 'wrangler.demo.jsonc'
       - 'scripts/build-marketing.mjs'
       - 'tests/marketing*.mjs'
+      - 'store/appstore/**'
+      - 'store/play/**'
+      - 'app/resources/**'
+      - 'app/ios/App/App/Assets.xcassets/**'
+      - 'app/native/android/res/**'
+      - 'app/scripts/rasterize-assets.mjs'
+      - 'app/scripts/store-graphics.mjs'
+      - 'app/scripts/verify-store-copy.mjs'
+      - 'docs/PLAY.md'
+      - 'docs/ios.md'
+      - 'tests/mobile-art.mjs'
+      - 'app/scripts/steam-capsules.mjs'
       - 'store/steam/art/**'
       - 'store/steam/achievements/**'
       - 'app/scripts/steam-achievements.mjs'
@@ -52,6 +64,10 @@ jobs:
           node marketing/build.test.mjs
           node tests/marketing-distribution.mjs
           node tests/marketing-retirement.mjs
+      - name: Check mobile and Steam artwork and store copy
+        run: |
+          npm --prefix app run store:copy
+          node tests/mobile-art.mjs
           node tests/steam-art.mjs
           node app/scripts/steam-achievements.mjs --check
       - name: Build and test bounded demo
