@@ -58,6 +58,7 @@ pub struct GpuFrame<'a> {
     pub encoder: &'a mut wgpu::CommandEncoder,
     pub target: &'a wgpu::TextureView,
     content: [u32; 4],
+    surface: [u32; 2],
 }
 const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 const RAIL: f32 = 168.;
@@ -94,6 +95,65 @@ fn game_field(content: [u32; 4], rail: bool, left: bool) -> [f32; 4] {
             + (content[2] as f32 - board[2] - (board[0] - content[0] as f32)).max(0.);
     }
     board
+}
+
+// One cell of non-interactive machinery beyond the playable floor and wall.
+// The home indicator may overlap that trim, never the HUD or a touch control.
+const TRIM: f32 = 40.;
+fn play_field([left, top, w, h]: [u32; 4], surface_h: u32, rail: bool, mirrored: bool) -> [f32; 4] {
+    let (w, h) = (w as f32, h as f32);
+    let side = if rail { RAIL } else { 0. };
+    let bottom = surface_h.saturating_sub(top) as f32;
+    let scale = (w / (1280. + TRIM + side))
+        .min(h / 720.)
+        .min(bottom / (720. + TRIM));
+    let slack = (w - (1280. + TRIM + side) * scale).max(0.);
+    let x = left as f32 + slack * 0.5 + if rail && mirrored { side * scale } else { 0. };
+    let y = top as f32
+        + ((bottom - (720. + TRIM) * scale) * 0.5)
+            .min(h - 720. * scale)
+            .max(0.);
+    [x, y, 1280. * scale, 720. * scale]
+}
+
+#[test]
+fn trim_shares_the_safe_margin_and_preserves_slot_centres() {
+    for (width, height, left, right, bottom, rail) in [
+        (1280, 720, 0, 0, 0, false),
+        (1280, 800, 0, 0, 0, false),
+        (1920, 1080, 0, 0, 0, false),
+        (3840, 2160, 0, 0, 0, false),
+        (2376, 1080, 120, 0, 48, true),
+        (2556, 1179, 177, 177, 63, true),
+        (1920, 1080, 0, 144, 95, true),
+        (1920, 1080, 0, 0, 0, true),
+    ] {
+        let content = [left, 0, width - left - right, height - bottom];
+        for mirrored in [false, true] {
+            let field @ [x, y, w, h] = play_field(content, height, rail, mirrored);
+            let scale = w / 1280.;
+            let buttons = if rail { RAIL * scale } else { 0. };
+            assert!(x - if mirrored { buttons } else { 0. } >= left as f32 - 0.01);
+            assert!(
+                x + w + TRIM * scale + if mirrored { 0. } else { buttons }
+                    <= (width - right) as f32 + 0.01
+            );
+            assert!(y + h <= (height - bottom) as f32 + 0.01);
+            assert!(y + h + TRIM * scale <= height as f32 + 0.01);
+            let [u, v] = field_point(field, x + w - 20. * scale, y + h - 20. * scale);
+            assert!((u - 1260.).abs() < 0.01 && (v - 700.).abs() < 0.01);
+            if rail {
+                let center = if mirrored {
+                    x - buttons * 0.5
+                } else {
+                    x + w + TRIM * scale + buttons * 0.5
+                };
+                let [u, v] = field_point(field, center, y + 356. * scale);
+                let logical = if mirrored { u + 1280. + RAIL } else { u - TRIM };
+                assert_eq!(art::touch_command(logical, v), Some(1));
+            }
+        }
+    }
 }
 
 #[test]
@@ -292,6 +352,7 @@ impl Display {
                 encoder: &mut encoder,
                 target: &target,
                 content,
+                surface: [self.config.width, self.config.height],
             },
             scene,
             view,

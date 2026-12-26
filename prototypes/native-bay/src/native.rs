@@ -774,12 +774,18 @@ impl Native {
         }
     }
     fn input_point(&self, d: &Display, p: winit::dpi::PhysicalPosition<f64>) -> [f32; 2] {
-        let rail = MOBILE && self.c.menu.is_none() && self.error.is_none() && self.sim.is_some();
-        field_point(
-            game_field(d.content(), rail, self.c.settings.left_rail),
-            p.x as f32,
-            p.y as f32,
-        )
+        let playing = self.c.menu.is_none() && self.error.is_none() && self.sim.is_some();
+        let field = if playing {
+            play_field(
+                d.content(),
+                d.config.height,
+                MOBILE,
+                self.c.settings.left_rail,
+            )
+        } else {
+            game_field(d.content(), false, false)
+        };
+        field_point(field, p.x as f32, p.y as f32)
     }
     // Don't feed touch events through mouse hover. A turn, including
     // its release after the aiming finger lifts, must never retarget.
@@ -803,8 +809,11 @@ impl Native {
             if self.c.menu.is_none() {
                 let control_x = if self.c.settings.left_rail && x < 0. {
                     x + 1280. + RAIL
-                } else if self.c.settings.left_rail && x >= 1280. {
-                    return;
+                } else if x >= 1280. {
+                    if self.c.settings.left_rail || x < 1280. + TRIM {
+                        return;
+                    }
+                    x - TRIM
                 } else {
                     x
                 };

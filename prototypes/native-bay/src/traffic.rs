@@ -25,7 +25,13 @@ impl Batch {
             2 => self.barge(seconds, pulse),
             3 => self.cable_train(seconds, pulse),
             4 => self.gantry(seconds, pulse),
-            5 => self.ladle(seconds, pulse),
+            5 if beat.available => {
+                // Four bars of travel. The bucket tips on the answering hit
+                // of every other 5/4 bar and holds its pose through pauses.
+                let t = (beat.position - 3.95) * TAU / 20.;
+                self.ladle(t, (beat.position * TAU).cos().max(0.).powi(4) * beat.energy);
+            }
+            5 => self.ladle(seconds * 0.34, pulse),
             6 => self.cryo(seconds, pulse),
             7 => self.drone(seconds, pulse),
             8 => self.shuttle(seconds, pulse),
@@ -79,18 +85,18 @@ impl Batch {
             let t = (beat_n - n as f32).rem_euclid(4.);
             let a =
                 (1. - t).max(0.).powi(2) * (0.55 + 0.30 * beat.energy + 0.15 * beat.dynamics.mid);
-            let x = 211. + n as f32 * 44.;
-            let y = 260. - n as f32 * 32.;
+            let x = 187. + n as f32 * 52.;
+            let y = 260. - n as f32 * 31.;
             self.light([x, y, 44., 38.], AMBER, a * 0.78);
             self.shape([x, y, 6., 4.], AMBER, 0.).color[3] = (60. + 195. * a) as u8;
         }
         let kick = ((1. - bars.fract()).powi(6) * (0.3 + beat.energy * 0.7))
             .max(beat.dynamics.bass * 0.86);
-        self.light([1080., 236., 75., 44.], AMBER, kick * 0.65);
+        self.light([1149., 293., 75., 44.], AMBER, kick * 0.65);
         for i in 0..10 {
             let t = (bars - i as f32 * 0.034).rem_euclid(1.);
-            let x = pixel(1080. + t * 50. + (i as f32 * 2.4).sin() * (4. + t * 18.));
-            let y = pixel(232. - t * 95.);
+            let x = pixel(1149. + t * 50. + (i as f32 * 2.4).sin() * (4. + t * 18.));
+            let y = pixel(288. - t * 95.);
             let r = pixel(5. + t * 14.);
             self.shape([x, y, r, r * 0.63], ink, 0.).color[3] =
                 ((1. - t).powi(2) * (25. + beat.energy * 38. + beat.dynamics.treble * 19.)) as u8;
@@ -271,9 +277,9 @@ impl Batch {
     }
 
     fn ladle(&mut self, t: f32, pulse: f32) {
-        let x = pixel(936. + 90. * (t * 0.34).cos());
+        let x = pixel(936. + 90. * t.cos());
         let y = 224.;
-        let tip = (0.94 + t * 0.68).sin().max(0.).powi(3);
+        let tip = (t * 2.).cos().max(0.).powi(3);
         let (s, c) = (tip * 1.38).sin_cos();
         let at = |u: f32, v: f32| [x + u * c - v * s, y + u * s + v * c];
         self.rect(x, y / 2., 6., y, NAVY);

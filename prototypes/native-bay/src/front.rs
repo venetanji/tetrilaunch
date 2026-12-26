@@ -59,7 +59,10 @@ impl Demo {
         let s = self.sim.desktop_scene(self.carry, Some(self.target), 0.46);
         b.casing(450., 360., 720., 410.);
         let start = b.0.len();
-        b.0.push(b.0[0]);
+        b.0.push(Shape {
+            aspect: 1.,
+            ..b.0[0]
+        });
         b.yard_skyline();
         b.rails(&s, v.fx, v.beat);
         b.compactor(&s, true, v.beat);

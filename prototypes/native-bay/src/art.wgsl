@@ -14,12 +14,15 @@ fn vs(@builtin(vertex_index) id: u32,
       @location(0) rect: vec4f,
       @location(1) ink: vec4f,
       @location(2) style: vec4f,
-      @location(3) glyph: vec2u) -> Varyings {
+      @location(3) glyph: vec2u,
+      @location(4) aspect: f32) -> Varyings {
     let uv = vec2f(f32(id & 1u), f32(id >> 1u)) * 2.0 - 1.0;
     let local = rect.zw * 0.5 * uv;
     let rotated = mat2x2f(style.y, style.z, -style.z, style.y) * local;
     let p = rect.xy + select(rotated, local, style.x == 1.0);
-    return Varyings(vec4f(p / vec2f(640,-360) + vec2f(-1,1), 0, 1),
+    // Crop the backdrop to cover the whole drawable. World shapes use aspect 1.
+    let cover = max(vec2f(1.),vec2f(1./aspect,aspect));
+    return Varyings(vec4f((p / vec2f(640,-360) + vec2f(-1,1))*cover, 0, 1),
                     local, rect.zw * 0.5, ink, style, glyph);
 }
 
@@ -160,6 +163,7 @@ fn stamp(bits: vec2u, uv: vec2u) -> bool {
 @group(0) @binding(1) var yard: texture_2d<f32>;
 @group(0) @binding(2) var lettering: sampler;
 @group(0) @binding(3) var stage: texture_2d<f32>;
+@group(0) @binding(4) var launch_bay: texture_2d<f32>;
 
 // The light sources are painted into each puzzle backdrop. Bass traces the
 // warm fixtures, treble picks out blue glass, and the middle band follows
@@ -270,7 +274,7 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
     let y = uv.y;
     let energy = max(0.,level);
     let motion = select(0.,1.,level >= 0.);
-    let t = time * motion;
+    let t = select(time,position*(60./186.335),bay==5u) * motion;
     let beat = phase * motion;
     let sea = (bay == 2u && y > 0.79) || (bay == 6u && y > 0.74);
     var pixel = vec2u(p*0.5);
@@ -438,18 +442,28 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             fx += vec3f(1.,0.12,0.49)*light*light*(0.08+0.3*kick+0.2*sections.y);
         }
         case 5u: {
-            // The fifth beat hands the pour back to the left volcano.
+            // A cold channel in the painting turns molten from the mouth
+            // down. Use the same side-vent envelope as the airborne slag.
+            let stack = select(0.139,0.889,x>0.5);
+            let slope = smoothstep(0.28,0.57,y);
+            let cone = (1.-smoothstep(0.053,0.138,abs(x-stack)-0.035*slope))*
+                       (1.-smoothstep(0.49,0.60,y));
+            let sides = smoothstep(0.44*slope,0.56+0.44*slope,time);
+            let heat = smoothstep(0.28,0.82,paint.r-paint.b*0.65);
+            let cooled = vec3f(0.09,0.07,0.14)+vec3f(0.25,0.19,0.23)*paint.b;
+            paint=mix(paint,cooled,heat*cone*(1.-sides)*motion);
             let lava = smoothstep(0.52,0.88,paint.r)*smoothstep(0.08,0.68,paint.g);
             let flow = 0.5+0.5*sin(103.*y-8.*t+sin(x*107.));
-            let stack = select(0.128,0.894,x>0.5);
-            let eruption = fract(bar+select(0.,0.6,x>0.5));
+            let eruption = fract(bar-select(0.21,0.79,x>0.5));
+            let surge = 1.-smoothstep(0.,0.14,abs(eruption-0.34*slope));
+            fx += vec3f(1.,0.38,0.06)*cone*lava*surge*sides*(0.42+0.26*bands.x);
             let h = 0.29-y;
             // Five-beat call and response. A lava curtain builds behind
             // each stack, then the central pour catches both surges.
             let rise = 0.21+0.075*sections.x+0.15*sections.z+0.19*peak;
             let spray = abs(abs(x-stack)-max(0.,h)*(0.48+0.25*a));
             let soot = smoothstep(0.,0.09,h)*(1.-smoothstep(0.,0.08,spray));
-            fx += vec3f(1.,0.42,0.08)*soot*(peak+0.57*change)*(0.36+0.42*flow+0.22*kick);
+            fx += vec3f(1.,0.42,0.08)*sides*soot*(peak+0.57*change)*(0.36+0.42*flow+0.22*kick);
             fx += vec3f(1.,0.45,0.08)*lava*ribbon((y-1.+spread)*720.,200.)*change;
             let pour = abs(x-0.556+0.005*sin(y*92.-t*8.));
             let molten = (1.-smoothstep(0.004,0.031+0.015*sections.y,pour))
@@ -457,7 +471,7 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             fx += vec3f(1.,0.53,0.09)*molten*(0.16+0.27*sections.y+0.14*flow);
             let plume = abs(x-stack-h*(0.29+0.12*b))*(1.6+eruption);
             let hot = 1.-smoothstep(0.,0.07+max(0.,h)*(0.44+0.42*sections.y),plume);
-            fx += vec3f(1.,0.36,0.05)*hot*max(0.,1.-abs(h-eruption*rise)*6.)*(1.-eruption)*0.65;
+            fx += vec3f(1.,0.36,0.05)*sides*hot*max(0.,1.-abs(h-eruption*rise)*6.)*(1.-eruption)*0.65;
             fx += vec3f(1.,0.54,0.16)*lava*(0.15+0.42*flow+0.26*down);
         }
         case 6u: {
@@ -779,6 +793,34 @@ fn fs(v: Varyings) -> @location(0) vec4f {
         case 4: {
             let uv = vec2u(clamp((p/half+1.0)*4.0,vec2f(0),vec2f(7.99)));
             a *= select(0.0,1.0,stamp(v.glyph,uv));
+        }
+        case 15: {
+            // Distances to exposed edges only. Adjacent faces share an
+            // uninterrupted hatch, with a short chamfer at outside corners.
+            let mask = v.glyph.x;
+            let x = select(60.,half.x-abs(p.x),(mask & select(8u,2u,p.x>0.))!=0u);
+            let y = select(60.,half.y-abs(p.y),(mask & select(1u,4u,p.y>0.))!=0u);
+            let d = min(min(x,y),(x+y-5.)*0.7071);
+            let aa = max(0.45,world_per_pixel*0.65);
+            let bevel = 1.-smoothstep(0.85-aa,0.85+aa,abs(d-2.2));
+            let halo = 1.-smoothstep(2.,11.,d);
+            if v.glyph.y==0u {
+                let stripe = 1.-smoothstep(0.05,0.22,abs(fract((p.x+p.y)/10.)-0.5));
+                let seam = smoothstep(18.8,19.9,max(abs(p.x),abs(p.y)));
+                a = smoothstep(-aa,aa,d)*(0.13+0.055*stripe+0.11*halo+0.07*seam);
+            } else {
+                let tip = 1.-smoothstep(9.,17.,x+y);
+                let backing = 1.-smoothstep(1.65-aa,1.65+aa,abs(d-2.2));
+                c = mix(vec3f(0.03,0.06,0.12),mix(c,vec3f(1.),tip*0.6),bevel);
+                a = 0.88*backing;
+            }
+        }
+        case 14: {
+            let density = world_per_pixel * f32(textureDimensions(launch_bay,0).x)/(2.*half.x);
+            let lod = floor(log2(max(1.,density))+0.4);
+            let tile = textureSampleLevel(launch_bay,lettering,0.5+0.5*p/half,lod);
+            c=tile.rgb;
+            a*=tile.a;
         }
         case 5, 9, 11, 13: {
             let origin = vec2u(v.glyph.x & 65535u, v.glyph.x >> 16u);

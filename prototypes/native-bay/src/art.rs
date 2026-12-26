@@ -1,3 +1,5 @@
+#[path = "bay_frame.rs"]
+mod bay_frame;
 #[path = "celebration.rs"]
 mod celebration;
 #[path = "front.rs"]
@@ -59,6 +61,7 @@ struct Shape {
     color: [u8; 4],
     style: [f32; 4],
     glyph: [u32; 2],
+    aspect: f32,
 }
 
 struct Landing {
@@ -108,6 +111,7 @@ impl Batch {
             color: [r, g, b, 255],
             style: [kind, 1., 0., 0.],
             glyph: [0, 0],
+            aspect: 1.,
         });
         self.0.last_mut().unwrap()
     }
@@ -247,7 +251,8 @@ impl Art {
             0 => Float32x4,
             1 => Unorm8x4,
             2 => Float32x4,
-            3 => Uint32x2
+            3 => Uint32x2,
+            4 => Float32
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Bay / instanced quads"),
@@ -281,8 +286,8 @@ impl Art {
             multiview: None,
             cache: None,
         });
-        // The skyline is in world coordinates, so a resize only changes the
-        // viewport. Keep its instances resident at the front of both buffers.
+        // Keep the static yard at the front of both buffers. Only its
+        // projection changes when the drawable aspect ratio changes.
         let mut batch = Batch::default();
         batch.skyline();
         let skyline_len = batch.0.len();
@@ -372,7 +377,13 @@ impl Art {
         let [moon, eclipse, twins] = if view.fx { self.sky.weights } else { [0.; 3] };
         let playing = view.fx && self.sky.available;
         sky.style[1] = if playing { self.sky.position } else { 0. };
-        sky.style[2] = view.time;
+        // The Foundry uses the music cursor for lava flow. Its free time
+        // component carries the side-vent envelope to the painted plumes.
+        sky.style[2] = if bay == 5 && !puzzle {
+            works::foundry_sides(self.sky.position)
+        } else {
+            view.time
+        };
         let d = self.sky.dynamics;
         let byte = |v: f32| (255. * v).round() as u8;
         sky.color = [
@@ -412,17 +423,18 @@ impl Art {
                 }
             }
         }
+        let backdrop_end = b.0.len() as u32;
+        let framed = scene.hud.is_some() && (scene.menu.is_none() || view.paused);
         if scene.menu.is_none() || (scene.hud.is_some() && view.paused) {
             if view.fx && !scene.over {
                 b.crosswind(scene, view.time);
             }
             b.rails(scene, view.fx, view.beat);
-            for &[x, y] in &scene.target_cells {
-                b.shape([x, y, 38., 38.], COOL, 0.).color[3] = 70;
-                if puzzle {
-                    b.rect(x, y, 9., 2., COOL);
-                    b.rect(x, y, 2., 9., COOL);
-                } else {
+            if puzzle {
+                b.puzzle_stencil(scene, false);
+            } else {
+                for &[x, y] in &scene.target_cells {
+                    b.shape([x, y, 38., 38.], COOL, 0.).color[3] = 70;
                     b.circle(x, y, 16., 2., COOL);
                 }
             }
@@ -454,33 +466,7 @@ impl Art {
             b.landing_preview(scene, landing);
             b.cargo_set(cargo_start, bay);
             if puzzle {
-                // Trace only exposed edges so the silhouette reads through the cargo.
-                for &[x, y] in &scene.target_cells {
-                    let ink = if scene.fit_covered.contains(&[x, y]) {
-                        GOLD
-                    } else {
-                        COOL
-                    };
-                    for (dx, dy) in [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)] {
-                        if !scene.target_cells.contains(&[x + dx * 40., y + dy * 40.]) {
-                            let (cx, cy) = (x + dx * 18., y + dy * 18.);
-                            b.rect(
-                                cx,
-                                cy,
-                                if dx == 0. { 40. } else { 5. },
-                                if dy == 0. { 40. } else { 5. },
-                                NAVY,
-                            );
-                            b.rect(
-                                cx,
-                                cy,
-                                if dx == 0. { 40. } else { 3. },
-                                if dy == 0. { 40. } else { 3. },
-                                ink,
-                            );
-                        }
-                    }
-                }
+                b.puzzle_stencil(scene, true);
             }
             for &(start, event, angle) in &self.bursts {
                 b.burst(event, view.time - start, angle);
@@ -504,6 +490,11 @@ impl Art {
                 );
             }
         }
+        let trim_start = b.0.len() as u32;
+        if framed {
+            b.bay_frame(scene, view.beat, view.time, view.fx);
+        }
+        let menu_start = b.0.len() as u32;
         if !scene
             .menu
             .as_ref()
@@ -539,6 +530,14 @@ impl Art {
                 }
             }
         }
+        let [sw, sh] = gpu.surface.map(|n| n as f32);
+        let aspect = sw * 9. / (sh * 16.);
+        if b.0[0].aspect != aspect {
+            self.uploaded = false;
+        }
+        for shape in &mut b.0[..backdrop_end as usize] {
+            shape.aspect = aspect;
+        }
         let bytes = bytemuck::cast_slice(&b.0);
         if bytes.len() as u64 > self.buffer.size() {
             self.buffer = Self::buffer(gpu.device, b.0.len().next_power_of_two());
@@ -569,14 +568,39 @@ impl Art {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        let [x, y, w, h] = crate::game_field(gpu.content, rail, left);
-        pass.set_viewport(x, y, w, h, 0., 1.);
+        let menu = crate::game_field(gpu.content, false, false);
+        let [x, y, w, h] = if framed {
+            crate::play_field(gpu.content, gpu.surface[1], rail, left)
+        } else {
+            menu
+        };
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.atlas, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        pass.draw(0..4, 0..board_end);
+        // The backdrop covers the drawable, including the gesture inset.
+        // Menus keep their own safe-area mapping even while paused.
+        pass.draw(0..4, 0..backdrop_end);
+        pass.set_viewport(x, y, w, h, 0., 1.);
+        pass.draw(0..4, backdrop_end..trim_start);
+        if framed {
+            let offset = crate::TRIM * w / 1280.;
+            pass.set_viewport(
+                (x + offset).min(sw - w),
+                (y + offset).min(sh - h),
+                w,
+                h,
+                0.,
+                1.,
+            );
+            pass.draw(0..4, trim_start..menu_start);
+        }
+        if menu_start < board_end {
+            let [mx, my, mw, mh] = menu;
+            pass.set_viewport(mx, my, mw, mh, 0., 1.);
+            pass.draw(0..4, menu_start..board_end);
+        }
         if rail {
-            let shift = crate::RAIL * w / 1280.;
+            let shift = (crate::RAIL + if left { 0. } else { crate::TRIM }) * w / 1280.;
             let origin = if left {
                 (x - shift).max(gpu.content[0] as f32)
             } else {
@@ -591,8 +615,7 @@ impl Art {
 impl Batch {
     fn skyline(&mut self) {
         self.shape([640., 360., 1280., 720.], 0, 1.);
-        // Cut away the transparent top of the skyline. Leave the sky shader
-        // visible through the lattice and between the stacks.
+        // Keep the horizon open for the live sun and eclipse.
         self.yard_skyline();
         self.rect(640., 685., 1280., 70., NAVY);
         for i in 0..20 {

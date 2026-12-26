@@ -9,8 +9,7 @@ const TEXELS: u32 = 120;
 const WIDTH: u32 = 21 * TEXELS;
 const CARGO_HEIGHT: u32 = 32 * TEXELS;
 const GEAR_Y: u32 = CARGO_HEIGHT + TEXELS;
-const SKYLINE_Y: u32 = GEAR_Y + 384;
-const THEMES_Y: u32 = SKYLINE_Y + 744;
+const THEMES_Y: u32 = GEAR_Y + 384;
 const FLIGHT_Y: u32 = THEMES_Y + 9 * 2 * TEXELS;
 const TEAR_DEPTH: u32 = TEXELS / 6;
 const TEARS_Y: u32 = FLIGHT_Y + 4 * plumes::H;
@@ -197,11 +196,15 @@ fn tear_profiles(out: &mut [u8]) {
 
 // Build 60- and 30-texel faces once on upload. All tile boundaries divide
 // by four. Weight the ink by coverage so transparent pixels add no dark halo.
-fn with_mips(mut pixels: Vec<u8>) -> Vec<u8> {
+fn with_mips(pixels: Vec<u8>) -> Vec<u8> {
+    sheet_mips(pixels, WIDTH)
+}
+
+fn sheet_mips(mut pixels: Vec<u8>, width: u32) -> Vec<u8> {
     let mut offset = 0;
 
     for level in 1..LEVELS {
-        let stride = (WIDTH as usize >> (level - 1)) * 4;
+        let stride = (width as usize >> (level - 1)) * 4;
         let end = pixels.len();
         pixels.resize(end + (end - offset) / 4, 0);
         let (src, dst) = pixels.split_at_mut(end);
@@ -302,6 +305,20 @@ impl PuzzleArt {
     }
 }
 
+const YARD_W: u32 = 3840;
+const YARD_H: u32 = 1648;
+
+fn launch_bay() -> Vec<u8> {
+    let mut data = vec![0; (YARD_W * YARD_H * 4) as usize];
+    read_sheet(
+        include_bytes!("../assets/launch-bay.png"),
+        YARD_W,
+        YARD_H,
+        &mut data,
+    );
+    sheet_mips(data, YARD_W)
+}
+
 pub(super) fn atlas(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -341,6 +358,19 @@ pub(super) fn atlas(
         &scenery(),
     );
     let yard = upload("Scrapyard", WIDTH, HEIGHT, LEVELS, &with_mips(foreground()));
+    let skyline = {
+        let pixels = launch_bay();
+        // The phone uses the same artwork, starting at the 1920-wide mip.
+        let lod = u32::from(crate::MOBILE);
+        let start = (lod * YARD_W * YARD_H * 4) as usize;
+        upload(
+            "Launch Bay",
+            YARD_W >> lod,
+            YARD_H >> lod,
+            LEVELS - lod,
+            &pixels[start..],
+        )
+    };
     let linear = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("Lettering"),
         min_filter: wgpu::FilterMode::Linear,
@@ -352,6 +382,10 @@ pub(super) fn atlas(
         label: Some("Scrapyard"),
         layout: &pipeline.get_bind_group_layout(0),
         entries: &[
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&skyline),
+            },
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: wgpu::BindingResource::TextureView(&backdrop),
@@ -388,7 +422,7 @@ impl Batch {
     }
 
     pub(super) fn yard_skyline(&mut self) {
-        self.sprite([640., 390., 1280., 520.], [0, SKYLINE_Y, 1792, 744], 0.);
+        self.shape([640., 376., 1280., 550.], WHITE, 14.);
     }
     // Gear uses the original 64/96-unit sockets on a six-times denser sheet.
     pub(super) fn machine(&mut self, rect: [f32; 4], [x, y, w, h]: [u32; 4], angle: f32) {
@@ -621,7 +655,34 @@ fn reduced_sheets_keep_coverage_and_the_tv_rim() {
     assert_eq!(offset, pixels.len());
 }
 
-// Keep the dark contour on both sides of the crane wires and the machinery.
+#[test]
+fn launch_bay_keeps_the_sky_open_and_the_crane_edges_translucent() {
+    let data = launch_bay();
+    let mut offset = 0;
+    for level in 0..LEVELS {
+        let (width, height) = ((YARD_W >> level) as usize, (YARD_H >> level) as usize);
+        let end = offset + width * height * 4;
+        let px = data[offset..end].as_chunks::<4>().0;
+        assert!(px[..width * (height / 15)].iter().all(|p| p[3] == 0));
+        let mut partial = 0;
+        for row in px.chunks_exact(width).take(height / 2) {
+            for &[r, g, b, a] in &row[..width / 3] {
+                if (1..255).contains(&a) {
+                    assert!(
+                        g <= r.max(b).saturating_add(10),
+                        "green spill at mip {level}"
+                    );
+                    partial += 1;
+                }
+            }
+        }
+        assert!(partial > width / 2, "lost the cable edges at mip {level}");
+        offset = end;
+    }
+    assert_eq!(offset, data.len());
+}
+
+// The machinery has crisp opaque contours.
 #[test]
 fn cutouts_keep_dark_ink_along_transparency() {
     let rgba = sheet().as_chunks::<4>().0;

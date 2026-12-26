@@ -26,6 +26,24 @@ fn passage(t: f32, a: f32, b: f32) -> f32 {
     rise((t - a) * 0.5) * rise((b - t) * 0.5)
 }
 
+// The first full-band phrase on the shipped 186.335 BPM recording.
+// Cue positions include the pickup in timing::grid, not wall-clock seconds.
+pub(super) const FOUNDRY_LEAD: f32 = 40.;
+const METER: f32 = 5.;
+
+pub(super) fn foundry_sides(t: f32) -> f32 {
+    // Leave the central mouth singing through the break and the tail.
+    rise((t - FOUNDRY_LEAD) / 0.6)
+        * (1. - rise((t - 355.) / 5.) + rise((t - 395.) / 0.6))
+        * (1. - rise((t - 475.) / 5.))
+}
+
+fn foundry_hits(t: f32) -> [f32; 2] {
+    // Bass attacks at 1.05 and the bright answer at 3.95 in the source
+    // grid. Hear three beats between them and two back to the kick.
+    [1.05, 3.95].map(|hit| (1. - (t - hit).rem_euclid(METER) / 0.82).max(0.).powi(2))
+}
+
 impl Batch {
     pub(super) fn works(&mut self, bay: usize, beat: Beat) {
         if !beat.available {
@@ -161,25 +179,32 @@ impl Batch {
         }
     }
 
-    // Bay 5. Three vents at the painted rims. At 186 bpm a lava bomb
-    // spends a little over one second in flight. The fifth beat belongs
-    // to the central stack. It never shifts to four during the breakdown.
+    // A solo central vent, two answering sides and a quieter return
+    // through the breakdown. Every path is evaluated at the device cursor.
     fn caldera(&mut self, b: Beat) {
-        let t = b.position;
+        let t = b.position.max(0.);
         let d = b.dynamics;
-        let bar = (t / 5.).floor();
-        for (i, (x, y, offset)) in [(178., 210., 0.), (1138., 210., 2.), (648., 152., 4.)]
+        let bar = (t / METER).floor();
+        let sides = foundry_sides(t);
+        let [bass, snare] = foundry_hits(t);
+        let opening = (1. - (t - FOUNDRY_LEAD).abs() / 1.1).max(0.);
+        for (i, (x, y, offset)) in [(178., 210., 0.85), (1138., 210., 3.75), (648., 152., 0.)]
             .into_iter()
             .enumerate()
         {
             let c = i == 2;
-            let age = (t - offset).rem_euclid(5.);
+            if !c && sides == 0. {
+                continue;
+            }
+            let start = self.0.len();
+            let age = (t - offset).rem_euclid(METER);
             let hit = t - age;
-            let count = (hit / 5.).floor() as i32;
+            let count = (hit / METER).floor() as i32;
             let furious = (80.0..110.).contains(&hit)
                 || (200.0..360.).contains(&hit)
                 || (395.0..440.).contains(&hit);
             let breaking = (360.0..395.).contains(&hit) || (110.0..200.).contains(&hit);
+            let accent = [bass, snare, opening.max(0.64 * bass + 0.39 * snare)][i];
             // Bass warms the vent. The bar determines the shape of the plume.
             let heat = if furious {
                 1.
@@ -190,13 +215,20 @@ impl Batch {
             } else {
                 0.38
             };
-            let blast = rise(age / 0.65) * rise((3.1 - age) / 2.45);
+            // Do not materialize an already airborne bomb on the first frame.
+            let armed = c || (hit >= FOUNDRY_LEAD && !(360.0..395.).contains(&hit));
+            let blast = if armed && hit >= 0. {
+                rise(age / 0.24) * rise((2.65 - age) / 2.41)
+            } else {
+                0.
+            };
+            let blast = blast.max(opening * 0.83);
             let h = if c { 54. } else { 112. };
             let flame = h * blast * 0.62 * heat;
             self.light(
                 [x, y, 184., 126.],
                 FIRE,
-                0.23 + 0.35 * d.bass + 0.35 * blast,
+                0.14 + 0.25 * d.bass + 0.24 * blast + 0.36 * accent,
             );
             for k in 0..9 {
                 let p = (k as f32 * 0.257 + t * 0.27).fract();
@@ -224,7 +256,9 @@ impl Batch {
                 );
                 self.rod(foot, pt((foot[0] + tip[0]) * 0.5, y - len * 0.58), 4., SUN);
             }
-            let n = if c {
+            let n = if !armed || hit < 0. {
+                0
+            } else if c {
                 4
             } else if furious {
                 8
@@ -266,6 +300,9 @@ impl Batch {
                 }
                 self.fade_from(start, rise((1. - p) * 5.));
             }
+            if !c {
+                self.fade_from(start, sides);
+            }
         }
         // The big entrances throw out a concentric shock front. The
         // central boiler vents on every bar, including the quiet coda.
@@ -286,6 +323,16 @@ impl Batch {
                     self.light([x, y, 76., 54.], FIRE, (1. - wave) * 0.52);
                 }
             }
+        }
+        // Five fixed rivets on the pot. The brightness traces the long
+        // group of three and the shorter reply without scaling the scenery.
+        for k in 0..5 {
+            let age = (t - 1. - k as f32).rem_euclid(METER);
+            let strike = if k == 0 || k == 3 { 1. } else { 0.5 };
+            let power = (1. - age / 1.45).max(0.).powi(2) * strike;
+            let x = 672. + 18. * k as f32;
+            self.rect(x, 374., 10., 4., tint(0x883626, SUN, power));
+            self.light([x, 373., 32., 24.], SUN, 0.82 * power);
         }
         // High percussion skips along the rim of the actual pouring pot.
         for k in 0..16 {
@@ -382,6 +429,32 @@ mod tests {
         b.dynamics.treble = 1.;
         b.dynamics.hit = 1.;
         b
+    }
+
+    #[test]
+    fn foundry_opens_solo_then_answers_three_beats_later() {
+        let mouths = |t| {
+            let mut batch = Batch::default();
+            batch.works(5, mix(t));
+            batch
+                .0
+                .iter()
+                .filter(|q| q.rect[2..] == [184., 126.])
+                .count()
+        };
+        assert_eq!(mouths(0.), 1);
+        assert_eq!(mouths(FOUNDRY_LEAD - 0.01), 1);
+        assert_eq!(mouths(FOUNDRY_LEAD + 0.5), 3);
+        assert_eq!(mouths(365.), 1);
+        assert_eq!(mouths(396.), 3);
+        assert_eq!(mouths(485.), 1);
+        for bar in 0..96 {
+            let t = bar as f32 * 5.;
+            let first = foundry_hits(t + 1.06);
+            let reply = foundry_hits(t + 3.96);
+            assert!(first[0] > 0.95 && first[1] == 0.);
+            assert!(reply[0] == 0. && reply[1] > 0.95);
+        }
     }
 
     #[test]
