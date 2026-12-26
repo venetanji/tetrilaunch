@@ -26,7 +26,7 @@ a:hover, summary:hover { color: var(--mint) }
 summary, label { cursor: pointer }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 :focus-visible, input:focus-visible + label { outline: 3px solid var(--cream); outline-offset: 5px }
-h2 { font: 400 clamp(1.6rem, 3.3vw, 3.5rem)/1.35 var(--pixel); letter-spacing: -.03em; text-wrap: balance }
+h2 { font: 400 clamp(1.6rem, 3.3vw, 3.1rem)/1.35 var(--pixel); letter-spacing: -.03em; text-wrap: balance }
 
 header { position: absolute; inset: 0 0 auto; z-index: 2; background: linear-gradient(#121127aa, transparent) }
 nav, footer { display: flex; align-items: center; gap: clamp(1.2rem, 3vw, 3.25rem); min-height: clamp(4.6rem, 6.5vw, 6.5rem) }
