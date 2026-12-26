@@ -36,6 +36,30 @@ use winit::{
 const STEP: f64 = 1. / 120.;
 const SEED: u64 = 140;
 
+// Decide before Steam can relaunch the executable or open account storage.
+fn disposable_flag(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--song-run" | "--practice" | "--no-save" | "--bench" | "--reference-refit"
+    )
+}
+
+#[test]
+fn disposable_launches_skip_steam_and_career_storage() {
+    for arg in [
+        "--song-run",
+        "--practice",
+        "--no-save",
+        "--bench",
+        "--reference-refit",
+    ] {
+        assert!(disposable_flag(arg), "{arg}");
+    }
+    for arg in ["--clock-run", "--windowed", "--seed", "--fps"] {
+        assert!(!disposable_flag(arg), "{arg}");
+    }
+}
+
 fn shift_seed() -> u32 {
     let mut args = std::env::args();
     let seed = if args.any(|s| s == "--seed") {

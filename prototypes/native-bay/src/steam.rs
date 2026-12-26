@@ -12,12 +12,8 @@ const APP: AppId = AppId(5270760);
 const RETRY: Duration = Duration::from_secs(120);
 
 pub fn restart() -> bool {
-    !std::env::args().any(|a| {
-        matches!(
-            a.as_str(),
-            "--practice" | "--no-save" | "--bench" | "--reference-refit"
-        )
-    }) && steamworks::restart_app_if_necessary(APP)
+    !std::env::args().any(|a| crate::disposable_flag(&a))
+        && steamworks::restart_app_if_necessary(APP)
 }
 
 #[derive(Default)]
