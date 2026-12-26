@@ -21,7 +21,7 @@ Use a reviewed Rust revision that passes the native checks. The reserved tag for
 
 All three push triggers exclude these tags. After pushing a new beta tag, manually dispatch `ios.yml` on that tag with `publish=true` to upload. Leave the Capacitor option off. The same `ios-build` environment and App Store profile apply. With publish off the dispatch exports a signed rehearsal. The desktop and Play workflows refuse these tags. Official release tags retain their existing automation.
 
-Check the upload in Actions and the build processing state in App Store Connect before retrying. This operation does not submit a version for App Store review. Rust pilots are separate from existing progress, and purchase restore is unavailable in this build.
+Check the upload in Actions and the build processing state in App Store Connect before retrying. This operation does not submit a version for App Store review. Signed Rust builds can restore the full-game entitlement through **Trial / Unlock → Restore purchases** with the original store account. Check restore on TestFlight with a sandbox purchase. The pilot save remains separate from the previous app’s web storage.
 
 ## Legacy Capacitor instructions
 

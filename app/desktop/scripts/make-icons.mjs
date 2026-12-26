@@ -1,6 +1,6 @@
 // Derives the desktop app icons in build/ from the app-store icon art.
 //
-// Run rarely — only when resources/icon.svg changes — and commit the output,
+// Run rarely — only when resources/icon.png changes — and commit the output,
 // because CI packages on three runners and none of them should have to
 // rasterise anything. `node scripts/make-icons.mjs` from app/desktop/.
 //
