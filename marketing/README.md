@@ -20,10 +20,14 @@ landing page; an onward playable link has not been approved by the reviewer.
 
 ## Store readiness
 
-Lead with [Steam wishlists](https://store.steampowered.com/app/5270760/).
-Link the [current mobile edition](https://apps.apple.com/us/app/tetrilaunch/id6807063851)
-below the PC screenshots. Keep Android labelled as closed testing until the public
-listing can be verified. Recheck store availability before deployment.
+Lead with Steam wishlists, then offer the mobile options below the PC screenshots.
+The public App Store listing is now available at
+https://apps.apple.com/hk/app/tetrilaunch/id6807063851 (app ID 6807063851).
+Steam's public product page is https://store.steampowered.com/app/5270760/Tetrilaunch/;
+it is linked as a wishlist for the upcoming desktop release, not a purchase.
+No release date is promised. Android remains a non-interactive pending card
+until its specific public listing is verified. Do not substitute a generic
+store homepage or GitHub Releases (which would bypass the paid desktop store).
 
 Existing TestFlight and Android closed-testing entry points remain under a
 collapsed, explicitly labeled testing section. They are not public store links.

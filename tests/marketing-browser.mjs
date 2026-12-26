@@ -88,14 +88,28 @@ try {
   }
   assert.ok(hrefs.some(href => /privacy/.test(href)), 'Privacy link');
   assert.ok(hrefs.some(href => /support/.test(href)), 'Support link');
-  const stores = hrefs.filter(href => /store\.steampowered\.com|apps\.apple\.com|play\.google\.com/.test(href));
-  const steam = 'https://store.steampowered.com/app/5270760/';
-  assert.deepEqual(stores, [steam, steam, 'https://apps.apple.com/us/app/tetrilaunch/id6807063851']);
-  assert.equal(await page.locator('main a').first().getAttribute('href'), steam, 'First CTA leads to the Steam listing');
-  assert.equal(await page.locator('#stores [aria-disabled="true"]').count(), 1, 'Android remains in closed testing');
+  const stores = [
+    ['Wishlist on Steam', 'https://store.steampowered.com/app/5270760/Tetrilaunch/'],
+    ['Download on the App Store', 'https://apps.apple.com/hk/app/tetrilaunch/id6807063851'],
+  ];
+  assert.deepEqual(hrefs.filter(h => /store\.steampowered\.com|apps\.apple\.com|play\.google\.com/.test(h)), [stores[0][1], stores[0][1], stores[1][1]]);
+  assert.equal(await page.locator('main a').first().getAttribute('href'), stores[0][1], 'First CTA leads to the Steam listing');
+  for (const [name, href] of stores) {
+    const link = page.locator('#stores').getByRole('link', { name, exact: false });
+    assert.equal(await link.count(), 1, `${name}: one accessible store link`);
+    assert.equal(await link.getAttribute('href'), href, `${name}: verified product destination`);
+    assert.equal(await link.getAttribute('aria-disabled'), null, `${name}: enabled link`);
+    assert.equal(await link.getAttribute('target'), '_blank', `${name}: opens separately`);
+    assert.ok((await link.getAttribute('rel')).split(/\s+/).includes('noopener'), `${name}: isolates the opened page`);
+    await link.focus();
+    assert.ok(await link.evaluate(el => el === document.activeElement), `${name}: keyboard focusable`);
+  }
+  assert.ok(!hrefs.some(href => /play\.google\.com/.test(href)), 'Unverified Android store must not be a live link');
+  assert.equal(await page.locator('#stores [aria-disabled="true"]').count(), 1, 'Only Android remains explicitly disabled');
+  assert.match(await page.locator('#stores [aria-disabled="true"]').textContent(), /Android/);
   assert.equal(await page.locator('#stores [aria-disabled="true"] a[href], #stores a[aria-disabled="true"][href]').count(), 0, 'Disabled store cards cannot navigate');
   await page.keyboard.press('Tab');
-  assert.ok(await page.evaluate(() => document.activeElement instanceof HTMLAnchorElement || document.activeElement instanceof HTMLButtonElement), 'Keyboard can reach an interactive control');
+  assert.ok(await page.evaluate(() => document.activeElement.matches('a[href], button, summary')), 'Keyboard can reach an interactive control');
   for (const route of ['/about', '/privacy', '/terms', '/support']) {
     const response = await page.goto(origin + route, { waitUntil: 'networkidle' });
     assert.equal(response.status(), 200, `Route ${route} exists`);
