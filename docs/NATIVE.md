@@ -1,4 +1,29 @@
-# Shipping Tetrilaunch on Android & iOS
+# Rust distribution and release checklist
+
+Build from [native-bay](../prototypes/native-bay/README.md). Keep the project and both npm manifests and lockfiles on the same version. Run `node app/desktop/scripts/check-version.mjs` from the repository root with RELEASE_TAG set to the intended tag.
+
+| Target | Pull request rehearsal | Release |
+| --- | --- | --- |
+| Desktop | `desktop.yml` packages Windows NSIS, Intel and Apple Silicon DMGs and a Linux AppImage | Signed and notarized macOS builds, all installers attached to the GitHub Release. A separate manual Steam dispatch stages depots for playtest only. |
+| Android | `android.yml` builds and inspects an arm64 NativeActivity debug APK and release bundle | Existing com.tetrilaunch.app signing identity and Play internal track |
+| iOS | `ios.yml` builds an unsigned arm64 device app and launches the simulator build through its first frame | Existing com.tetrilaunch.game identity and TestFlight |
+| Game | `native.yml` checks formatting, Clippy, Rust tests, complete shifts and a software-rendered benchmark | No publishing |
+
+Use the Actions artifacts for review. A manual branch dispatch exercises the protected packaging environment where allowed. Mobile dispatches can still select Capacitor for comparison. Publish only via the approved release process. A version tag starts all three distribution workflows independently. A mobile manual dispatch needs both a version tag and the publish checkbox to upload. Production web deployment and Steam promotion stay separate.
+
+Mobile includes Tiers 1–3 and nine puzzles for free. Signed Rust builds use the existing RevenueCat public SDK keys (`VITE_REVENUECAT_ANDROID_KEY` and `VITE_REVENUECAT_IOS_KEY`). The current offering must contain the lifetime package granting `full_game`. Builds without keys stay in trial mode. Test a cancelled checkout, a purchase, a reinstall and **Restore purchases** under the same store account in Play internal and TestFlight. Verify the localized price and that the Tier 3 win survives the unlock. Entitlement does not restore a lost pilot save.
+
+**Before a public cutover**, test an update over a real installation with saved progress and purchases. Rust uses its own save format. A matching legacy Steam account can import progress on first launch. Standalone and phone web saves, cross-platform sign-in and online leaderboards still need migration work. Verify touch, audio, suspend/resume, safe areas, controller input and saves on hardware, and check the signed Steam overlay, achievements and Cloud paths in playtest. Do not promise those services or automatic migration based on a successful packaging run. Keep the existing web game, Capacitor and Electron sources for comparison.
+
+## TestFlight-only beta
+
+Use a reviewed Rust revision that passes the native checks. The reserved tag format is `vX.Y.Z-testflight.N`, where X.Y.Z matches all manifests and N is a positive integer. The app keeps the numeric marketing version. The existing iOS workflow run number supplies the Apple build number.
+
+All three push triggers exclude these tags. After pushing a new beta tag, manually dispatch `ios.yml` on that tag with `publish=true` to upload. Leave the Capacitor option off. The same `ios-build` environment and App Store profile apply. With publish off the dispatch exports a signed rehearsal. The desktop and Play workflows refuse these tags. Official release tags retain their existing automation.
+
+Check the upload in Actions and the build processing state in App Store Connect before retrying. This operation does not submit a version for App Store review. Rust pilots are separate from existing progress, and purchase restore is unavailable in this build.
+
+## Legacy Capacitor instructions
 
 The app has always been a Capacitor project on paper, but there was no working
 native path: no platform packages installed, no generated projects, no build

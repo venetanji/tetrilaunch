@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+def appRoot = rootProject.file('../../../app')
+def releaseName = new groovy.json.JsonSlurper().parse(new File(appRoot, 'package.json')).version
+def staged = rootProject.file('../target/android-stage')
+
+// The public Android SDK key is only passed to Gradle for protected builds.
+// An unconfigured local build stays in trial mode. Never embed Test Store or
+// server credentials, even in a debug APK.
+def storeKey = providers.environmentVariable('VITE_REVENUECAT_ANDROID_KEY').getOrElse('').trim()
+if (storeKey && !(storeKey ==~ /goog_[A-Za-z0-9_-]+/)) {
+    throw new GradleException('Expected the RevenueCat public Android SDK key.')
+}
+
+android {
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    namespace 'com.tetrilaunch.app'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'com.tetrilaunch.app'
+        buildConfigField 'String', 'REVENUECAT_KEY', '"' + storeKey + '"'
+        minSdk 24
+        targetSdk 36
+        versionCode 1
+        versionName = releaseName
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets {
+        main {
+            jniLibs.srcDir new File(staged, 'jniLibs')
+            assets.srcDir new File(staged, 'assets')
+            res.srcDir new File(appRoot, 'native/android/res')
+            res.srcDir new File(staged, 'res')
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.revenuecat.purchases:purchases:11.11.1'
+}
+
+// Keep the same keystore, version overrides and debug-symbol policy as the
+// existing Play app. Do not expose signing credentials to Cargo build scripts.
+apply from: new File(appRoot, 'native/android/signing.gradle')
+
+tasks.matching { it.name == 'preBuild' }.configureEach {
+    doFirst {
+        if (!new File(staged, 'jniLibs/arm64-v8a/libtetrilaunch_bay.so').isFile()) {
+            throw new GradleException('Run android/build-game.sh before packaging.')
+        }
+    }
+}
