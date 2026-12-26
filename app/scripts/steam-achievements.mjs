@@ -108,9 +108,6 @@ function roof(color, win) {
 
 function glyph(kind, color) {
   switch (kind) {
-    case "tier-unlocked": return path("M66 180V64h78v116M66 93h78M66 122h78M66 151h78M56 180h98", color, 8)
-      + path("M178 162V83M158 103l20-20 20 20", "#fff1cf", 10)
-      + rect(86, 73, 10, 10, color) + rect(114, 73, 10, 10, color);
     case "clean-run": return path("M62 63h132v54l-19 32-47 29-47-29-19-32z", color, 7, "none", 0.42)
       + path("M82 116l32 32 61-70", color, 16);
     case "all-clear": return path("M94 67H63v31M162 67h31v31M63 146v31h31M193 146v31h-31", color, 11)
@@ -118,9 +115,10 @@ function glyph(kind, color) {
       + rect(184, 55, 8, 8, "#fff1cf") + rect(62, 181, 8, 8, "#fff1cf");
     case "triple": return sweep(3, color);
     case "quad": return sweep(4, color);
-    case "contract": return path("M78 67h101v121H78zM106 67V52h45v15", color, 9)
-      + path("M99 115l19 19 43-43", "#fff1cf", 10)
-      + path("M103 162h51", color, 8);
+    // The T and I form Launch Pad, the first playable silhouette.
+    case "contract": return path("M47 194V145H87V105H127V65H170V105H210V194Z", color, 4, "none", 0.65)
+      + rect(56, 154, 146, 31, "#ffbf49")
+      + path("M95 113H135V73H162V113H202V140H95Z", color, 0, color);
     case "systems-half": return workshop(false, color);
     case "systems-all": return workshop(true, color);
     case "skydeck": return roof(color, false);
@@ -136,13 +134,25 @@ function glyph(kind, color) {
 }
 
 function art(item) {
-  const color = COLORS[item.icon];
-  const shape = glyph(item.icon, color);
+  const floors = ["#79ebce", "#f4cd7f", "#f69b75", "#ff8dcc", "#ffa13c",
+    "#8fe9ff", "#aff574", "#f0a0d6", "#b491ff", "#ffbd4c"];
+  const color = item.tier ? floors[item.tier - 1] : COLORS[item.icon];
+  const shape = item.tier
+    ? number(item.tier, 128, 61, 24, color)
+      + path("M60 101l-12 12M60 101l12 12M184 113l12-12 12 12", "#ffdfa3", 6, "none", item.tier === 10 ? 0 : 1)
+    : glyph(item.icon, color);
+  const stars = Array.from({ length: 24 }, (_, i) =>
+    rect(39 + (i * 71) % 173, 52 + (i * i * 311) % 127, 3, 3, color, 0.32)).join("");
+  const skyline = Array.from({ length: 22 }, (_, i) => {
+    const height = 5 + (i * 37 + 9) % 27;
+    const x = 37 + i * 8;
+    return rect(x, 196 - height, 8, height, "#0c0c24") + rect(x + 1, 199 - height, 3, 3, color, 0.42);
+  }).join("");
   let footer;
   if (item.tier) {
     let pips = "";
-    for (let i = 0; i < 10; i++) pips += rect(40 + i * 12, 211, 7, 8, i < item.tier ? color : "#30304c");
-    footer = pips + number(item.tier, 187, 195, 5, "#fff1cf");
+    for (let i = 0; i < 10; i++) pips += rect(51 + i * 16, 207, 11, 11, i < item.tier ? color : "#30304c");
+    footer = pips;
   } else footer = path("M95 213h24M137 213h24", color, 3, "none", 0.7) + rect(125, 210, 6, 6, color);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
     <defs>
@@ -150,9 +160,10 @@ function art(item) {
         <stop stop-color="#a08c90"/><stop offset=".15" stop-color="#50435a"/>
         <stop offset=".66" stop-color="#342e48"/><stop offset="1" stop-color="#1c192d"/>
       </linearGradient>
-      <radialGradient id="screen" cx="50%" cy="40%" r="70%">
-        <stop stop-color="#302339"/><stop offset="1" stop-color="#0b0b1a"/>
-      </radialGradient>
+      <linearGradient id="screen" x2="0" y2="1">
+        <stop stop-color="#100d26"/><stop offset=".42" stop-color="#231944"/>
+        <stop offset=".76" stop-color="#583054"/><stop offset=".83" stop-color="#101029"/>
+      </linearGradient>
       <pattern id="scan" width="8" height="8" patternUnits="userSpaceOnUse">
         <path d="M0 0H8" stroke="#917392" stroke-width="2" opacity=".18"/>
       </pattern>
@@ -169,11 +180,13 @@ function art(item) {
     ${path("M6 35V20L20 6H236L250 20V35", "#d8ad81", 3)}
     ${path("M47 23H209L232 46V210L209 233H47L24 210V46Z", "#0f0d1c", 9, "url(#screen)")}
     ${path("M47 23H209L232 46V210L209 233H47L24 210V46Z", "#92614c", 2, "url(#scan)")}
+    ${stars}${skyline}
     ${rect(72, 28, 112, 12, "url(#rail)")}
+    ${rect(18, 88, 5, 80, color)}${rect(233, 88, 5, 80, color)}
     <use href="#bolt" x="22" y="22"/><use href="#bolt" x="234" y="22"/>
     <use href="#bolt" x="22" y="234"/><use href="#bolt" x="234" y="234"/>
     <g stroke-linecap="square" stroke-linejoin="miter">
-      <g transform="translate(0 5)" opacity=".36">${shape}</g>
+      <g transform="translate(0 7)" opacity=".4">${shape}</g>
       ${shape}
     </g>${footer}
   </svg>`;

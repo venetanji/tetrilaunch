@@ -18,31 +18,53 @@ Upload the artwork for app 5270760 through Steamworks after review. The [asset g
 | Event cover | event-cover.png | 800 × 450 |
 | Event header | event-header.png | 1920 × 622 |
 | PC gameplay | screenshots/bay-01.jpg through bay-10.jpg | 1920 × 1080 each |
+| PC gameplay | screenshots/sunset.jpg, volatile.jpg and launch-pad.jpg | 1920 × 1080 each |
+| Trailer poster | trailer-poster.jpg | 1920 × 1080 |
 
-Place the library logo on the left to keep the flying television and cannon visible. The site shares the logo and shortcut at build time. The [achievement sheet](../achievements/contact-sheet.png) shows the two states for each of the 21 IDs. Use [icons.zip](../achievements/icons.zip) for those icons.
+Position the library logo at the left, leaving the television and cannon visible. Lead the screenshot gallery with **sunset**, **bay-05**, **launch-pad** and **bay-03**. The order introduces aiming, a musical set piece, a puzzle and the moving train. For the 21 achievements, review the [contact sheet](../achievements/contact-sheet.png) and use [icons.zip](../achievements/icons.zip) for the two states of each ID.
 
-The screenshots and [gameplay trailer](trailer.mp4) use the Rust build at b7b87db, shot in a Tier 1 run and Practice. The trailer is 27 seconds of gameplay and closing art, cut to Fire Inside at 140 BPM. The capture uses software rendering, so review motion on a real display before publishing. Video is H.264 at 1080p30 with stereo AAC at 48 kHz. The public site excludes the video and Steam upload files.
+### Trailer and captures
 
-From the repository root run `node tests/steam-art.mjs` and `node app/scripts/steam-achievements.mjs --check` after following the [pinned image setup](../achievements/README.md). Recheck screenshots against the approved build before making the page live.
+All 13 images in `screenshots/` show unmodified play in the Rust build at `17bba11`, recorded on a 1920 × 1080 virtual display. The ten numbered shots use Practice with seeds 100 through 109 respectively. The additional shots feature an equipped rig, volatile cargo and Launch Pad. Practice makes it possible to choose each location and rig without changing a career save.
+
+The [gameplay trailer](trailer.mp4) runs 37.7 seconds. It opens on a television launch and includes two row clears, all ten bays and the first puzzle. Gameplay runs at normal speed. The edit uses Fire Inside at 140 BPM with effects from the game. The closing card uses the main capsule. The [poster](trailer-poster.jpg) is a frame at 35.2 seconds. The [Steam trailer guide](https://partner.steamgames.com/doc/store/trailer) covers upload and preview. The video is H.264 at 1080p30 and 9.1 Mbps with stereo AAC at 48 kHz. Software rendering can repeat frames, so check the motion on a real display before publishing.
+
+### Rebuilding the artwork
+
+The master illustration in `source/dusk.png` is shared with the phone campaign. The title uses a geometric mint and amber alphabet. Both small Steam icons use the mobile launcher artwork from `store/appstore/icon-1024.png`. Keep the source illustration, video and store uploads outside the public marketing build. The site imports the transparent logo and shortcut separately.
+
+From the repository root, follow the [pinned image setup](../achievements/README.md), then run
+
+```sh
+node app/scripts/steam-capsules.mjs
+node tests/steam-art.mjs
+node app/scripts/steam-achievements.mjs --check
+```
+
+Rebuilding capsules leaves the gameplay captures and trailer intact. Review the screenshots against the approved build before making the store page live.
 
 ## Short description
 
-Fire a television from a cannon. Stack it next to a keyboard. Clear rows to pay for the next shot and make quota before the music stops. Ten scrapyards put a new spin on a familiar shape.
+Fire a TV from a cannon. Bank a keyboard off the wall. Clear rows of breakable junk and make quota before the last beat. Ten scrapyards move to their own songs, and 30 physics puzzles challenge you to land every piece.
 
 ## About this game
 
-### Mind the compactor
+### Aim for the gap
 
-Aim a cannon full of junk. Rotate the next piece, follow the dotted arc and squeeze it into a gap. The wrong bounce can leave half a television rattling around the yard. Rebar holds together. A hard landing can set off a volatile load.
+Rotate a sofa in the barrel. Trace the arc over the compactor and let it fly. A clean landing can finish a row. A bad bounce can leave half a sofa stuck against the wall. Rebar holds together under pressure. A hard impact can set off a volatile load.
 
-### Listen for the last beat
+### Make the last beat count
 
-Each bay has its own cargo, scenery and song. A train races across Freight Yard. The sky shifts over Launch Bay. Clearing a row puts cash back in your pocket. Every shot spends some of it. You can pass quota, take one more shot and end up short when the song finishes.
+Each shot costs cash. Clearing rows pays you back. You can hit quota halfway through a song and spend your way out of a win by the final beat. Meanwhile a train races through Freight Yard, the sun disappears over Launch Bay and three volcanoes erupt in five-four time at the Foundry.
 
-### Take the elevator
+### Build your rig
 
-Keep the yard moving through a full run, tackle a short contract or try a tricky shot in Practice. Bring salvage back to the Workshop and upgrade your rig before taking on the next tier.
+Clear ten bays to climb a tier. Spend salvage in the Workshop on permanent systems. Between bays, use scrap to refit for the next stretch. Choose which hazards to take on and decide when a demolition charge is worth more than a careful shot.
 
-Use a mouse or aim with the left stick. The landing guide shows where the next piece is headed as the cannon reloads.
+### Solve 30 shape puzzles
+
+Each tier opens three optional puzzles. You get a fixed sequence of pieces and an outline. With the press parked and the clock off, work out which way to turn each object and where to land it. Every piece has to settle inside the shape at the same time.
+
+Aim with a mouse or the left stick. Watch the landing guide lock into place as the cannon reloads.
 
 [Support](https://tetrilaunch.com/support) · [Privacy](https://tetrilaunch.com/privacy)
