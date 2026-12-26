@@ -865,3 +865,33 @@ fn sling_preview_meets_the_first_support_instead_of_the_floor() {
     scene.clip_to_stack();
     assert!((scene.guide.last().unwrap()[1] - 600.).abs() < 0.2);
 }
+
+#[test]
+fn congestion_fire_waits_for_landing_while_the_price_tracks_live_cargo() {
+    for (size, loaded) in [(2, false), (4, false), (5, false), (4, true)] {
+        let mut sim = bay(|l| {
+            l.piece_sequence = Some(vec![1]);
+            l.piece_size = size;
+            l.pile_tiers[0].cubes = 0;
+            l.pile_tiers[1].cubes = if loaded { 1 } else { 12 };
+        });
+        if loaded {
+            sim.spawn(vector![1260., 700.], Vector::zeros(), 1);
+        }
+        let before = if loaded { 0.5 } else { 0. };
+        sim.aim_cursor(1150., 675., 1.);
+        sim.fire().unwrap();
+        assert!(sim.scene().overloaded);
+        assert_eq!(sim.scene().pile_heat, before);
+        let mut landed = false;
+        for _ in 0..300 {
+            if sim.step().iter().any(|e| matches!(e, Event::Impact(..))) {
+                landed = true;
+                break;
+            }
+            assert_eq!(sim.scene().pile_heat, before);
+        }
+        assert!(landed);
+        assert_eq!(sim.scene().pile_heat, if loaded { 1. } else { 0.5 });
+    }
+}

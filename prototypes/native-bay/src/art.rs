@@ -409,7 +409,7 @@ impl Art {
                 self.furnace.draw(b, view.time);
             }
             b.compactor(scene, view.fx, view.beat);
-            if scene.overloaded && view.fx {
+            if scene.pile_heat > 0. && view.fx {
                 b.vent(scene.press_x, view.time);
             }
             let landing = b.guide(scene, view.time, view.fx);

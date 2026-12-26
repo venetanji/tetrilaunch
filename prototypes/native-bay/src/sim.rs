@@ -448,7 +448,32 @@ impl Sim {
         self.live.is_some() || self.scrap_count() + 4 <= LIMIT
     }
     fn load(&self) -> Load {
-        let count = self.scrap_count();
+        self.load_for(self.scrap_count())
+    }
+    fn pile_heat(&self, load: Load) -> f32 {
+        if load == Load::Normal {
+            return 0.;
+        }
+        // Follow the landing sound's first external contact. Several shots
+        // can overlap, and a blast can remove just part of a flying shape.
+        let airborne = self
+            .in_flight
+            .iter()
+            .flatten()
+            .chain(
+                self.live
+                    .iter()
+                    .flat_map(|l| l.special_flights.iter().flatten()),
+            )
+            .filter(|&&h| self.bodies.contains(h))
+            .count();
+        match self.load_for(self.scrap_count() - airborne) {
+            Load::Normal => 0.,
+            Load::Heavy => 0.5,
+            Load::Critical => 1.,
+        }
+    }
+    fn load_for(&self, count: usize) -> Load {
         if let Some(l) = &self.live {
             return match l
                 .level
@@ -916,6 +941,7 @@ impl Sim {
         );
         let mut seed = self.seed;
         let mut bag = self.bag;
+        let load = self.load();
         let mut scene = Scene {
             active: self.armed as u8,
             charges: self.charges,
@@ -949,9 +975,10 @@ impl Sim {
             pressing: self.pressing(),
             blocks,
             finish: self.finish,
-            overloaded: self.load() != Load::Normal,
-            severe: self.load() == Load::Critical,
-            row_pay: self.pay_for(self.load(), self.line_base()),
+            overloaded: load != Load::Normal,
+            severe: load == Load::Critical,
+            pile_heat: self.pile_heat(load),
+            row_pay: self.pay_for(load, self.line_base()),
             slots: self
                 .slots_at(self.bodies[self.press].translation().x + self.press_width() * 0.5),
             guide,

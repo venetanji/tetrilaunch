@@ -39,9 +39,8 @@ impl Furnace {
         }
         // Ramp up on congestion, but extinguish the warning immediately
         // when the penalty ends, even if the pile is still tall.
-        if scene.overloaded {
-            let pressure = if scene.severe { 1. } else { 0.5 };
-            self.heat += (pressure - self.heat) * ease;
+        if scene.pile_heat > 0. {
+            self.heat += (scene.pile_heat - self.heat) * ease;
         } else {
             self.heat = 0.;
         }
@@ -152,11 +151,17 @@ fn furnace_follows_supported_stacks_and_cools_after_a_clear() {
     scene.blocks[1].slow = true;
     scene.overloaded = true;
     f.update(&scene, 1.);
+    assert_eq!(
+        f.heat, 0.,
+        "a shot crossing the threshold is still airborne"
+    );
+    scene.pile_heat = 0.5;
+    f.update(&scene, 1.);
     assert!(f.height[13] > 119. && (f.heat - 0.5).abs() < 0.01);
     assert_eq!(f.height[1], 0.);
     let before = f.height;
     scene.blocks.clear();
-    scene.overloaded = false;
+    scene.pile_heat = 0.;
     f.update(&scene, 0.);
     assert_eq!(f.height, before);
     f.update(&scene, 0.1);
@@ -186,8 +191,7 @@ fn furnace_pressure_lifts_the_crest_and_adds_sparks_without_moving_the_pile() {
         });
     }
     for (stage, heat, sparks) in [(0, 0, 0), (1, 128, 4), (2, 255, 6), (0, 0, 0)] {
-        scene.overloaded = stage > 0;
-        scene.severe = stage == 2;
+        scene.pile_heat = stage as f32 * 0.5;
         let before = f.heat;
         f.update(&scene, 1. / 60.);
         if stage == 0 {

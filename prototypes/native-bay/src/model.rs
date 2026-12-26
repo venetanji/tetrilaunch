@@ -97,6 +97,8 @@ pub struct Scene {
     pub blocks: Vec<Block>,
     pub overloaded: bool,
     pub severe: bool,
+    // Visual warning only. Unlanded cargo still affects the economy.
+    pub pile_heat: f32,
     pub row_pay: i32,
     pub slots: usize,
     pub finish: u8,
