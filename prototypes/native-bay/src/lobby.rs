@@ -11,6 +11,7 @@ pub enum Layout {
     Front,
     Offer,
     Tower(Hub),
+    Puzzles(std::sync::Arc<[super::Bay]>),
     Workshop(Box<crate::progression::Workshop>),
     Refit {
         cards: Vec<progression::RefitCard>,
@@ -28,7 +29,7 @@ pub struct Hub {
     pub licence: u8,
     pub seals: [bool; 10],
     pub run_done: bool,
-    pub contracts: u8,
+    pub milestones: u8,
     pub cleared: bool,
     pub sky: bool,
     pub sandbox: bool,
@@ -116,7 +117,7 @@ impl Menu {
         matches!(&self.layout, Layout::Tower(h) if h.ride.is_some_and(Ride::audible))
     }
 
-    fn panel(&mut self, choice: Choice, bounds: [f32; 4]) {
+    pub(crate) fn panel(&mut self, choice: Choice, bounds: [f32; 4]) {
         self.items.push(Choice {
             bounds: Some(bounds),
             ..choice
@@ -136,7 +137,7 @@ impl Menu {
                 .iter()
                 .position(|c| c.action == format!("floor:{}", h.floor))
                 .unwrap_or(0);
-            if dx < 0. && (focus == 0 || self.items[focus].action == "mission:ticket:0") {
+            if dx < 0. && (focus == 0 || self.items[focus].action == "mission:contracts") {
                 return selected;
             }
             if self.items[focus].action.starts_with("floor:") {
@@ -210,6 +211,12 @@ impl Career {
                 if crate::MOBILE { 86. } else { 54. },
             ],
         );
+        if !self.store.full {
+            m.panel(
+                Choice::new("TRIAL   /   UNLOCK", "store:front"),
+                [1004., 430., 358., 70.],
+            );
+        }
         self.show(m);
     }
     pub(super) fn play(&mut self) {
@@ -244,7 +251,7 @@ impl Career {
         let floor = if self.profile.licence < 10 {
             0
         } else {
-            self.tier.clamp(1, self.profile.tier())
+            self.tier.clamp(1, self.open_tier())
         };
         self.hub(floor);
     }
@@ -263,28 +270,28 @@ impl Career {
 
     fn hub_ride(&mut self, floor: u8) -> (u8, Option<Ride>) {
         let p = &mut self.profile;
-        if !self.practice && p.licence >= 10 && floor != 12 {
+        if !self.practice
+            && p.licence >= 10
+            && floor != 12
+            && (self.store.full || p.tier() <= crate::store::TRIAL)
+        {
             let advanced = p.celebrated_mark.is_some_and(|m| m < p.mark);
             let roof = p.skydeck_open() && !p.skydeck_celebrated;
             if advanced || roof {
                 // Mark both seen before the first frame. Completing tier 10
-                // with seals outstanding changes the mark but opens no floor.
+                // celebrates the ladder even with seals still outstanding.
                 p.celebrated_mark = Some(p.mark);
                 p.skydeck_celebrated |= roof;
                 let to = if roof { 11 } else { p.tier() };
-                let trip = roof || p.mark < 10;
                 self.save();
-                if trip {
-                    return (
+                return (
+                    to,
+                    Some(Ride {
+                        start: Instant::now(),
                         to,
-                        Some(Ride {
-                            start: Instant::now(),
-                            to,
-                            dismissed: false,
-                        }),
-                    );
-                }
-                return (floor, None);
+                        dismissed: false,
+                    }),
+                );
             }
         }
         // Picking a flyable floor ends the visual ride but does not restart
@@ -303,10 +310,14 @@ impl Career {
         if floor > 11 && !(floor == 12 && self.tier_s) {
             return;
         }
+        if (4..=11).contains(&floor) && !self.store.full {
+            self.offer_game("home");
+            return;
+        }
         missions::leave(self);
         self.day = super::today();
         let p = &self.profile;
-        let top = p.tier();
+        let top = self.open_tier();
         let licensed = p.licence >= 10;
         let open = match floor {
             0 => true,
@@ -334,9 +345,9 @@ impl Career {
             licence: p.licence,
             seals: std::array::from_fn(|i| p.sealed_marks.contains(&(i as u8 + 1))),
             run_done: p.tier_run_done,
-            contracts: p.tier_contracts,
+            milestones: p.milestones,
             cleared: p.mark == 10,
-            sky: p.skydeck_open(),
+            sky: p.skydeck_open() && self.store.full,
             sandbox: self.tier_s,
             salvage: p.salvage,
         });
@@ -354,21 +365,23 @@ impl Career {
                 "Daily inspection".into(),
             ),
             12 => ("Tier S", "SET UP", "mission:sandbox", "Sandbox".into()),
-            n => {
-                let seconds = if self.song_run {
-                    crate::tempo::ticks(1).div_ceil(120)
+            n if self.saved_bay(n).is_some() => (
+                "Saved run",
+                "RESUME RUN",
+                "run:deep",
+                format!("Bay {} / 10", self.saved_bay(n).unwrap()),
+            ),
+            _ => (
+                "Deep Run",
+                "START RUN",
+                "run:deep",
+                if self.song_run {
+                    "10 bays    27 min"
                 } else {
-                    progression::base_level(n, 1).time_limit_sec
-                };
-                let duration = if self.song_run { "Bay 1" } else { "10 bays" };
-                let sub = format!(
-                    "{duration}   {}:{:02}   Best bay {}",
-                    seconds / 60,
-                    seconds % 60,
-                    p.best_bay
-                );
-                ("New Run", "START NEW RUN", "run:deep", sub)
-            }
+                    "10 bays"
+                }
+                .into(),
+            ),
         };
         m.subtitle = title.into();
         m.panel(
@@ -376,7 +389,9 @@ impl Career {
             [895., 211., 214., if crate::MOBILE { 76. } else { 54. }],
         );
         let ready = p.ready();
-        m.info = if ready {
+        m.info = if !self.store.full && (p.mark >= 3 || ready && top == 3) {
+            "UNLOCK FULL GAME".into()
+        } else if ready {
             if top == 10 {
                 "CLAIM TIER 10".into()
             } else {
@@ -393,9 +408,10 @@ impl Career {
         } else {
             format!("UNLOCK TIER {}", top + 1)
         };
-        if ready {
+        let offer = !self.store.full && p.mark >= 3;
+        if ready || offer {
             m.panel(
-                Choice::new("Claim tier", "run:claim"),
+                Choice::new("Claim tier", if offer { "store:lift" } else { "run:claim" }),
                 [630., 126., 420., 62.],
             );
         }
@@ -418,8 +434,7 @@ impl Career {
             ],
         );
         m.panel(
-            Choice::new("BUY UPGRADES", "run:workshop")
-                .disabled(!licensed && (p.licence < 4 || p.claimed_contracts.is_empty())),
+            Choice::new("BUY UPGRADES", "run:workshop").disabled(!licensed && p.licence < 4),
             [890., 590., 224., if crate::MOBILE { 70. } else { 51. }],
         );
         // Locked plates still take focus and explain a denied trip.
@@ -442,8 +457,12 @@ impl Career {
         if self.tier_s {
             m.panel(Choice::new("S", "floor:12"), [330., 72., 68., 38.]);
         }
-        if floor != 12 {
-            missions::hub_cards(self, &mut m, floor);
+        if (1..=10).contains(&floor) {
+            let count = missions::puzzle_count(p, floor);
+            m.panel(
+                Choice::new(format!("PUZZLES   {count} / 3"), "mission:contracts"),
+                [890., 501., 224., if crate::MOBILE { 72. } else { 54. }],
+            );
         }
         self.show(m);
         self.focus = if ready { 1 } else { 0 };

@@ -1,5 +1,4 @@
-// Standalone bays and their return routes. The active ticket survives a retry
-// (including midnight) and only the real contract board issues stamps.
+// Only permanent puzzles count toward the collection. Sandbox tickets stay separate.
 mod catalogue;
 mod contracts;
 mod patterns;
@@ -35,82 +34,83 @@ pub(crate) fn leave(c: &mut Career) {
     c.start_pending = false;
 }
 
-fn board(c: &mut Career, sky: bool) {
-    leave(c);
-    if sky && !c.profile.skydeck_open() {
+pub(crate) fn puzzle_count(p: &crate::progression::Profile, tier: u8) -> usize {
+    let start = 3 * (tier - 1);
+    (1..=3)
+        .filter(|i| {
+            p.claimed_contracts
+                .contains(&format!("puzzle-{:02}", start + i))
+        })
+        .count()
+}
+
+fn board(c: &mut Career, tier: u8) {
+    if c.profile.licence < 10 || !(1..=c.open_tier()).contains(&tier) {
         return c.home();
     }
-    let school = c.profile.licence < 10;
-    if c.profile.licence < 4 {
-        return training::school(c);
-    }
-    let tier = if sky {
-        11
-    } else {
-        c.tier.clamp(1, c.profile.tier())
-    };
-    let back = if sky {
-        "mission:skydeck"
-    } else if school {
-        "mission:school"
-    } else {
-        "home"
-    };
+    leave(c);
     let claims = &c.profile.claimed_contracts;
-    c.missions.board = if school {
-        vec![contracts::school_card()]
-    } else {
-        contracts::board(day(c), tier, claims)
-    };
-    let mut m = Menu::new(if school {
-        "School contract"
-    } else if sky {
-        "Skydeck contracts"
-    } else {
-        "Daily contracts"
-    })
-    .back(back)
-    .subtitle(format!(
-        "Tier {tier}    {}    {} salvage",
-        c.day, c.profile.salvage
+    c.missions.board = contracts::board(0, tier, claims);
+    let total: usize = (1..=10).map(|n| puzzle_count(&c.profile, n)).sum();
+    let mut m = Menu::new(format!(
+        "Puzzles   /   {}",
+        crate::progression::level_name(tier)
     ))
-    .info(if school {
-        "Clear this job to buy your first Workshop upgrade."
-    } else if sky {
-        "Build with five-cell cargo. These jobs are outside the tier ladder."
-    } else {
-        "Stamp all three tickets to reveal another page. Each job has a limited supply of cargo."
-    });
+    .back("home")
+    .subtitle(format!("Set {tier} of 10     {total} / 30 solved"))
+    .info("Clear a tier to open three more puzzles. Retries keep the same pieces.");
+    m.layout =
+        crate::campaign::Layout::Puzzles(c.missions.board.iter().map(|t| t.bay.clone()).collect());
+    let mut first = None;
     for (i, t) in c.missions.board.iter().enumerate() {
-        let kind = if t.bay.level.lesson_goal.is_some() {
-            "Timing"
-        } else if i == 2 {
-            "Pattern"
-        } else {
-            "Lines"
-        };
         let done = claims.contains(&t.id);
-        m.items.push(
+        if !done && first.is_none() {
+            first = Some(i)
+        }
+        let n = (usize::from(tier) - 1) * 3 + i + 1;
+        m.panel(
             Choice::new(
-                format!("{kind}   {}", t.bay.title),
+                format!("{n:02}   {}", t.bay.title),
                 format!("mission:ticket:{i}"),
             )
             .selected(done)
-            .detail(format!(
-                "{}{}",
-                if done { "Stamped. " } else { "" },
-                t.detail
-            )),
+            .detail(t.detail.clone()),
+            [640., 268. + i as f32 * 119., 1010., 110.],
         );
     }
-    if school && !claims.is_empty() {
-        m.items.push(Choice::new("Visit Workshop", "run:workshop"))
+    if c.open_tier() > 1 {
+        for (label, t, x) in [("< PREV", tier - 1, 771.), ("NEXT >", tier + 1, 1030.)] {
+            if !(1..=c.open_tier()).contains(&t) {
+                continue;
+            }
+            m.panel(
+                Choice::new(label, format!("mission:set:{t}"))
+                    .detail(crate::progression::level_name(t)),
+                [x, 618., 231., 75.],
+            );
+        }
     }
+    m.panel(Choice::new("BACK", "home"), [224., 618., 176., 75.]);
     c.show(m);
+    c.focus = first.unwrap_or(0);
+}
+
+pub(crate) fn brief(c: &Career) -> &str {
+    c.missions.ticket.as_ref().map_or("", |t| t.detail.as_str())
 }
 
 fn launch_ticket(c: &mut Career, t: Ticket) {
-    let bay = t.attempt(c.seed());
+    if t.tier > c.ceiling() {
+        return c.offer_game("home");
+    }
+    if t.bay.mode == "contract" && (t.tier > c.open_tier() || c.profile.licence < 10) {
+        return c.home();
+    }
+    let bay = if t.bay.mode == "contract" {
+        t.bay.clone()
+    } else {
+        t.attempt(c.seed())
+    };
     c.missions.ticket = Some(t);
     c.run = None;
     c.start(bay);
@@ -122,10 +122,12 @@ fn exit_action(c: &Career) -> String {
         Some("drill") => format!("mission:topic:{}", c.missions.drill_topic),
         Some("lesson" | "exam" | "school-contract") => "mission:school".into(),
         Some("sandbox-contract") => "mission:sandbox".into(),
-        Some("contract") if c.missions.ticket.as_ref().is_some_and(|t| t.tier == 11) => {
-            "mission:sky-contracts".into()
-        }
-        Some("contract") => "mission:contracts".into(),
+        Some("contract") => c
+            .missions
+            .ticket
+            .as_ref()
+            .map(|t| format!("mission:set:{}", t.tier))
+            .unwrap_or_else(|| "home".into()),
         _ => "home".into(),
     }
 }
@@ -146,38 +148,40 @@ pub fn finish(c: &mut Career, r: Report) {
     let Some(b) = c.bay.as_ref() else { return };
     let back = exit_action(c);
     let school = matches!(b.mode.as_str(), "lesson" | "exam");
+    let puzzle = b.mode == "contract";
     let mut info = b.objective.clone();
     let mut next = None;
     if r.won {
         match b.mode.as_str() {
-            "contract" | "school-contract" => {
+            "contract" => {
                 if let Some(t) = &c.missions.ticket {
-                    let paid = c.profile.record_contract(&t.id, t.tier);
-                    info = format!(
-                        "Contract stamped    +{paid} salvage    {} banked",
-                        c.profile.salvage
-                    );
-                    if b.mode == "contract" {
-                        let tier = t.tier;
-                        c.award("FIRST_CONTRACT");
-                        let claims = &c.profile.claimed_contracts;
-                        c.missions.board = contracts::board(day(c), tier, claims);
-                        if c.profile.ready() && tier != 11 {
-                            next = Some(Choice::new("Claim tier", "run:tiers"));
-                        } else if let Some((i, t)) = c
-                            .missions
-                            .board
-                            .iter()
-                            .enumerate()
-                            .find(|(_, t)| !claims.contains(&t.id))
-                        {
-                            next = Some(
-                                Choice::new("Next contract", format!("mission:ticket:{i}"))
-                                    .detail(format!("{}   {}", t.bay.title, t.detail)),
-                            );
-                        }
-                    } else if !c.profile.rig_started() {
-                        next = Some(Choice::new("Visit Workshop", "run:workshop"));
+                    let tier = t.tier;
+                    c.profile.record_puzzle(&t.id);
+                    c.award("FIRST_CONTRACT");
+                    let count = puzzle_count(&c.profile, tier);
+                    let total: usize = (1..=10).map(|n| puzzle_count(&c.profile, n)).sum();
+                    info = format!("Set {tier}    {count} / 3 solved     Collection {total} / 30");
+                    if let Some((i, t)) = c
+                        .missions
+                        .board
+                        .iter()
+                        .enumerate()
+                        .find(|(_, t)| !c.profile.claimed_contracts.contains(&t.id))
+                    {
+                        next = Some(
+                            Choice::new("Next puzzle", format!("mission:ticket:{i}"))
+                                .detail(format!("{}   {}", t.bay.title, t.detail)),
+                        );
+                    } else if total == 30 {
+                        info = "All 30 puzzles solved!".into();
+                    } else if let Some(n) = (1..c.open_tier())
+                        .map(|i| (tier - 1 + i) % c.open_tier() + 1)
+                        .find(|&n| puzzle_count(&c.profile, n) < 3)
+                    {
+                        next = Some(Choice::new(
+                            format!("Next set   {}", crate::progression::level_name(n)),
+                            format!("mission:set:{n}"),
+                        ));
                     }
                     c.save();
                 }
@@ -186,6 +190,9 @@ pub fn finish(c: &mut Career, r: Report) {
                 let i = c.missions.flight;
                 if c.profile.licence <= i as u8 {
                     c.profile.licence = (i + 1) as u8;
+                    if i == 3 && c.profile.school_grant() > 0 {
+                        info="15 salvage banked. Fit Reactor II in the Workshop to fly the next lesson.".into();
+                    }
                     if i == 9 {
                         c.tier = 1;
                     }
@@ -193,9 +200,6 @@ pub fn finish(c: &mut Career, r: Report) {
                 }
                 next = Some(match i {
                     9 => Choice::new("Enter the yard", "home"),
-                    3 if c.profile.licence < 10 && c.profile.claimed_contracts.is_empty() => {
-                        Choice::new("School contract", "mission:contracts")
-                    }
                     3 if c.profile.licence < 10 && !c.profile.rig_started() => {
                         Choice::new("Visit Workshop", "run:workshop")
                     }
@@ -212,6 +216,31 @@ pub fn finish(c: &mut Career, r: Report) {
         ))
         .info(info)
         .back(&back);
+    if puzzle {
+        m.title = if r.won {
+            "Puzzle solved"
+        } else {
+            "Out of pieces"
+        }
+        .into();
+        if !r.won {
+            m.info = c.missions.ticket.as_ref().map_or("", |t| t.hint).into();
+        }
+        m.subtitle = format!(
+            "{}   /   {}   /   {} shot{}",
+            c.bay.as_ref().unwrap().title,
+            c.bay.as_ref().unwrap().objective,
+            r.shots,
+            if r.shots == 1 { "" } else { "s" }
+        );
+        if r.won {
+            m.medal = Some(if m.info.starts_with("All 30") {
+                "ALL 30 SOLVED"
+            } else {
+                "PUZZLE SOLVED"
+            });
+        }
+    }
     if school && r.won {
         let flight = c.missions.flight as u8 + 1;
         m.flight = Some(flight);
@@ -241,7 +270,7 @@ pub fn finish(c: &mut Career, r: Report) {
             "run:workshop" => "Workshop",
             "mission:school" => "Flight School",
             "mission:sandbox" => "Tier S setup",
-            "mission:contracts" | "mission:sky-contracts" => "Contract board",
+            id if id.starts_with("mission:set:") => "Puzzle set",
             _ => "Field guide",
         },
         back,
@@ -259,8 +288,8 @@ pub fn action(c: &mut Career, action: &str) -> bool {
     };
     let (key, arg) = id.split_once(':').unwrap_or((id, ""));
     match key {
-        "contracts" => board(c, false),
-        "sky-contracts" => board(c, true),
+        "contracts" => board(c, c.tier),
+        "set" => board(c, arg.parse().unwrap_or(0)),
         "ticket" => {
             if let Some(t) = arg
                 .parse::<usize>()
@@ -280,35 +309,4 @@ pub fn action(c: &mut Career, action: &str) -> bool {
         _ => return training::action(c, key, arg) || setup::action(c, key, arg),
     }
     true
-}
-
-// Reuse the ticket itself for launching. Rendering or travelling through
-// floors must never deal a new Pattern attempt or advance the career seed.
-pub(crate) fn hub_cards(c: &mut Career, m: &mut Menu, floor: u8) {
-    let school = floor == 0;
-    let tier = floor.max(1);
-    let claims = &c.profile.claimed_contracts;
-    c.missions.board = if school {
-        vec![contracts::school_card()]
-    } else {
-        contracts::board(day(c), tier, claims)
-    };
-    for (i, t) in c.missions.board.iter().enumerate() {
-        let stamped = claims.contains(&t.id);
-        let mut preview = c.profile.clone();
-        let reward = preview.record_contract(&t.id, t.tier);
-        let mut card = Choice::new(&t.bay.title, format!("mission:ticket:{i}"))
-            .selected(stamped)
-            .disabled(school && c.profile.licence < 4)
-            .detail(t.bay.objective.clone());
-        card.bounds = Some([513. + 200. * i as f32, 402., 185., 225.]);
-        card.reward = reward;
-        if let Some(pattern) = &t.pattern {
-            card.detail = format!("{} rows / {} pcs", pattern.goal, pattern.queue.len());
-            card.preview = pattern.queue.iter().take(3).copied().collect();
-        } else if let Some(seq) = &t.bay.level.piece_sequence {
-            card.preview = seq.iter().take(3).copied().collect();
-        }
-        m.items.push(card);
-    }
 }

@@ -1,5 +1,5 @@
-// contracts.ts. Keep the board seed separate from the attempt seed, since a
-// retry may reorder a Pattern but must never change the stamped ticket.
+// Keep sandbox generation separate from the permanent puzzle board.
+// Only a sandbox Pattern reshuffles on retry.
 use super::patterns::{choose, shuffle, Pattern, VARIANTS};
 use crate::{
     campaign::{Bay, LessonGoal, Level},
@@ -8,7 +8,6 @@ use crate::{
     rules::Random,
 };
 
-const SCHOOL_SEED: u32 = 0x5c502;
 const NAMES: [&str; 8] = [
     "Backlog Clearance",
     "Overflow Dock",
@@ -33,6 +32,7 @@ pub struct Ticket {
     pub id: String,
     pub tier: u8,
     pub detail: String,
+    pub hint: &'static str,
     pub bay: Bay,
     pub(super) pattern: Option<Pattern>,
 }
@@ -47,21 +47,12 @@ impl Ticket {
     }
 }
 
-pub fn school_card() -> Ticket {
-    ticket(SCHOOL_SEED, 1, 0, None, false)
-}
+mod puzzles;
+pub use puzzles::board;
+#[cfg(test)]
+mod replays;
 
-pub fn board(day: u32, tier: u8, claims: &[String]) -> Vec<Ticket> {
-    // The native desktop build supports the original full-game board policy.
-    let mut first = 0;
-    while (first..first + 3).all(|i| claims.contains(&format!("{day}-{tier}-{i}"))) {
-        first += 3;
-    }
-    (first..first + 3)
-        .map(|i| ticket(day, tier, i, None, false))
-        .collect()
-}
-
+// The seeded Pattern, Timing and Lines generators remain available in Sandbox.
 pub fn ticket(
     day: u32,
     tier: u8,
@@ -72,7 +63,6 @@ pub fn ticket(
     let seed = day.wrapping_add(slot.wrapping_mul(7919));
     let mut rng = Random(seed);
     let name = NAMES[(day as usize + slot as usize * 3) % 8].to_string();
-    let school = day == SCHOOL_SEED && tier == 1 && slot == 0;
     let rack_day = (2..=10).contains(&tier) && day % 2 == 1;
     let mut level = Level {
         id: 1,
@@ -134,12 +124,13 @@ pub fn ticket(
         );
         (objective, detail)
     } else {
-        line_goal(&mut level, tier, slot, rack_day, school, &mut rng)
+        line_goal(&mut level, tier, slot, rack_day, &mut rng)
     };
     Ticket {
         id: format!("{day}-{tier}-{slot}"),
         tier,
         detail,
+        hint: "",
         pattern,
         bay: Bay {
             rig: [0; 10],
@@ -148,12 +139,7 @@ pub fn ticket(
             title: name,
             objective,
             track: 10 + (slot % 3) as usize,
-            mode: if school {
-                "school-contract"
-            } else {
-                "contract"
-            }
-            .into(),
+            mode: "sandbox-contract".into(),
         },
     }
 }
@@ -163,7 +149,6 @@ fn line_goal(
     tier: u8,
     slot: u32,
     rack_day: bool,
-    school: bool,
     rng: &mut Random,
 ) -> (String, String) {
     let goal = 3 + choose(rng, 3) as u32 + u32::from((tier / 2).min(4));
@@ -190,11 +175,7 @@ fn line_goal(
     let mut waste = 0.;
     let mut notes = vec![];
     let pool = MATERIALS.partition_point(|v| v.1 <= tier);
-    let max = if school {
-        0
-    } else {
-        (1 + usize::from(tier / 3)).min(3)
-    };
+    let max = (1 + usize::from(tier / 3)).min(3);
     if tier == 11 {
         level.piece_size = 5;
     }
@@ -242,9 +223,6 @@ fn line_goal(
     let shots =
         (f64::from(goal * 8) / (f64::from(level.piece_size) * efficiency) * slack).ceil() as u32;
     level.launch_budget = shots.max(3);
-    if school {
-        notes.push("no weather or hazards");
-    }
     if bulk {
         notes.insert(0, "pentominoes");
     }
@@ -271,18 +249,5 @@ mod tests {
         assert_eq!(rack.lesson_goal, Some(LessonGoal::TimedStreak { to: 3 }));
         assert_eq!(rack.launch_budget, 11);
         assert_eq!(rack.standing_wall, [5, 5, 0, 0, 0, 0, 5, 5]);
-        assert_eq!(school_card().id, "378114-1-0");
-        assert_eq!(school_card().bay.level.launch_budget, 12);
-    }
-
-    #[test]
-    fn three_stamps_turn_the_page_but_midnight_starts_at_slot_zero() {
-        let cards = board(20261225, 11, &[]);
-        let claims: Vec<_> = cards.iter().map(|card| card.id.clone()).collect();
-        assert_eq!(cards[2].bay.level.piece_size, 5);
-        assert_eq!(cards[2].bay.level.compactor_min_line_cells, 10);
-        assert_eq!(board(20261225, 11, &claims[..2])[0].id, claims[0]);
-        assert_eq!(board(20261225, 11, &claims)[0].id, "20261225-11-3");
-        assert_eq!(board(20261226, 11, &claims)[0].id, "20261226-11-0");
     }
 }

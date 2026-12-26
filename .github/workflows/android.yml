@@ -139,20 +139,22 @@ jobs:
         if: inputs.capacitor
         run: npm ci
 
-      # The RevenueCat public SDK keys are inlined by Vite at build time. A
-      # release built without them ships with the store silently disabled — and
-      # verify:store cannot catch that, because it only proves the SDK survived
-      # tree-shaking, not that a key was set. Fail here instead.
-      - name: Require store keys
-        if: inputs.capacitor
+      # Only this protected job may supply the public Play SDK key. PRs can
+      # still build and inspect a trial-only APK and unsigned release bundle.
+      - name: Require the Android store key
         env:
           VITE_REVENUECAT_ANDROID_KEY: ${{ secrets.VITE_REVENUECAT_ANDROID_KEY }}
-          VITE_GOOGLE_WEB_CLIENT_ID: ${{ secrets.VITE_GOOGLE_WEB_CLIENT_ID }}
         run: |
-          if [ -z "$VITE_REVENUECAT_ANDROID_KEY" ]; then
-            echo "::error::VITE_REVENUECAT_ANDROID_KEY is not set — a release built now would have no in-app purchases."
+          if [[ ! "$VITE_REVENUECAT_ANDROID_KEY" =~ ^goog_[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::A RevenueCat public Google Play SDK key is required."
             exit 1
           fi
+
+      - name: Require the legacy sign-in client
+        if: inputs.capacitor
+        env:
+          VITE_GOOGLE_WEB_CLIENT_ID: ${{ secrets.VITE_GOOGLE_WEB_CLIENT_ID }}
+        run: |
           # Android sign-in runs Credential Manager against the WEB client id
           # (docs/AUTH.md). Without it the account screen hides itself and a
           # web purchase can never be recovered on this build.
@@ -212,6 +214,7 @@ jobs:
       - name: Build signed bundle
         working-directory: ${{ env.ANDROID_PROJECT }}
         env:
+          VITE_REVENUECAT_ANDROID_KEY: ${{ secrets.VITE_REVENUECAT_ANDROID_KEY }}
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/upload-keystore.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -232,6 +235,8 @@ jobs:
 
       - name: Inspect the signed game bundle
         working-directory: ${{ env.ANDROID_PROJECT }}
+        env:
+          VITE_REVENUECAT_ANDROID_KEY: ${{ secrets.VITE_REVENUECAT_ANDROID_KEY }}
         run: |
           bundle=app/build/outputs/bundle/release/app-release.aab
           jarsigner -verify "$bundle" | grep -F 'jar verified.'

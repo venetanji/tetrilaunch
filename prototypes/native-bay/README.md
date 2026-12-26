@@ -2,18 +2,20 @@
 
 The native game runs entirely in Rust. Choose **Play** to open the tier elevator. On a new pilot, **Start Flight School** launches the first lesson and **Skip and Play** opens Tier 1. Return to school from **How to Play** or the **LS** floor. Switch pilots under **Settings**.
 
-On the elevator screen, press left from **Start New Run** to focus the selected floor. Move up or down and confirm to ride the lift. Each floor shows the run seal and three contract stamps. Select a contract card to play it or open **Workshop** to spend salvage.
+On the elevator screen, press left from **Start New Run** to focus the selected floor. Move up or down and confirm to ride the lift. Select **Puzzles** for that floor’s three optional challenges or open **Workshop** to spend salvage.
 
 Use `--fullscreen` or press **F11** for borderless fullscreen. Windows starts fullscreen by default. Use `--windowed` to start at 1280 × 720. The GPU draws directly at the physical window resolution, including 1920 × 1080 and 3840 × 2160. The 16∶9 playfield stays centered on other aspect ratios. Controls and physics share the same 1280 × 720 coordinate system at every size.
 
 ## Playing a career
 
 * In **Deep Run**, earn the quota in ten successive bays. Choose hazards between sales, visit the **Yard & Dry Dock** after bays 3, 6 and 9 when an upgrade is available, and face Final Inspection in bay 10. Stage refits or undo them for free. Undocking spends the quoted scrap and installs the order for the rest of the run. Up to $150 above quota carries forward. A win without a retry earns a seal.
-* The first hazard choice after Bay 1 offers **Rebar Contract** in Tier 1 and **Cryo Contract** in Tier 3. Pick the card to put that material on the belt starting in Bay 2. Both tiers still offer a non-material alternative.
-* The **daily Contract board** offers limited shots, timing jobs and finite inventories. Complete all three on a page to reveal the next. A retry keeps the ticket and can deal its inventory in a different order. The board changes at midnight UTC.
-* Claim a tier after clearing its run and stamping three contracts. When you claim, the lift climbs to the new floor with a fanfare. Confirm to skip the climb. In the **Workshop**, move between the rack, shed, shelf and options to compare costs. Confirm once to focus the purchase, then again to spend salvage. Back returns to browsing. A stowed system still uses build budget. The **Field guide** links to drills as they open.
+* The first hazard choice after Bay 1 offers **Rebar Cargo** in Tier 1 and **Cryo Cargo** in Tier 3. Pick the card to put that material on the belt starting in Bay 2. Both tiers still offer a non-material alternative.
+* Each unlocked tier opens **three permanent puzzles**. The cards show obstacles, the exact belt order and loaned tools. Retries keep the same wind and pieces. Missing the goal reveals a hint. Solves count toward a collection of 30 and never gate the lift.
+* The current tier pays 15 permanent salvage at bays 3, 6, 9 and 10. Flight School advances the first installment after lesson four for the Reactor. Earlier contract stamps count toward the same installments. Replaying a paid milestone gives no duplicate payout.
+* Claim the next tier after clearing the current run. When you claim, the lift climbs to the new floor with a fanfare. Confirm to skip the climb. In the **Workshop**, move between the rack, shed, shelf and options to compare costs. Confirm once to focus the purchase, then again to spend salvage. Back returns to browsing. A stowed system still uses build budget. The **Field guide** links to drills as they open.
 * **Skydeck** opens after completing the ladder and sealing all ten tiers. Its daily run has cumulative inspections and a single attempt. **Tier S** allows custom setups and keeps separate scores.
-* Three native pilot slots share controls and audio settings. Career progress, achievements and local records live in `$XDG_DATA_HOME/tetrilaunch-native/career.json` or `~/.local/share/tetrilaunch-native/career.json`. On Windows the default is `%LOCALAPPDATA%\tetrilaunch-native\career.json`. This build leaves desktop and cloud saves alone. It saves career outcomes and settings between sessions. Closing a live bay discards the attempt.
+* Three native pilot slots share controls and audio settings. Career progress, achievements and local records live in `$XDG_DATA_HOME/tetrilaunch-native/career.json` or `~/.local/share/tetrilaunch-native/career.json`. On Windows the default is `%LOCALAPPDATA%\tetrilaunch-native\career.json`. A ladder checkpoint preserves the draft or refit after each cleared bay. Resuming an interrupted live bay from Bay 2 onward counts as a retry, so it costs the seal. Skydeck stays single attempt.
+* On phones the free trial includes Tiers 1–3 and their nine puzzles. The full game purchase or restore removes the trial cap. Continue clearing tiers to open the remaining sets. Desktop includes all tiers through normal progression.
 
 ## Controls
 
@@ -58,7 +60,7 @@ The ten bays use their own tracks and locations. The loading thread measures the
 | 9 · Gravity Well | Neon Pixel Pulse | The gravity well tears panels off a satellite before swallowing it |
 | 10 · Compactor Core | Neon Static | Cooling tubes pulse as a molten core rises, cools and bursts apart |
 
-The three contract slots use Chill Beginning, 2 Chill and Threes. The menu uses Pixel Dreams. They reuse the scenery of bays 2–4 and 1 respectively.
+Each puzzle set pairs one of the ten campaign songs with a separate reactive scene in `assets/puzzles`. Sandbox tickets retain Chill Beginning, 2 Chill and Threes. The menu uses Pixel Dreams.
 
 Each bay has a set of seven breakable objects. Launch Bay keeps its CRT television, keyboard, hammer, chaise, crawler, duct and engine. Watch the square change from a bathysphere at the dock to a locomotive in the freight yard. Later bays give it a robot face, firebox, frozen specimen, turbine, space helmet, gravity lens and shredder jaws. The belt, cannon, landing guide and broken pieces share the same artwork.
 
@@ -78,7 +80,7 @@ Each bay uses the full track. The target keeps the old required net funds per se
 
 The combo ladder shows the next row's payout multiplier. Congestion caps that multiplier and raises the flames behind the pile. The scrap display shows your run balance and the amount added in this bay. Gold offcuts pay for refits. The cyan nut represents permanent Workshop salvage.
 
-Every extra row after first reaching quota contributes 100 points and the usual 2 scrap for the next refit, or 1 scrap on the Skydeck. The receipt shows how much those rows contributed to the totals. Crossing the target again gives no extra reward. Flight School, drills and Contracts keep their own rules.
+Every extra row after first reaching quota contributes 100 points and the usual 2 scrap for the next refit, or 1 scrap on the Skydeck. The receipt shows how much those rows contributed to the totals. Crossing the target again gives no extra reward. Flight School, drills and puzzles keep their own rules.
 
 ## Practice and verification
 
@@ -89,9 +91,10 @@ The [parity plan](PLAN.md) lists the reference revisions, test coverage and limi
 ```sh
 cargo test --locked --release physical_flight_school -- --ignored --nocapture
 cargo test --locked --release physical_deep_run -- --ignored --nocapture
+cargo test --locked --release physical_puzzle_board -- --ignored --nocapture
 ```
 
-The first starts from an empty profile and earns the Workshop purchase and licence. The second starts with direct entry and solves the ten-bay shift using the visible pile, timed shots, refits and drafts. Neither replay grants money, substitutes a victory report or edits the physical pile. The older `first_shift_playthrough` and `balance_sweep` tests exercise the comparison build.
+The first starts from an empty profile and earns the Workshop purchase and licence. The second starts with direct entry and solves the ten-bay shift using the visible pile, timed shots, refits and drafts. The third plays all 30 puzzles through the simulator. No replay grants money, substitutes a victory report or edits the physical pile. The older `first_shift_playthrough` and `balance_sweep` tests exercise the comparison build.
 
 ## Run a package
 
@@ -122,7 +125,7 @@ The Windows depot is `target/ally/steam/win-unpacked/` with `Tetrilaunch.exe`, `
 
 Launch the Steam edition through App 5270760. Its [Steamworks client](https://docs.rs/steamworks/0.13.1/steamworks/struct.Client.html) starts before graphics. It shows the current location in Rich Presence, pumps callbacks and pauses play during the overlay. Bind Steam Input as a standard gamepad. The 21 approved API names come from the existing [catalog](../../store/steam/achievements/catalog.json). Unlocks come from saved native proofs. Pending stores retry after failure. Account changes stop saves and achievement submission. The disposable practice, reference, benchmark and no-save modes bypass session initialization.
 
-For native Auto-Cloud use the [existing root and OS overrides](../../docs/STEAM-AUTO-CLOUD.md) with a **separate exact filename rule** for `career.json` under `Tetrilaunch/saves/{64BitSteamID}`. Keep the Electron `progress.json` rule. The two formats are independent. Only the account-owned career goes into that new rule. Controls, effects and sound settings remain in `device.json`. Leave temporary files and locks out. A missing career after initialization or an invalid account stops loading. No standalone or legacy saves migrate automatically. This setup still needs the partner configuration, real achievement definitions, a two-device sync check and an overlay test in the Steam client.
+For native Auto-Cloud use the [existing root and OS overrides](../../docs/STEAM-AUTO-CLOUD.md) with a **separate exact filename rule** for `career.json` under `Tetrilaunch/saves/{64BitSteamID}`. Keep the Electron `progress.json` rule. The two formats are independent. Only the account-owned career goes into that new rule. Controls, effects and sound settings remain in `device.json`. Leave temporary files and locks out. A missing career after initialization or an invalid account stops loading. On first use, a matching Steam account can import the original progress.json into a new career once. The importer preserves the original file. Standalone and mobile web saves still need a separate migration path. This setup still needs the partner configuration, real achievement definitions, a two-device sync check and an overlay test in the Steam client.
 
 ## Build from this checkout
 

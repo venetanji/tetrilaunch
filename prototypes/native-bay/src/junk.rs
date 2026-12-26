@@ -243,10 +243,70 @@ fn item_origin(item: u8) -> [u32; 2] {
     [u32::from(item) * TEXELS, CARGO_HEIGHT]
 }
 
+// Stream one scene at a time. A ten-panel resident sheet would consume
+// 35 MiB on every phone, including players who never open a puzzle.
+pub(super) struct PuzzleArt {
+    texture: wgpu::Texture,
+    current: u8,
+}
+impl PuzzleArt {
+    pub(super) fn new(device: &wgpu::Device) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Puzzle stage"),
+            size: wgpu::Extent3d {
+                width: 1280,
+                height: 720,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        Self {
+            texture,
+            current: 0,
+        }
+    }
+    pub(super) fn load(&mut self, queue: &wgpu::Queue, number: u8) {
+        if number == self.current || !(1..=10).contains(&number) {
+            return;
+        }
+        let stages: [&[u8]; 10] = [
+            include_bytes!("../assets/puzzles/1.png"),
+            include_bytes!("../assets/puzzles/2.png"),
+            include_bytes!("../assets/puzzles/3.png"),
+            include_bytes!("../assets/puzzles/4.png"),
+            include_bytes!("../assets/puzzles/5.png"),
+            include_bytes!("../assets/puzzles/6.png"),
+            include_bytes!("../assets/puzzles/7.png"),
+            include_bytes!("../assets/puzzles/8.png"),
+            include_bytes!("../assets/puzzles/9.png"),
+            include_bytes!("../assets/puzzles/10.png"),
+        ];
+        let mut data = vec![0; 1280 * 720 * 4];
+        read_sheet(stages[usize::from(number - 1)], 1280, 720, &mut data);
+        queue.write_texture(
+            self.texture.as_image_copy(),
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(1280 * 4),
+                rows_per_image: Some(720),
+            },
+            self.texture.size(),
+        );
+        self.current = number;
+    }
+}
+
 pub(super) fn atlas(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     pipeline: &wgpu::RenderPipeline,
+    puzzle: &PuzzleArt,
 ) -> wgpu::BindGroup {
     // Both sheets share one render pass and the sprite batch. The shader
     // handles the sRGB conversion, as it does for procedural shapes.
@@ -287,10 +347,15 @@ pub(super) fn atlas(
         mag_filter: wgpu::FilterMode::Linear,
         ..Default::default()
     });
+    let backdrop = puzzle.texture.create_view(&Default::default());
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("Scrapyard"),
         layout: &pipeline.get_bind_group_layout(0),
         entries: &[
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&backdrop),
+            },
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: wgpu::BindingResource::TextureView(&background),

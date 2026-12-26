@@ -18,6 +18,7 @@ mod session;
 mod sim;
 #[cfg(feature = "steam")]
 mod steam;
+mod store;
 mod tempo;
 
 use model::*;
@@ -83,6 +84,37 @@ fn content_field([left, top, w, h]: [u32; 4], rail: bool) -> [f32; 4] {
     [x + left as f32, y + top as f32, width, height]
 }
 
+// Reflect the layout inside the safe area, preserving board coordinates
+// and the original sling direction when a finger crosses onto the rail.
+fn game_field(content: [u32; 4], rail: bool, left: bool) -> [f32; 4] {
+    let mut board = content_field(content, rail);
+    if rail && left {
+        board[0] = content[0] as f32
+            + (content[2] as f32 - board[2] - (board[0] - content[0] as f32)).max(0.);
+    }
+    board
+}
+
+#[test]
+fn left_rail_respects_asymmetric_safe_insets_and_preserves_drag_distance() {
+    for usable in [
+        [177, 0, 2379, 1116],
+        [0, 0, 2379, 1116],
+        [48, 30, 1223, 708],
+    ] {
+        let board @ [x, y, w, _] = game_field(usable, true, true);
+        let scale = w / 1280.;
+        assert!(x - RAIL * scale >= usable[0] as f32 - 0.001);
+        assert!(x + w <= (usable[0] + usable[2]) as f32 + 0.001);
+        let at = field_point(board, x - 0.5 * RAIL * scale, y + 356. * scale);
+        assert!((at[0] + RAIL / 2.).abs() < 0.001);
+        assert_eq!(art::touch_command(at[0] + 1280. + RAIL, at[1]), Some(1));
+        assert_eq!(
+            game_field(usable, false, true),
+            content_field(usable, false)
+        );
+    }
+}
 #[test]
 fn iphone_cutout_and_home_indicator_stay_clear_in_both_orientations() {
     for (left, right) in [(177, 177), (0, 177), (177, 0)] {

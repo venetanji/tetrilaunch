@@ -22,12 +22,12 @@ pub const HAZARDS: [&str; 11] = [
     "Shift Cut",
     "Crosswind",
     "Sweeper Detail",
-    "Cryo Contract",
-    "Rebar Contract",
-    "Slag Contract",
-    "Volatile Contract",
-    "Tar Contract",
-    "Magnetic Contract",
+    "Cryo Cargo",
+    "Rebar Cargo",
+    "Slag Cargo",
+    "Volatile Cargo",
+    "Tar Cargo",
+    "Magnetic Cargo",
 ];
 pub const FINALS: [&str; 20] = [
     "Rush Order",
@@ -75,7 +75,7 @@ pub const FINAL_DETAIL: [&str; 20] = [
 ];
 pub const HAZARD_DETAIL: [&str; 11] = [
     "Add $300 to every quota.",
-    "Raise the launch cost for every remaining bay. Later levies cost more.",
+    "Raise the launch cost for every remaining bay.",
     "Cut the clock in every remaining bay, down to 45 seconds.",
     "Raise the wind cap and gust strength.",
     "Speed up the press 8% and lose one open column.",
@@ -217,13 +217,21 @@ fn price(mark: u8, notches: u8, mut next: i32) -> i32 {
     }
     sum
 }
-fn ratchets(l: &mut Level, h: [u8; 11]) {
+fn ratchets(l: &mut Level, h: [u8; 11], song: bool) {
     l.target_score += 300 * i32::from(h[0]);
-    l.launch_cost += price(l.mark, h[1], 1);
-    l.time_limit_sec = l
-        .time_limit_sec
-        .saturating_sub(price(l.mark, h[2], 2) as u32)
-        .max(45);
+    // In song mode a late charge lasts the whole track. Preserve the original
+    // Tier 1 ramp through its first three levies and four cuts. Then ease off:
+    // Reactor I buys eight launches even under the maximum levy, and the
+    // shortest 144s shift loses at most one sixth of its earning window.
+    let (levy, cut) = if song {
+        let levy = price(1, h[1].min(3), 1) + i32::from(h[1].saturating_sub(3));
+        let cut = price(1, h[2].min(4), 2) + i32::from(h[2].saturating_sub(4));
+        (levy.min(REACTOR_FUNDS / 8), cut.min(24))
+    } else {
+        (price(l.mark, h[1], 1), price(l.mark, h[2], 2))
+    };
+    l.launch_cost += levy;
+    l.time_limit_sec = l.time_limit_sec.saturating_sub(cut as u32).max(45);
     l.wind_max += 0.03 * f32::from(h[3]);
     l.wind_gust = l.wind_max * GUST;
     l.compactor_speed *= 1. + 0.08 * f32::from(h[4]);
@@ -357,7 +365,7 @@ pub fn level_for_run(run: &Run) -> Level {
     // Extra reactor funds and carry remain a head start for the player.
     let stock_funds = l.starting_funds + REACTOR_FUNDS;
     apply_upgrades(&mut l, run.tiers);
-    ratchets(&mut l, run.hazards);
+    ratchets(&mut l, run.hazards, run.song_run);
     if run.bay == 10 {
         if let Some(id) = run.inspection {
             apply_clauses(&mut l, &[id]);
@@ -368,6 +376,25 @@ pub fn level_for_run(run: &Run) -> Level {
         apply_clauses(&mut l, &ids[..count]);
     }
     if run.song_run {
+        // Both capstone hands remove ordinary shipments. Packing whole
+        // shapes takes more shots per sale, so each row earns a premium.
+        if run.bay == 10 && matches!(run.inspection, Some(18 | 19)) {
+            l.score_per_line = l.score_per_line * 5 / 2;
+            if run.inspection == Some(18) {
+                // Reserve three quarters for rebar, cryo and magnetic loads.
+                // The rest retains all six materials in their draft ratios.
+                // Test sweeps with a larger demolition multiplier won without
+                // a single row. Pay most for taking out slag with volatiles.
+                for i in BELT {
+                    l.material_mix[i] *= 0.25;
+                }
+                for i in [1, 3, 6] {
+                    l.material_mix[i] += 0.25;
+                }
+                l.salvage_per_cube *= 3;
+                l.slag_bounty *= 7;
+            }
+        }
         // Preserve the net earning rate after Shift Cuts and Final Inspection.
         // Only the displayed seconds round up. The quota uses the exact ticks.
         let ticks = crate::tempo::ticks(l.id);

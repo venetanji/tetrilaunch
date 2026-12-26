@@ -38,7 +38,10 @@ fn recommended(p: &Profile) -> Option<usize> {
 }
 
 pub(super) fn result_link(c: &Career) -> Choice {
-    if c.profile.ready() {
+    if c.profile.ready() && !c.store.full && c.profile.tier() >= crate::store::TRIAL {
+        Choice::new("Unlock full game", "run:claim")
+            .detail("Keep your progress and continue to Tier 4.")
+    } else if c.profile.ready() {
         let label = if c.profile.tier() == 10 {
             "Claim Tier 10 completion".into()
         } else {
@@ -384,19 +387,29 @@ fn shortfall(c: &mut Career, id: usize) {
     let Some(price) = plate.price.filter(|&n| n > p.salvage) else {
         return;
     };
-    let mut m=Menu::new("Salvage needed").back(format!("run:return:{id}"))
-        .subtitle(format!("{}    {} / {price} salvage",choice.label,p.salvage))
-        .info(format!("Earn {} more salvage. A new Contract stamp or your first Deep Run win on Tier {} pays {MILESTONE}.",price-p.salvage,p.tier()))
-        .item(Choice::new("Back to Workshop",format!("run:return:{id}")));
-    if p.licence < 10 || p.tier_contracts < 3 {
-        m.items
-            .push(Choice::new("Earn in Contracts", "mission:contracts"));
-    }
+    let mut m = Menu::new("Salvage needed")
+        .back(format!("run:return:{id}"))
+        .subtitle(format!(
+            "{}    {} / {price} salvage",
+            choice.label, p.salvage
+        ))
+        .info(format!(
+            "Earn {} more salvage. Bays 3, 6, 9 and 10 pay {MILESTONE} each on Tier {}.",
+            price - p.salvage,
+            p.tier()
+        ))
+        .item(Choice::new("Back to Workshop", format!("run:return:{id}")));
     if p.licence >= 10 && !p.tier_run_done && c.tier == p.tier() {
-        m.items.push(Choice::new("Start Deep Run", "run:deep"));
-    }
-    if m.items.len() == 1 {
-        m.info=format!("Earn {} more salvage. Return to your current tier in the elevator to check the remaining milestones.",price-p.salvage);
+        m.items.push(Choice::new(
+            if c.saved_bay(c.tier).is_some() {
+                "Resume run"
+            } else {
+                "Start Deep Run"
+            },
+            "run:deep",
+        ));
+    } else if p.ready() {
+        m.items.push(result_link(c));
     }
     c.show(m);
 }
@@ -450,7 +463,7 @@ pub(super) fn action(c: &mut Career, verb: &str, i: usize) -> bool {
                 c.home()
             }
         }
-        "tier" if c.profile.licence >= 10 && (1..=usize::from(c.profile.tier())).contains(&i) => {
+        "tier" if c.profile.licence >= 10 && (1..=usize::from(c.open_tier())).contains(&i) => {
             c.tier = i as u8;
             c.save();
             c.home();

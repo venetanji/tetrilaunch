@@ -1,8 +1,10 @@
-// Keep native progress separate from the original desktop/Steam save. A
-// process lock and atomic rename prevent simultaneous or interrupted writes.
+// Keep the original desktop/Steam save read-only. A process lock and
+// atomic rename protect the native career across launches.
+#[cfg(any(test, feature = "steam"))]
+mod legacy;
 use crate::{
     campaign::{today, Career, Record, Settings},
-    progression::Profile,
+    progression::{Checkpoint, Profile},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -15,9 +17,20 @@ use std::{
 #[serde(default)]
 struct Pilot {
     profile: Profile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checkpoint: Option<Checkpoint>,
     awards: Vec<String>,
     records: Vec<Record>,
     tier_s: bool,
+}
+impl Pilot {
+    fn valid(&self) -> bool {
+        self.profile.valid()
+            && self
+                .checkpoint
+                .as_ref()
+                .is_none_or(|s| s.valid(&self.profile))
+    }
 }
 #[derive(Serialize, Deserialize)]
 struct Store {
@@ -44,6 +57,7 @@ pub struct Storage {
     path: Option<PathBuf>,
     _lock: Option<File>,
     store: Store,
+    importing: bool,
 }
 // Use paths local to a Windows user even when launched from a shell that
 // happens to provide HOME. Keep Unix and existing XDG overrides intact.
@@ -110,6 +124,7 @@ impl Storage {
             path: None,
             _lock: None,
             store: Store::default(),
+            importing: false,
         };
         if let Some(dir) = dir {
             fs::create_dir_all(&dir)?;
@@ -134,7 +149,7 @@ impl Storage {
                     }
                     if s.store.version != 1
                         || s.store.active >= 3
-                        || s.store.pilots.iter().any(|p| !p.profile.valid())
+                        || s.store.pilots.iter().any(|p| !p.valid())
                     {
                         return Err(io::Error::other(
                             "Unrecognized native save. Original retained.",
@@ -146,6 +161,13 @@ impl Storage {
                         return Err(io::Error::other(
                             "Missing Steam career. Check Cloud sync before restarting.",
                         ));
+                    }
+                    #[cfg(any(test, feature = "steam"))]
+                    if let Some(id) = owner.as_deref() {
+                        if let Some(pilot) = legacy::read(&dir, id)? {
+                            s.store.pilots[0] = pilot;
+                            s.importing = true;
+                        }
                     }
                     s.store.owner = owner;
                 }
@@ -175,7 +197,19 @@ impl Storage {
         c.day = today();
         c.practice = practice;
         c.profile = p.profile;
-        c.tier = c.profile.tier();
+        c.profile.school_grant();
+        // Old Tier 10 repeat runs already paid for the finish, but waited
+        // for the last stamps. Credit the unpaid portion once on import.
+        if c.profile.mark == 10 && c.profile.tier_run_done {
+            c.profile.milestone(10, 9);
+            c.profile.tier_run_done = false;
+            c.profile.milestones = 0;
+        }
+        c.checkpoint = p.checkpoint;
+        c.tier = c
+            .checkpoint
+            .as_ref()
+            .map_or_else(|| c.profile.tier(), Checkpoint::tier);
         c.awards = p.awards;
         c.records = p.records;
         c.tier_s = p.tier_s;
@@ -191,13 +225,14 @@ impl Storage {
         }
         self.store.pilots[c.slot] = Pilot {
             profile: c.profile.clone(),
+            checkpoint: c.checkpoint.clone(),
             awards: c.awards.clone(),
             records: c.records.clone(),
             tier_s: c.tier_s,
         };
         self.store.settings = c.settings.clone();
         self.store.active = c.switch.unwrap_or(c.slot);
-        if !c.profile.valid() {
+        if !self.store.pilots[c.slot].valid() {
             return Err(io::Error::other("Invalid pilot data"));
         }
         if let Some(path) = &self.path {
@@ -209,13 +244,15 @@ impl Storage {
                 if data.len() > 1024 * 1024 {
                     return Err(io::Error::other("Steam career exceeds 1 MiB"));
                 }
-                atomic_save(path, &data)?;
+                atomic_save(path, &data, self.importing)?;
+                self.importing = false;
                 atomic_save(
                     &path.with_file_name("device.json"),
                     &serde_json::to_vec(&self.store.settings)?,
+                    false,
                 )?;
             } else {
-                atomic_save(path, &serde_json::to_vec(&self.store)?)?;
+                atomic_save(path, &serde_json::to_vec(&self.store)?, false)?;
             }
         }
         c.dirty = false;
@@ -223,20 +260,49 @@ impl Storage {
             // The active controller belongs to the session, outside pilot data.
             let pad_style = c.pad_style;
             let song_run = c.song_run;
+            let store = std::mem::take(&mut c.store);
             *c = self.enter(c.seed_word, c.practice);
+            c.store = store;
+            c.front();
             c.pad_style = pad_style;
             c.song_run = song_run;
         }
         Ok(())
     }
 }
-fn atomic_save(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    let mut f = File::create(&tmp)?;
+fn atomic_save(path: &std::path::Path, bytes: &[u8], create_only: bool) -> io::Result<()> {
+    // Keep import staging separate. If interrupted after linking, a later
+    // ordinary save must never truncate an inode shared with career.json.
+    let tmp = if create_only {
+        path.with_extension("import.tmp")
+    } else {
+        path.with_extension("tmp")
+    };
+    if create_only {
+        // The career lock excludes a concurrent import. Remove only an
+        // incomplete staging link from a previous interrupted attempt.
+        if let Err(e) = fs::remove_file(&tmp) {
+            if e.kind() != io::ErrorKind::NotFound {
+                return Err(e);
+            }
+        }
+    }
+    let mut f = if create_only {
+        File::create_new(&tmp)?
+    } else {
+        File::create(&tmp)?
+    };
     f.write_all(bytes)?;
     f.sync_all()?;
     drop(f);
-    fs::rename(tmp, path)?;
+    if create_only {
+        // A cloud download between load and first flush wins.
+        let linked = fs::hard_link(&tmp, path);
+        let _ = fs::remove_file(tmp);
+        linked?;
+    } else {
+        fs::rename(tmp, path)?;
+    }
     #[cfg(unix)]
     File::open(path.parent().unwrap())?.sync_all()?;
     Ok(())
@@ -343,4 +409,66 @@ fn switching_pilots_preserves_current_controller_labels() {
     c.switch = Some(0);
     storage.flush(&mut c).unwrap();
     assert!(c.pad_style.is_none());
+}
+
+#[test]
+fn checkpoint_survives_disk_relaunch_and_pilot_changes() {
+    use crate::campaign::Report;
+    let root = std::env::temp_dir().join(format!("bay-checkpoint-{}", std::process::id()));
+    let load = || Storage::load(Some(root.clone())).unwrap();
+    let mut storage = load();
+    let mut c = storage.enter(140, false);
+    c.song_run = true;
+    c.action("skip");
+    c.action("run:deep");
+    c.finish(Report {
+        won: true,
+        funds: 1900,
+        lines: 20,
+        scrap: 40,
+        ..Report::default()
+    });
+    let next = c.run.unwrap();
+    c.action("home");
+    c.switch = Some(1);
+    storage.flush(&mut c).unwrap();
+    c.action("skip");
+    c.action("run:deep");
+    assert_eq!(c.run.unwrap().bay, 1);
+    c.switch = Some(0);
+    storage.flush(&mut c).unwrap();
+    drop(storage);
+    let mut storage = load();
+    let mut c = storage.enter(11, false);
+    c.action("play");
+    assert_eq!(c.menu.as_ref().unwrap().items[0].label, "RESUME RUN");
+    c.action("run:deep");
+    c.action("run:recover");
+    let restored = c.run;
+    drop(storage);
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(restored, Some(next));
+    assert!(c.menu.as_ref().unwrap().is_draft());
+}
+
+#[test]
+fn legacy_students_and_repeat_tier_ten_pilots_get_only_unpaid_salvage() {
+    let mut storage = Storage::open(true).unwrap();
+    // Old pilots have no checkpoint. Earned stamps already paid 15 each.
+    let legacy = r#"{"profile":{"mark":10,"licence":10,"tier_run_done":true,"tier_contracts":1,"salvage":90}}"#;
+    storage.store.pilots[0] = serde_json::from_str(legacy).unwrap();
+    storage.store.pilots[1].profile.licence = 4;
+    let mut c = storage.enter(140, false);
+    assert_eq!(c.profile.salvage, 120);
+    assert!(!c.profile.tier_run_done);
+    assert_eq!(c.profile.milestones, 0);
+    for _ in 0..2 {
+        c.switch = Some(1);
+        storage.flush(&mut c).unwrap();
+        assert_eq!(c.profile.salvage, 15);
+        assert_eq!(c.profile.milestones, 1);
+        c.switch = Some(0);
+        storage.flush(&mut c).unwrap();
+        assert_eq!(c.profile.salvage, 120);
+    }
 }

@@ -54,6 +54,12 @@ pub struct Level {
     pub piece_queue: Option<Vec<u8>>,
     pub standing_wall: Vec<u8>,
     pub standing_wall_material: u8,
+    // Optional puzzle overlays, in wall-outward column and floor-up row order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub obstacles: Vec<[u8; 3]>,
+    // Fixed material per shipment. Bombs consume neither this nor piece_queue.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub piece_materials: Vec<u8>,
     pub hide_next_preview: bool,
     pub cooldown_ms: u32,
     pub time_limit_sec: u32,
@@ -98,7 +104,7 @@ pub struct Level {
 
 #[derive(Clone, Debug, Default)]
 pub struct Bay {
-    // The first lessons and contracts use stock machinery. Drills loan a
+    // The first lessons use stock machinery. Puzzles and drills loan a
     // specific build, even when the pilot owns different equipment.
     pub rig: [u8; 10],
     pub level: Level,
@@ -139,6 +145,7 @@ pub struct Menu {
     pub layout: Layout,
     pub pad: Option<PadStyle>,
     pub flight: Option<u8>,
+    pub medal: Option<&'static str>,
     pub title: String,
     pub subtitle: String,
     pub info: String,
@@ -147,8 +154,6 @@ pub struct Menu {
 }
 #[derive(Default, Clone, Debug)]
 pub struct Choice {
-    pub reward: i32,
-    pub preview: Vec<u8>,
     pub bounds: Option<[f32; 4]>,
     pub label: String,
     pub detail: String,
@@ -236,6 +241,8 @@ impl Default for Level {
             piece_queue: None,
             standing_wall: vec![],
             standing_wall_material: 0,
+            obstacles: vec![],
+            piece_materials: vec![],
             hide_next_preview: false,
             cooldown_ms: 1350,
             time_limit_sec: 180,
@@ -302,6 +309,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 pub struct Hud {
+    pub left_rail: bool,
+    pub puzzle_brief: Option<String>,
     pub banner: String,
     pub bay: Option<u8>,
     pub wind_max: f32,
@@ -353,6 +362,7 @@ pub struct Settings {
     pub sound: bool,
     pub music: bool,
     pub fx: bool,
+    pub left_rail: bool,
     pub wheel_rotates: bool,
     pub stick_assist: bool,
     pub stick_sling: bool,
@@ -366,6 +376,7 @@ impl Default for Settings {
             sound: true,
             music: true,
             fx: true,
+            left_rail: false,
             wheel_rotates: false,
             stick_assist: true,
             stick_sling: false,
@@ -386,11 +397,13 @@ pub fn key_label(s: &str) -> &str {
 
 #[derive(Default)]
 pub struct Career {
+    pub(crate) store: crate::store::Store,
     pub profile: Profile,
     pub run: Option<Run>,
     pub tier: u8,
     pub day: String,
     pub progress: progression::Progress,
+    pub(crate) checkpoint: Option<progression::Checkpoint>,
     pub missions: missions::Missions,
     pub menu: Option<Menu>,
     pub focus: usize,
@@ -562,6 +575,7 @@ impl Career {
         self.paused = false;
         if self.bay.as_ref().is_some_and(|b| b.mode == "run") {
             progression::finish(self, r);
+            self.checkpoint_run();
         } else {
             missions::finish(self, r);
         }
@@ -586,8 +600,33 @@ impl Career {
     }
 
     pub fn action(&mut self, id: &str) {
+        if id.starts_with("store:") {
+            if crate::MOBILE || !self.store.full {
+                self.store_action(id);
+            }
+            return;
+        }
+        if !self.store.full
+            && ((id == "run:claim" && self.profile.tier() >= crate::store::TRIAL)
+                || (matches!(id, "run:deep" | "run:fresh") && self.tier > crate::store::TRIAL)
+                || (id == "run:recover"
+                    && self
+                        .checkpoint
+                        .as_ref()
+                        .is_some_and(|s| s.tier() > crate::store::TRIAL))
+                || matches!(id, "mission:daily" | "mission:skydeck")
+                || (matches!(
+                    id,
+                    "run:launch" | "run:restart" | "run:retry" | "run:accept"
+                ) && self.run.is_some_and(|r| r.mark > crate::store::TRIAL)))
+        {
+            self.offer_game("home");
+            return;
+        }
         if id.starts_with("run:") {
-            progression::action(self, id);
+            if self.checkpoint_action(id) || progression::action(self, id) {
+                self.checkpoint_run();
+            }
             return;
         }
         if id.starts_with("mission:") {
@@ -770,6 +809,7 @@ impl Career {
                     "sound" => &mut s.sound,
                     "music" => &mut s.music,
                     "fx" => &mut s.fx,
+                    "left-rail" => &mut s.left_rail,
                     "wheel" => &mut s.wheel_rotates,
                     "assist" => &mut s.stick_assist,
                     "sling" => &mut s.stick_sling,
@@ -792,10 +832,14 @@ impl Career {
             ("Sound effects", "sound", s.sound),
             ("Haptics", "haptics", s.haptics),
             ("Visual effects", "fx", s.fx),
+            ("Left-handed buttons", "left-rail", s.left_rail),
             ("Wheel rotates", "wheel", s.wheel_rotates),
             ("Pull smoothing", "assist", s.stick_assist),
             ("Stick pull", "sling", s.stick_sling),
         ] {
+            if (key == "left-rail" && !crate::MOBILE) || (key == "wheel" && crate::MOBILE) {
+                continue;
+            }
             if key == "haptics" && !crate::MOBILE && self.pad_style.is_none() {
                 continue;
             }
@@ -808,6 +852,19 @@ impl Career {
             );
         }
         if !self.paused {
+            if crate::MOBILE {
+                m.items.insert(
+                    0,
+                    Choice::new(
+                        if self.store.full {
+                            "Full game   Owned"
+                        } else {
+                            "Full game / Restore purchases"
+                        },
+                        "store:settings",
+                    ),
+                );
+            }
             m.items.push(Choice::new(
                 format!("Pilot profiles   Pilot {}", self.slot + 1),
                 "profiles",
@@ -843,12 +900,15 @@ impl Career {
         let b = self.bay.as_ref().unwrap();
         let r = self.run.as_ref();
         Hud {
+            left_rail: self.settings.left_rail,
+            puzzle_brief: (b.mode == "contract").then(|| missions::brief(self).to_owned()),
             banner: r.map_or_else(
                 || {
                     match b.mode.as_str() {
                         "lesson" => "FLIGHT SCHOOL",
                         "exam" => "SCHOOL / TIER 1",
                         "drill" => "DRILL",
+                        "contract" => "PUZZLE",
                         _ => "CONTRACT",
                     }
                     .into()

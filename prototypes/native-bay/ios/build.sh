@@ -15,9 +15,11 @@ build=${GITHUB_RUN_NUMBER:-1}
 rustup target add "$target"
 export IPHONEOS_DEPLOYMENT_TARGET=15.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-cargo build --release --locked --lib --target "$target"
-cp "$CARGO_TARGET_DIR/$target/release/libtetrilaunch_bay.a" ios/{main.m,project.yml} "$out"
-python3 ios/resources.py "$out"
+# The application provides the Swift store symbol when Xcode links the archive.
+# Do not link the Android cdylib as a separate Apple product.
+cargo rustc --release --locked --lib --crate-type staticlib --target "$target"
+cp "$CARGO_TARGET_DIR/$target/release/libtetrilaunch_bay.a" ios/{main.m,StoreBridge.swift,project.yml} "$out"
+python3 ios/resources.py "$out" "$1"
 cd "$out"
 xcodegen generate --spec project.yml
 args=(-project Tetrilaunch.xcodeproj -scheme Tetrilaunch -configuration Release
@@ -37,6 +39,17 @@ else
     app="$out/products/Tetrilaunch.app"
 fi
 
+# Verify what Xcode actually packaged without emitting the SDK key.
+python3 - "$app/Info.plist" <<'PYTHON'
+from pathlib import Path
+import os
+import plistlib
+import sys
+
+plist = plistlib.loads(Path(sys.argv[1]).read_bytes())
+if plist.get("RevenueCatAPIKey", "") != os.environ.get("VITE_REVENUECAT_IOS_KEY", ""):
+    sys.exit("The iOS store configuration did not survive packaging")
+PYTHON
 test -x "$app/Tetrilaunch"
 test -s "$app/Assets.car"
 plutil -lint "$app/PrivacyInfo.xcprivacy"

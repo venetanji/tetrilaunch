@@ -230,6 +230,7 @@ pub struct Art {
     furnace: Furnace,
     pipeline: wgpu::RenderPipeline,
     atlas: wgpu::BindGroup,
+    stage: junk::PuzzleArt,
     buffer: wgpu::Buffer,
     batch: Batch,
     skyline_len: usize,
@@ -285,12 +286,14 @@ impl Art {
         let mut batch = Batch::default();
         batch.skyline();
         let skyline_len = batch.0.len();
+        let stage = junk::PuzzleArt::new(device);
         Self {
             sky: Beat::default(),
             lobby: Default::default(),
             counters: Default::default(),
             furnace: Furnace::default(),
-            atlas: junk::atlas(device, queue, &pipeline),
+            atlas: junk::atlas(device, queue, &pipeline, &stage),
+            stage,
             pipeline,
             buffer: Self::buffer(device, 2048),
             batch,
@@ -349,8 +352,19 @@ impl Art {
         let b = &mut self.batch;
         b.0.truncate(self.skyline_len);
         let bay = location(scene, view);
+        let puzzle = scene.hud.as_ref().is_some_and(|h| h.puzzle_brief.is_some());
+        if puzzle {
+            self.stage.load(gpu.queue, bay as u8)
+        }
+        if let Some(crate::campaign::Layout::Tower(h)) = scene.menu.as_ref().map(|m| &m.layout) {
+            self.stage.load(gpu.queue, h.floor);
+        }
+        if let Some(crate::campaign::Layout::Puzzles(bays)) = scene.menu.as_ref().map(|m| &m.layout)
+        {
+            self.stage.load(gpu.queue, bays[0].level.id);
+        }
         // Only Launch Bay uses the original transparent yard silhouette.
-        b.0[1].color[3] = if bay == 1 { 255 } else { 0 };
+        b.0[1].color[3] = if bay == 1 && !puzzle { 255 } else { 0 };
         let sky = &mut b.0[0];
         sky.style[3] = self.sky.phase;
         // The sky is opaque. Reserve zero alpha for disabled effects and
@@ -362,7 +376,7 @@ impl Art {
         let d = self.sky.dynamics;
         let byte = |v: f32| (255. * v).round() as u8;
         sky.color = [
-            bay as u8,
+            bay as u8 + if puzzle { 20 } else { 0 },
             byte(eclipse),
             byte(twins),
             if playing {
@@ -382,17 +396,19 @@ impl Art {
         ];
         if view.fx {
             b.weather(bay, view.time, self.sky.energy);
-            b.song_lights(bay, self.sky);
-            if playing {
-                b.background_actors(bay, self.sky);
-            }
-            // The hotel and express take the place of their old traffic
-            // loops. Retain those loops when playback isn't available.
-            if !playing || bay > 3 {
-                let start = b.0.len();
-                b.traffic(bay, view.time, self.sky);
+            if !puzzle {
+                b.song_lights(bay, self.sky);
                 if playing {
-                    b.fade_from(start, if matches!(bay, 6 | 8 | 9) { 0.47 } else { 0.84 });
+                    b.background_actors(bay, self.sky);
+                }
+                // The hotel and express take the place of their old traffic
+                // loops. Retain those loops when playback isn't available.
+                if !playing || bay > 3 {
+                    let start = b.0.len();
+                    b.traffic(bay, view.time, self.sky);
+                    if playing {
+                        b.fade_from(start, if matches!(bay, 6 | 8 | 9) { 0.47 } else { 0.84 });
+                    }
                 }
             }
         }
@@ -454,11 +470,15 @@ impl Art {
                 );
             }
         }
-        if scene.menu.as_ref().and_then(|m| m.flight).is_none() {
+        if !scene
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.flight.is_some() || m.medal.is_some())
+        {
             self.award_at = None;
         }
         if let Some(menu) = &scene.menu {
-            let age = if menu.flight.is_some() && view.fx {
+            let age = if (menu.flight.is_some() || menu.medal.is_some()) && view.fx {
                 view.time - *self.award_at.get_or_insert(view.time)
             } else {
                 f32::INFINITY
@@ -476,8 +496,14 @@ impl Art {
 
         let board_end = b.0.len() as u32;
         let rail = crate::MOBILE && scene.menu.is_none() && scene.hud.is_some();
+        let left = rail && scene.hud.as_ref().is_some_and(|h| h.left_rail);
         if rail {
             b.touch_rail();
+            if left {
+                for q in &mut b.0[board_end as usize..] {
+                    q.rect[0] -= 1280. - crate::RAIL;
+                }
+            }
         }
         let bytes = bytemuck::cast_slice(&b.0);
         if bytes.len() as u64 > self.buffer.size() {
@@ -509,18 +535,20 @@ impl Art {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        let [x, y, w, h] = crate::content_field(gpu.content, rail);
+        let [x, y, w, h] = crate::game_field(gpu.content, rail, left);
         pass.set_viewport(x, y, w, h, 0., 1.);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.atlas, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..4, 0..board_end);
         if rail {
-            // Same pixel scale as the board. Only the last RAIL units
-            // of this translated viewport contain geometry.
-            let right =
-                (x + crate::RAIL * w / 1280.).min((gpu.content[0] + gpu.content[2]) as f32 - w);
-            pass.set_viewport(right, y, w, h, 0., 1.);
+            let shift = crate::RAIL * w / 1280.;
+            let origin = if left {
+                (x - shift).max(gpu.content[0] as f32)
+            } else {
+                (x + shift).min((gpu.content[0] + gpu.content[2]) as f32 - w)
+            };
+            pass.set_viewport(origin, y, w, h, 0., 1.);
             pass.draw(0..4, board_end..b.0.len() as u32);
         }
     }

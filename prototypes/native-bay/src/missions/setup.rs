@@ -31,7 +31,7 @@ fn skydeck(c: &mut Career) {
     c.show(Menu::new("Skydeck").back("home").subtitle(format!("{}    Tier 10    Daily inspection",c.day))
         .info("One attempt per run. Standing clauses stay in effect. Thaw charges carry across bays.")
         .item(Choice::new("Start daily run","mission:daily").detail(schedule))
-        .item(Choice::new("Skydeck contracts","mission:sky-contracts").detail("Tier 11. Five-cell cargo and wider patterns. No tier stamps.")));
+        );
 }
 
 const BELT: [(Option<u8>, &str); 9] = [
@@ -160,7 +160,7 @@ fn sandbox(c: &mut Career) {
     };
     let mut m=Menu::new(if c.practice{"Practice"}else{"Tier S   Sandbox"})
         .subtitle(format!("Tier {}    {target}    Seed {}",s.tier,s.seed))
-        .info("Free practice. No stamps or salvage. Choose a belt to practice with one material or leave it as dealt.")
+        .info("Free practice. No progress or salvage. Choose a belt to practice with one material or leave it as dealt.")
         .back(if c.practice{"exit"}else{"home"})
         .item(Choice::new("Launch","mission:launch").detail(detail))
         .item(Choice::new(format!("Belt    {}",BELT[s.material].1),"mission:belt")
@@ -335,12 +335,19 @@ pub(super) fn action(c: &mut Career, key: &str, arg: &str) -> bool {
         return false;
     }
     let i = arg.parse::<usize>().unwrap_or(usize::MAX);
+    if (key == "set-tier" && i > usize::from(c.ceiling()))
+        || (key == "launch" && c.missions.setup.tier > c.ceiling())
+    {
+        c.offer_game("home");
+        return true;
+    }
+    let ceiling = c.ceiling();
     let s = &mut c.missions.setup;
     let mut submenu = None;
     match key {
         "practice" if c.practice => {
             *s = Setup {
-                tier: 5,
+                tier: 5.min(ceiling),
                 seed: c.seed_word,
                 target: Target::Bay,
                 ..Setup::default()

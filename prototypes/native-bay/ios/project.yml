@@ -2,12 +2,18 @@ name: Tetrilaunch
 options:
   deploymentTarget:
     iOS: "15.0"
+packages:
+  # Match the existing Capacitor bridge's purchases-hybrid-common 18.32.1 pin.
+  RevenueCat:
+    url: https://github.com/RevenueCat/purchases-ios-spm
+    exactVersion: "5.85.0"
 targets:
   Tetrilaunch:
     type: application
     platform: iOS
     sources:
       - path: main.m
+      - path: StoreBridge.swift
       - path: Assets.xcassets
         buildPhase: resources
       - path: LaunchScreen.storyboard
@@ -16,6 +22,7 @@ targets:
         buildPhase: resources
     settings:
       base:
+        SWIFT_VERSION: "5.0"
         PRODUCT_BUNDLE_IDENTIFIER: com.tetrilaunch.game
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: NO
@@ -30,6 +37,9 @@ targets:
           "CODE_SIGN_IDENTITY[sdk=iphoneos*]": Apple Distribution
           "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": Tetrilaunch App Store
     dependencies:
+      - package: RevenueCat
+        product: RevenueCat
+      - sdk: StoreKit.framework
       - sdk: Foundation.framework
       - sdk: CoreFoundation.framework
       - sdk: UIKit.framework

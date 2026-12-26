@@ -1,5 +1,9 @@
+#[cfg(any(test, feature = "steam"))]
+pub(crate) use profile::IDS;
 // Native career state machine. As in run.ts, a run snapshots the state at
 // launch. A spent charge or a bad landing never writes through that snapshot.
+mod checkpoint;
+pub(crate) use checkpoint::Checkpoint;
 mod level;
 mod profile;
 mod shop;
@@ -12,9 +16,12 @@ pub use profile::{Profile, SYSTEMS};
 use profile::{BONDS, REACTOR, THAW};
 pub use shop::{workshop_focus, Workshop};
 
+pub(crate) fn level_name(tier: u8) -> &'static str {
+    level::NAMES[usize::from(tier - 1)]
+}
 const REFIT_COST: [i32; 3] = [20, 35, 55];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Run {
     pub seed: u32,
     pub mark: u8,
@@ -200,6 +207,10 @@ pub fn deep_run(c: &mut Career) {
     play_run(c, Run::new(seed, c.tier, c.profile.mounted(), scrap));
 }
 pub fn play_run(c: &mut Career, mut run: Run) {
+    if run.mark > c.ceiling() || (run.skydeck.is_some() && !c.store.full) {
+        c.offer_game("home");
+        return;
+    }
     run.song_run = c.song_run;
     if !(1..=10).contains(&run.bay)
         || !(1..=10).contains(&run.mark)
@@ -255,6 +266,12 @@ pub fn finish(c: &mut Career, r: Report) {
         c.award("FULL_CHAIN");
     }
     if r.won && run.bay < 10 && !(run.sandbox && c.practice) {
+        if run.ladder() {
+            c.progress.reward = c.profile.milestone(run.mark, run.bay);
+            if c.progress.reward > 0 {
+                c.save();
+            }
+        }
         run.advance(&level, r);
         c.run = Some(run);
         c.progress.phase = Phase::Receipt;
@@ -321,7 +338,15 @@ fn receipt(c: &mut Career, run: Run, r: Report) {
         "Hazard draft"
     };
     let level = &c.bay.as_ref().unwrap().level;
-    let mut detail = format!("{} shots, {} lost cells.", r.shots, r.lost);
+    let mut detail = if c.progress.reward > 0 {
+        format!(
+            "+{} salvage   {} banked. ",
+            c.progress.reward, c.profile.salvage
+        )
+    } else {
+        String::new()
+    };
+    detail.push_str(&format!("{} shots, {} lost cells.", r.shots, r.lost));
     if run.song_run {
         detail.push(' ');
         detail.push_str(&song_bonus(level, r));
@@ -337,7 +362,11 @@ fn receipt(c: &mut Career, run: Run, r: Report) {
                     r.grades[0], r.grades[1], r.grades[2], r.grades[3]
                 )),
             )
-            .item(Choice::new("Leave run", "run:quit")),
+            .item(if run.ladder() {
+                Choice::new("Save and leave", "home")
+            } else {
+                Choice::new("Leave run", "run:quit")
+            }),
     );
 }
 fn result(c: &mut Career, run: Run, r: Report) {
@@ -366,7 +395,9 @@ fn result(c: &mut Career, run: Run, r: Report) {
             } else {
                 ""
             },
-            if c.profile.ready() {
+            if !c.store.full && c.profile.tier() >= crate::store::TRIAL && c.profile.ready() {
+                "Trial complete. Your tier win is saved."
+            } else if c.profile.ready() {
                 "Claim your tier at the lift."
             } else if c.profile.skydeck_open() {
                 "Skydeck is open."
@@ -382,6 +413,22 @@ fn result(c: &mut Career, run: Run, r: Report) {
         info.push_str(&song_bonus(&c.bay.as_ref().unwrap().level, r));
     }
     let title = match (r.won, run.sandbox && c.practice) {
+        (true, _) if run.skydeck.is_some() => {
+            info = format!("All ten bays cleared under today's inspection. Score {score}.");
+            "Skydeck conquered"
+        }
+        (true, _) if run.ladder() && run.mark == 10 && c.profile.ready() => {
+            info = format!(
+                "+{} salvage. Claim the last tier. {}",
+                c.progress.reward,
+                if c.profile.sealed_marks.len() == 10 {
+                    "Ten seals collected. Skydeck awaits!"
+                } else {
+                    "Replay unsealed tiers without retries to open Skydeck."
+                }
+            );
+            "Campaign complete"
+        }
         (true, true) => "Practice complete",
         (true, false) => "Run complete",
         _ => "Bay lost",
@@ -400,6 +447,11 @@ fn result(c: &mut Career, run: Run, r: Report) {
         run.incinerated + r.incinerated
     );
     let mut menu = Menu::new(title).subtitle(subtitle).info(info).back("home");
+    if r.won && run.skydeck.is_some() {
+        menu.medal = Some("SKYDECK");
+    } else if r.won && run.ladder() && run.mark == 10 && c.profile.ready() {
+        menu.medal = Some("CAMPAIGN CLEAR");
+    }
     let promote =
         r.won && run.ladder() && (c.profile.ready() || shop::recommend_workshop(&c.profile));
     if promote {
@@ -443,6 +495,8 @@ fn preview(before: &Level, after: &Level) -> String {
     change!("Start", starting_funds);
     change!("Row", score_per_line);
     change!("Shot", launch_cost);
+    change!("Demo $/cell", salvage_per_cube);
+    change!("Slag $/cell", slag_bounty);
     change!("Seconds", time_limit_sec);
     change!("Columns", compactor_open_cells);
     change!("Reload ms", cooldown_ms);
@@ -601,7 +655,14 @@ fn draft(c: &mut Career, run: Run) {
                 let target = level_for_run(&run.project(&[i])).target_score;
                 format!("Raise the final quota to ${target}.")
             } else {
-                FINAL_DETAIL[i].into()
+                if run.song_run && i == 18 {
+                    "Six materials. Rows pay 2.5x, demolition 3x and volatile slag clears 7x."
+                } else if run.song_run && i == 19 {
+                    "All ordinary cargo becomes rebar. Rows pay 2.5x."
+                } else {
+                    FINAL_DETAIL[i]
+                }
+                .into()
             };
             (FINALS[i], detail)
         } else {
@@ -708,7 +769,7 @@ fn leave(c: &mut Career, run: Run) {
     let menu = Menu::new("Leave this run?").back("run:back")
         .subtitle(format!("{}   Bay {} / 10",run.mode(),run.bay))
         .info("Leaving discards this run, its scrap and refits. Permanent upgrades stay with your rig.")
-        .item(Choice::new("Cancel","run:back")).item(Choice::new("Leave run","home"));
+        .item(Choice::new("Cancel","run:back")).item(Choice::new("Leave run","run:abandon"));
     c.show(menu);
 }
 

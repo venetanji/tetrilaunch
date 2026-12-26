@@ -46,7 +46,10 @@ impl Sim {
     pub(super) fn exhaustion(&mut self) -> Option<bool> {
         let l = self.live.as_ref()?;
         let pieces = self.pieces_left();
-        let impossible = if pieces >= 0 && l.level.objective_lines > self.lines {
+        // Gold survives a sale and can contribute again. A single-use
+        // area bound would end a repeat-sale puzzle before its first shot.
+        let reusable = l.level.obstacles.iter().any(|p| p[2] == GOLD);
+        let impossible = if pieces >= 0 && l.level.objective_lines > self.lines && !reusable {
             let available = self
                 .bodies
                 .iter()

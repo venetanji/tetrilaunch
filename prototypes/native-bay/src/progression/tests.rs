@@ -1,6 +1,9 @@
 use super::*;
 use profile::STOCK;
 
+#[path = "balance.rs"]
+mod balance;
+
 // Expected values here come from the original levelForRun, hazardOffers,
 // togglePick and notchPrice functions, with no script engine in the tests.
 #[test]
@@ -91,12 +94,10 @@ fn song_shift_cut_respects_the_floor_and_skydeck_uses_its_own_economy() {
     let mut run = Run::new(140, 10, STOCK, 0);
     run.song_run = true;
     run.bay = 9;
-    run.hazards[2] = 3;
-    assert_eq!(level_for_run(&run).target_score, 3530);
-    for n in [5, 6] {
+    for (n, quota) in [(3, 2687), (5, 2796), (6, 2815), (16, 3022)] {
         run.hazards[2] = n;
-        let capped = level_for_run(&run);
-        assert_eq!((capped.target_score, capped.time_limit_sec), (7620, 105));
+        let level = level_for_run(&run);
+        assert_eq!((level.target_score, level.time_limit_sec), (quota, 105));
     }
     run.hazards[2] = 0;
     run.bay = 10;
@@ -111,7 +112,8 @@ fn song_hub_and_practice_preview_match_the_launch() {
     let mut c = career();
     c.song_run = true;
     c.home();
-    assert!(c.menu.as_ref().unwrap().items[0].detail.contains("3:14"));
+    let start = &c.menu.as_ref().unwrap().items[0].detail;
+    assert!(start.contains("10 bays") && start.contains("27 min"));
     click(&mut c, "front");
     click(&mut c, "mission:guide");
     click(&mut c, "mission:chapter:1");
@@ -358,11 +360,6 @@ fn song_extra_rows_pay_for_a_refit_once_and_carry_the_final_surplus() {
 fn play_the_ladder_by_menu_through_all_ten_tier_claims() {
     let mut c = career();
     for tier in 1..=10 {
-        for card in 0..3 {
-            let id = format!("day-{tier}-{card}");
-            assert_eq!(c.profile.record_contract(&id, tier), 15);
-            assert_eq!(c.profile.record_contract(&id, tier), 0);
-        }
         click(&mut c, "run:deep");
         for bay in 1..=10 {
             let run = c.run.unwrap();
@@ -399,12 +396,8 @@ fn play_the_ladder_by_menu_through_all_ten_tier_claims() {
     }
     assert!(c.profile.skydeck_open());
     assert!(c.profile.skydeck_celebrated);
-    assert_eq!(c.profile.record_run(10, 10, true, 0, false), 15);
-    assert_eq!(c.profile.record_run(10, 10, true, 0, false), 0);
-    for id in ["a", "b", "c"] {
-        assert_eq!(c.profile.record_contract(id, 10), 15);
-    }
-    assert_eq!(c.profile.tier_contracts, 0);
+    assert_eq!(c.profile.record_run(10, 10, true, 0, false), 60);
+    assert_eq!(c.profile.milestones, 0);
     assert!(!c.profile.tier_run_done);
     assert_eq!(c.profile.salvage, 660);
 }
@@ -438,7 +431,7 @@ fn retry_restores_snapshot_and_refiles_once_without_a_seal() {
     assert_eq!(c.profile.runs, 1);
     assert_eq!(c.profile.best_bay, 10);
     assert!(c.profile.sealed_marks.is_empty());
-    assert_eq!(c.profile.salvage, 15);
+    assert_eq!(c.profile.salvage, 60);
 }
 
 #[test]
@@ -447,14 +440,13 @@ fn school_rescue_budget_locks_mounting_and_shed() {
         licence: 4,
         ..Profile::default()
     };
-    let id = "378114-1-0";
-    assert_eq!(p.record_contract(id, 1), 15);
-    assert_eq!(p.record_contract(id, 1), 0);
+    assert_eq!(p.school_grant(), 15);
+    assert_eq!(p.school_grant(), 0);
     p.salvage = 0;
-    assert_eq!(p.record_contract(id, 1), 15);
+    assert_eq!(p.school_grant(), 15);
     assert!(!p.buy(1));
     assert!(p.buy(REACTOR));
-    assert_eq!(p.record_contract(id, 1), 0);
+    assert_eq!(p.school_grant(), 0);
     p.licence = 10;
     p.salvage = 500;
     assert!(p.buy(1));
@@ -635,7 +627,7 @@ fn tower(c: &Career) -> &crate::campaign::Hub {
 fn unlock_begins_on_claim_and_survives_a_restart_as_seen() {
     let mut c = career();
     c.profile.tier_run_done = true;
-    c.profile.tier_contracts = 3;
+    c.profile.milestones = 3;
     c.home();
     assert!(c.profile.ready());
     assert!(tower(&c).unlock_phase().is_none());
@@ -670,13 +662,13 @@ fn unlock_waits_for_the_last_seal_after_claiming_tier_ten() {
     let mut c = career();
     c.profile.mark = 9;
     c.profile.sealed_marks = (1..=10).filter(|&n| n != 3).collect();
-    c.profile.tier_contracts = 3;
+    c.profile.milestones = 3;
     c.profile.tier_run_done = true;
     c.home();
     click(&mut c, "run:claim");
     assert_eq!(c.profile.celebrated_mark, Some(10));
     assert_eq!(tower(&c).floor, 10);
-    assert!(!c.menu.as_ref().unwrap().unlock_fanfare());
+    assert!(c.menu.as_ref().unwrap().unlock_fanfare());
     assert_eq!(c.profile.record_run(3, 10, true, 0, false), 0);
     assert!(c.profile.skydeck_open());
     assert!(!c.profile.skydeck_celebrated);
@@ -699,7 +691,7 @@ fn unlock_legacy_profiles_skip_old_ladder_rides_but_keep_future_claims() {
     c.profile = serde_json::from_str(r#"{"mark":6,"licence":10}"#).unwrap();
     c.home();
     assert!(!c.menu.as_ref().unwrap().unlock_fanfare());
-    c.profile.tier_contracts = 3;
+    c.profile.milestones = 3;
     c.profile.tier_run_done = true;
     assert!(c.profile.claim());
     c.profile = serde_json::from_slice(&serde_json::to_vec(&c.profile).unwrap()).unwrap();

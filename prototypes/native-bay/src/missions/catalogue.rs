@@ -30,7 +30,7 @@ pub const TOPICS: &[Topic] = &[
         tier: 1,
         name: "Flight School",
         summary: "Flight School has nine lessons and a Final Exam.",
-        body: "The first four lessons open a school contract. Its salvage buys an upgrade for lessons 5 to 9. Bring that rig to the Final Exam and clear bay 1 of Tier 1. Gold scaffolding in the early lessons survives the clear so you can practise the same shot again.",
+        body: "Lesson 4 advances your first 15 salvage. Fit Reactor II in the Workshop to open lessons 5 to 9. Bring that rig to the Final Exam and clear bay 1 of Tier 1. Gold scaffolding in the early lessons survives the clear so you can practise the same shot again.",
     },
     Topic {
         id: "aim",
@@ -109,8 +109,8 @@ pub const TOPICS: &[Topic] = &[
         chapter: 1,
         tier: 1,
         name: "The clock",
-        summary: "A run's bays have a countdown - {clock}s in bay 1. Contracts have none.",
-        body: "Bay 1 of a run gives you {clock} seconds, and the readout goes red and pulses in the last 20. Time pressure is what makes aiming a skill rather than a puzzle you can grind - so it is the exam's, and Contracts deliberately have no clock at all. The habit that buys the most time is lining up the next shot while the cannon reloads.",
+        summary: "A run's bays have a countdown - {clock}s in bay 1. Puzzles have none.",
+        body: "Bay 1 of a run gives you {clock} seconds, and the readout goes red and pulses in the last 20. Time pressure is what makes aiming a skill rather than a puzzle you can grind - so it is the exam's, and puzzles have no clock. The habit that buys the most time is lining up the next shot while the cannon reloads.",
     },
     Topic {
         id: "grades",
@@ -142,7 +142,7 @@ pub const TOPICS: &[Topic] = &[
         tier: 1,
         name: "Salvage",
         summary: "Paid at tier milestones, spent in the Workshop, kept forever.",
-        body: "The first three contract stamps on your current tier and the first run win each pay salvage. Spend it in the Workshop to install systems, uprate them to tier 2 or add rack slots. Salvage and Workshop purchases carry over to future runs.",
+        body: "Bays 3, 6, 9 and 10 each pay 15 salvage once on your highest tier. School can pay the first installment early. After the campaign you can repeat Tier 10 for more. Spend it in the Workshop to install systems, uprate them to tier 2 or add rack slots. Salvage and Workshop purchases carry over to future runs.",
     },
     Topic {
         id: "congestion",
@@ -173,7 +173,7 @@ pub const TOPICS: &[Topic] = &[
         chapter: 2,
         tier: crate::progression::HAZARD_TIERS[5],
         name: "Cryo",
-        summary: "Choose Cryo Contract after bay 1 of Tier 3. Press a frozen cell and it shatters.",
+        summary: "Choose Cryo Cargo after bay 1 of Tier 3. Press a frozen cell and it shatters.",
         body: "Ice arrives unstruck, the row will not sell until something hits it hard, and its own landing never counts. Cryo costs a second shipment - or one Thaw Lance charge, which takes the cube the press is about to reach. Pressed cold, it shatters the row.",
     },
     Topic {
@@ -181,7 +181,7 @@ pub const TOPICS: &[Topic] = &[
         chapter: 2,
         tier: crate::progression::HAZARD_TIERS[6],
         name: "Rebar",
-        summary: "Choose Rebar Contract after bay 1 of Tier 1. These shipments resist the press.",
+        summary: "Choose Rebar Cargo after bay 1 of Tier 1. These shipments resist the press.",
         body: "Aim the whole object flat. Rebar resists impact and slows the press while it stands in the way. A Bond Breaker splits the bars and frees the press.",
     },
     Topic {
@@ -397,16 +397,16 @@ pub const TOPICS: &[Topic] = &[
         chapter: 5,
         tier: 1,
         name: "Run",
-        summary: "10 bays, permadeath, a clock and a bankroll. The exam.",
+        summary: "Ten bays, one run. Retry a bay or start over for a seal.",
         body: "10 bays of rising targets and stiffer joints, end to end. Each has its own target and countdown. Go broke or run out of clock and the run ends - no lives. Between bays you ratchet an axis, and three times you refit - which is why a system aboard matters, a refit raises what you carry, never installs. Every Tier has a board, and only this raises your Tier.",
     },
     Topic {
         id: "contracts",
         chapter: 5,
         tier: 1,
-        name: "Contracts",
+        name: "Puzzles",
         summary: "One bay, no clock, no launch cost. Failing costs nothing and you can retry forever.",
-        body: "The board deals three jobs at a time from a shared daily seed. Stamp all three to see the next page. A launch budget limits most jobs. Pattern jobs instead deal exactly enough pieces to tile the goal, so every cube must end up in a completed row.",
+        body: "Each tier opens three optional puzzles. Gold walls stay in place after a row clears. Read the gaps and plan your shots around the fixed pieces and loaned tools. Retrying resets every piece and charge.",
     },
     Topic {
         id: "setpiece",
@@ -437,8 +437,8 @@ pub const TOPICS: &[Topic] = &[
         chapter: 5,
         tier: 1,
         name: "Tiers & the build budget",
-        summary: "A tier is won by one run clear plus 3 first-clear Contracts.",
-        body: "A tier completes when you have cleared its run and 3 of its Contracts for the first time. It pays a salvage milestone, opens the next tier, and hands you a larger build budget. Nothing purchasable raises a tier - which is what keeps \"cleared tier 7\" worth the same for everyone.",
+        summary: "Clear all ten bays and claim the next tier in the lift.",
+        body: "Bays 3, 6, 9 and 10 pay permanent salvage. The next tier raises your build budget and opens three more puzzles. Retrying a bay keeps the tier win available but forfeits the seal for that run.",
     },
 ];
 pub struct Flight {

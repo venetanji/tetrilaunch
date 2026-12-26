@@ -125,6 +125,7 @@ impl Lobby {
                     b.lobby_button(c.bounds.unwrap(), &c.label, i == focus, i == 0, false);
                 }
             }
+            Layout::Puzzles(bays) => b.puzzle_board(m, bays, focus),
             Layout::Tower(h) => {
                 let goal = h.floor.min(11) as f32;
                 let step = dt * 14.;
@@ -212,6 +213,9 @@ impl Batch {
                 i == 0,
                 false,
             );
+            if c.action == "store:front" {
+                continue;
+            }
             if i == 0 {
                 self.glyph([891., y, 24., 24.], NAVY, [1, 7, 31, 127, 127, 31, 7, 1]);
                 self.fit(930., 227., 222., 26., NAVY, &c.label);
@@ -229,10 +233,129 @@ impl Batch {
                 );
             }
         }
+        if m.items.iter().any(|c| c.action == "store:front") {
+            return;
+        }
         let badge = if crate::MOBILE { 430. } else { 417. };
         self.rect(1004., badge, 358., 53., 0x825330);
         self.rect(1004., badge, 354., 49., 0x30202a);
         self.caption(1004., badge, 302., 18., GOLD, "* FULL GAME");
+    }
+
+    fn puzzle_board(&mut self, m: &Menu, bays: &[Bay], focus: usize) {
+        self.casing(640., 355., 1064., 660.);
+        self.rect(640., 122., 1014., 152., NAVY);
+        let inset = self.shape([901., 122., 486., 152.], 0, 1.);
+        inset.color = [20 + bays[0].level.id, 0, 0, 0];
+        self.fit(154., 65., 482., 25., GOLD, &m.title.to_uppercase());
+        self.fit(155., 108., 483., 18., COOL, &m.subtitle);
+        self.fit(
+            155.,
+            151.,
+            475.,
+            15.,
+            LABEL,
+            "Fixed pieces   /   Loaned gear   /   Free retries",
+        );
+        for (i, ch) in m.items.iter().enumerate() {
+            let bounds = ch.bounds.unwrap();
+            let [_, y, _, _] = bounds;
+            let on = focus == i;
+            let Some(b) = bays.get(i) else {
+                self.lobby_button(bounds, &ch.label, on, false, false);
+                continue;
+            };
+            let ink = if on {
+                GOLD
+            } else if ch.selected {
+                COOL
+            } else {
+                EDGE
+            };
+            self.switch_plate(bounds, if on { 0x33283a } else { NAVY }, ink);
+            self.rect(149., y, 6., 87., ink);
+            self.fit(
+                170.,
+                y - 33.,
+                302.,
+                20.,
+                if ch.selected { COOL } else { WHITE },
+                &ch.label,
+            );
+            self.fit(170., y + 5., 304., 16., LABEL, &b.objective);
+            let l = &b.level;
+            let w = usize::from(l.compactor_min_line_cells);
+            let rows = l
+                .obstacles
+                .iter()
+                .map(|cell| cell[1] + 1)
+                .max()
+                .unwrap_or(1);
+            let size = (88. / f32::from(rows)).min(22.);
+            for row in 0..rows {
+                for col in 0..w {
+                    let cx = 590. + (w as f32 * 0.5 - col as f32 - 0.5) * size;
+                    let cy = y + (f32::from(rows) * 0.5 - f32::from(row) - 0.5) * size;
+                    self.rect(cx, cy, size - 1., size - 1., STEEL);
+                    if let Some(cell) = l
+                        .obstacles
+                        .iter()
+                        .find(|c| c[0] as usize == col && c[1] == row)
+                    {
+                        self.special(cx, cy, size, 0., cell[2], false);
+                    }
+                }
+            }
+            let belt = l.piece_queue.as_deref().unwrap_or_default();
+            let step = (310. / belt.len() as f32).min(74.);
+            let start = self.0.len();
+            for (j, (&piece, &material)) in belt.iter().zip(&l.piece_materials).enumerate() {
+                let px = 865. + (j as f32 + 0.5 - belt.len() as f32 * 0.5) * step;
+                let scale = (step / 4.4).min(16.);
+                if l.piece_size == 4 {
+                    self.preview(piece, material, 0, [px, y - 9.], scale);
+                } else {
+                    let pts = crate::sim::special_cells(piece, l.piece_size);
+                    let half = pts.iter().map(|p| p[0]).fold(0., f32::max) * 0.5;
+                    for [dx, dy] in pts {
+                        self.special(
+                            px + (dx - half) * scale,
+                            y - 12. + dy * scale,
+                            scale,
+                            0.,
+                            material,
+                            false,
+                        );
+                    }
+                }
+            }
+            self.cargo_set(start, usize::from(l.id));
+            let mut tx = 836.;
+            for (j, &rank) in b.rig.iter().enumerate() {
+                if rank > 0 {
+                    self.system_art(j, [tx, y + 30.], 29., 0., COOL);
+                    tx += 48.;
+                }
+            }
+            if ch.selected {
+                self.glyph([1082., y, 31., 31.], COOL, [0, 1, 3, 134, 204, 120, 48, 0]);
+            } else {
+                self.caption(1084., y, 81., 16., if on { GOLD } else { LABEL }, "PLAY >");
+            }
+        }
+        if let Some(ch) = m.items.get(focus) {
+            self.paragraph(329., 588., 301., 62., LABEL, &ch.detail);
+        }
+        if m.items.len() == 4 {
+            self.fit(
+                696.,
+                607.,
+                425.,
+                17.,
+                COOL,
+                "Clear Tier 1 to open the next set",
+            );
+        }
     }
 
     fn tower(&mut self, m: &Menu, h: &Hub, focus: usize, car: f32, v: &View) {
@@ -352,7 +475,7 @@ impl Batch {
                         y,
                         7.,
                         7.,
-                        if stamped || n == h.top && k < h.contracts {
+                        if stamped || n == h.top && k < h.milestones {
                             GOLD
                         } else {
                             STEEL
@@ -380,7 +503,10 @@ impl Batch {
         self.rect(276., car_y, 17., 33., RECESS);
         self.rect(276., car_y, 6., 6., car_ink);
 
-        let claim = m.items.get(1).is_some_and(|c| c.action == "run:claim");
+        let claim = m
+            .items
+            .get(1)
+            .is_some_and(|c| matches!(c.action.as_str(), "run:claim" | "store:lift"));
         let unlock = h.unlock_phase();
         self.rect(
             630.,
@@ -414,7 +540,13 @@ impl Batch {
                 384.,
                 25.,
                 if arrived { GOLD } else { COOL },
-                &format!("{name} UNLOCKED"),
+                &if h.floor == 10 && h.cleared {
+                    "CAMPAIGN COMPLETE".into()
+                } else if h.floor == 11 {
+                    "TEN SEALS   SKYDECK OPEN".into()
+                } else {
+                    format!("{name} UNLOCKED")
+                },
             );
         } else {
             self.fit(
@@ -434,39 +566,18 @@ impl Batch {
                     format!("Clear Tier {} first", floor - 1)
                 }
             } else if h.cleared {
-                format!("{} of 10 seals", h.seals.iter().filter(|s| **s).count())
-            } else {
                 format!(
-                    "{}   Contracts {}/3",
-                    if h.run_done {
-                        "Run clear"
-                    } else {
-                        "Clear a run"
-                    },
-                    h.contracts
+                    "{} of 10 seals   /   No retries for a seal",
+                    h.seals.iter().filter(|s| **s).count()
                 )
+            } else if h.licence < 10 {
+                "Earn your pilot licence".into()
+            } else if h.run_done {
+                "Run clear. Collect your promotion.".into()
+            } else {
+                format!("Clear all 10 bays on Tier {}", h.top)
             };
-            self.fit(436., 134., 290., 13., LABEL, &objective);
-            self.circle(
-                742.,
-                126.,
-                9.,
-                0.,
-                if h.run_done || h.cleared { COOL } else { STEEL },
-            );
-            for k in 0..3 {
-                self.rect(
-                    767. + 22. * k as f32,
-                    126.,
-                    15.,
-                    15.,
-                    if k < h.contracts || h.cleared {
-                        GOLD
-                    } else {
-                        STEEL
-                    },
-                );
-            }
+            self.fit(436., 134., 382., 13., LABEL, &objective);
         }
         self.rect(716., 211., 592., 81., EDGE);
         self.rect(716., 211., 588., 77., NAVY);
@@ -482,6 +593,61 @@ impl Batch {
         self.caption(467., 221., 54., 26., WHITE, &num);
         self.fit(519., 189., 250., 20., WHITE, &m.subtitle);
         self.fit(519., 218., 250., 14., LABEL, &m.items[0].detail);
+        if (1..=10).contains(&h.floor) {
+            self.rect(716., 399., 592., 268., EDGE);
+            let pic = self.shape([716., 399., 586., 262.], 0, 1.);
+            pic.color = [20 + h.floor, 0, 0, 0];
+            self.rect(716., 501., 586., 70., NAVY);
+            self.0.last_mut().unwrap().color[3] = 221;
+            self.fit(
+                440.,
+                477.,
+                306.,
+                19.,
+                WHITE,
+                crate::progression::level_name(h.floor),
+            );
+            self.fit(
+                440.,
+                505.,
+                322.,
+                15.,
+                LABEL,
+                "Optional   /   Fixed pieces and loaned gear",
+            );
+            if h.floor == h.top && !h.cleared {
+                for (i, bay) in [3, 6, 9, 10].into_iter().enumerate() {
+                    let x = 472. + i as f32 * 72.;
+                    let paid = if i == 3 {
+                        h.run_done
+                    } else {
+                        i < usize::from(h.milestones)
+                    };
+                    self.rect(x, 300., 67., 35., NAVY);
+                    self.caption(
+                        x,
+                        300.,
+                        60.,
+                        13.,
+                        if paid { GOLD } else { LABEL },
+                        &format!("BAY {bay}"),
+                    );
+                }
+                self.rect(905., 300., 171., 35., NAVY);
+                self.caption(905., 300., 162., 14., COOL, "+15 SALVAGE EACH");
+            }
+        } else {
+            let (name, desc) = match h.floor {
+                0 => (
+                    "FLIGHT SCHOOL",
+                    "Learn the cannon, fit Reactor II and earn your licence.",
+                ),
+                11 => ("SKYDECK", "Ten seals earned. A new inspection every day."),
+                _ => ("SANDBOX", "Try any rig, cargo or puzzle condition."),
+            };
+            self.caption(716., 370., 545., 34., GOLD, name);
+            self.caption(716., 420., 554., 16., WHITE, desc);
+        }
         self.rect(716., 590., 592., 73., EDGE);
         self.rect(716., 590., 588., 69., NAVY);
         self.system_art(
@@ -508,7 +674,7 @@ impl Batch {
         );
         for (i, ch) in m.items.iter().enumerate() {
             let rect = ch.bounds.unwrap();
-            let [x, y, w, height] = rect;
+            let [x, y, _, _] = rect;
             let on = i == focus;
             match ch.action.as_str() {
                 "records" | "front" => {
@@ -520,76 +686,8 @@ impl Batch {
                     };
                     self.glyph([x, y, 24., 24.], WHITE, bits);
                 }
-                "run:claim" => (),
+                "run:claim" | "store:lift" => (),
                 id if id.starts_with("floor:") => (),
-                id if id.starts_with("mission:ticket:") => {
-                    let ink = if ch.disabled {
-                        INACTIVE
-                    } else if on {
-                        GOLD
-                    } else {
-                        WHITE
-                    };
-                    self.switch_plate([x, y, w, height], NAVY, if on { GOLD } else { EDGE });
-                    self.fit(x - 80., 305., 138., 15., ink, &ch.label);
-                    self.rect(
-                        x + 71.,
-                        313.,
-                        15.,
-                        15.,
-                        if ch.selected { GOLD } else { STEEL },
-                    );
-                    if ch.disabled {
-                        self.glyph(
-                            [x, 381., 38., 38.],
-                            STEEL,
-                            [60, 102, 102, 255, 231, 231, 255, 0],
-                        );
-                    } else if !ch.preview.is_empty() {
-                        let count = ch.preview.len() as f32;
-                        let size = if count == 1. { 30. } else { 13. };
-                        for (j, &shape) in ch.preview.iter().enumerate() {
-                            let offset = (j as f32 - (count - 1.) * 0.5) * 55.;
-                            self.preview(shape, 0, 0, [x + offset, 374.], size);
-                        }
-                    } else {
-                        for k in 0..6 {
-                            self.rect(
-                                x - 52. + 21. * k as f32,
-                                377.,
-                                18.,
-                                18.,
-                                if k == 2 { STEEL } else { COOL },
-                            );
-                        }
-                        self.rect(x - 10., 355., 18., 18., GOLD);
-                    }
-                    self.caption(x, 421., 158., 13., LABEL, &ch.detail);
-                    let pay = if ch.disabled {
-                        "Locked".into()
-                    } else if ch.reward > 0 {
-                        format!("+{} salvage", ch.reward)
-                    } else if ch.selected {
-                        "Stamped".into()
-                    } else {
-                        "Practice".into()
-                    };
-                    self.fit(
-                        x - 79.,
-                        440.,
-                        162.,
-                        15.,
-                        if ch.disabled { INACTIVE } else { COOL },
-                        &pay,
-                    );
-                    self.lobby_button(
-                        [x, 481., 159., 43.],
-                        if ch.disabled { "LOCKED" } else { "PLAY" },
-                        on,
-                        true,
-                        ch.disabled,
-                    );
-                }
                 _ => self.lobby_button(rect, &ch.label, on, i == 0 && !claim, ch.disabled),
             }
         }

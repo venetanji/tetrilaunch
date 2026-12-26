@@ -52,7 +52,9 @@ pub const SYSTEM_DETAIL: [&str; 10] = [
 pub struct Profile {
     pub mark: u8,
     pub licence: u8,
-    pub tier_contracts: u8,
+    // Previously paid stamps count toward the first three permanent rewards.
+    #[serde(alias = "tier_contracts")]
+    pub milestones: u8,
     pub tier_run_done: bool,
     pub salvage: i32,
     pub claimed_contracts: Vec<String>,
@@ -76,7 +78,7 @@ impl Default for Profile {
         Self {
             mark: 0,
             licence: 0,
-            tier_contracts: 0,
+            milestones: 0,
             tier_run_done: false,
             salvage: 0,
             claimed_contracts: vec![],
@@ -99,7 +101,7 @@ impl Profile {
         self.mark <= 10
             && self.licence <= 10
             && self.best_bay <= 10
-            && self.tier_contracts <= 3
+            && self.milestones <= 3
             && (4..=10).contains(&self.slots)
             && self.salvage >= 0
             && self.loadout[REACTOR] >= 1
@@ -120,7 +122,7 @@ impl Profile {
         self.mark.saturating_add(1).min(10)
     }
     pub fn ready(&self) -> bool {
-        self.mark < 10 && self.tier_run_done && self.tier_contracts >= 3
+        self.mark < 10 && self.tier_run_done
     }
     pub fn skydeck_open(&self) -> bool {
         self.mark >= 10 && (1..=10).all(|t| self.sealed_marks.contains(&t))
@@ -217,37 +219,39 @@ impl Profile {
         if !self.ready() {
             return false;
         }
+        // Old saves may have won the run before completing their contracts.
+        self.milestone(self.tier(), 9);
         self.celebrated_mark = Some(self.mark);
         self.mark += 1;
         self.tier_run_done = false;
-        self.tier_contracts = 0;
+        self.milestones = 0;
         true
     }
-    // The first Tier 10 completion still has a claim button. Subsequently
-    // the same four milestones roll over as soon as the last one lands.
-    fn award(&mut self, qualifies: bool) -> i32 {
-        let share = if qualifies { MILESTONE } else { 0 };
-        self.salvage = self.salvage.saturating_add(share);
-        if self.mark == 10 && self.tier_run_done && self.tier_contracts >= 3 {
-            self.tier_run_done = false;
-            self.tier_contracts = 0;
+    pub fn milestone(&mut self, tier: u8, bay: u8) -> i32 {
+        if tier != self.tier() || !matches!(bay, 3 | 6 | 9) {
+            return 0;
         }
-        share
+        let due = (bay / 3).saturating_sub(self.milestones);
+        self.milestones += due;
+        let earned = i32::from(due) * MILESTONE;
+        self.salvage = self.salvage.saturating_add(earned);
+        earned
     }
-    pub fn record_contract(&mut self, id: &str, tier: u8) -> i32 {
-        if self.claimed_contracts.iter().any(|v| v == id) {
-            // School rescue can pay a previously cleared card exactly until
-            // the first Reactor uprate becomes affordable.
-            let rescue = id == "378114-1-0"
-                && (4..10).contains(&self.licence)
-                && !self.rig_started()
-                && self.salvage < PRICES[REACTOR];
-            return self.award(rescue);
+    // Lesson four advances Tier 1's first installment. A legacy pupil
+    // midway through school can still afford the mandatory Reactor.
+    pub fn school_grant(&mut self) -> i32 {
+        if !(4..10).contains(&self.licence) || self.rig_started() {
+            return 0;
         }
-        self.claimed_contracts.push(id.to_owned());
-        let qualifies = tier == self.tier() && self.tier_contracts < 3;
-        self.tier_contracts += u8::from(qualifies);
-        self.award(qualifies)
+        let grant = self.milestone(1, 3);
+        let shortfall = (PRICES[REACTOR] - self.salvage).max(0);
+        self.salvage += shortfall;
+        grant + shortfall
+    }
+    pub fn record_puzzle(&mut self, id: &str) {
+        if !self.claimed_contracts.iter().any(|a| a == id) {
+            self.claimed_contracts.push(id.to_owned());
+        }
     }
     pub fn record_run(&mut self, mark: u8, bay: u8, won: bool, restarts: u32, filed: bool) -> i32 {
         if !filed {
@@ -258,7 +262,16 @@ impl Profile {
             self.sealed_marks.push(mark);
         }
         let qualifies = won && mark == self.tier() && !self.tier_run_done;
-        self.tier_run_done |= qualifies;
-        self.award(qualifies)
+        if !qualifies {
+            return 0;
+        }
+        let paid = self.milestone(mark, 9) + MILESTONE;
+        self.salvage = self.salvage.saturating_add(MILESTONE);
+        if self.mark == 10 {
+            self.milestones = 0;
+        } else {
+            self.tier_run_done = true;
+        }
+        paid
     }
 }

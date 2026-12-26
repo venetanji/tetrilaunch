@@ -317,6 +317,8 @@ impl Batch {
                 self.caption(x, 250., 136., 15., LABEL, title);
                 self.caption(x, 284., 136., 28., ink, &value);
             }
+        } else if let Some(label) = menu.medal {
+            self.award_badge(10, award_age, Some(label));
         } else if let Some(n) = menu.flight {
             self.wings(n, award_age);
         } else if let Some(i) = choice.and_then(|c| system_choice(&c.action)).or_else(|| {

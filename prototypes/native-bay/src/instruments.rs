@@ -215,6 +215,9 @@ impl Batch {
             };
             let hot = i == 6 && s.active == 1;
             let live = hot || tier > 0 || stock.is_some_and(|(n, _)| n > 0);
+            if h.puzzle_brief.is_some() && !live {
+                continue;
+            }
             let ink = if hot {
                 HOT
             } else if !live {
@@ -318,7 +321,10 @@ impl Batch {
             return;
         }
         self.rect(300., 666., 532., 25., NAVY);
-        if let Some(i) = v.hovered.filter(|&i| i < SYSTEMS.len()) {
+        if let Some(i) = v
+            .hovered
+            .filter(|&i| i < SYSTEMS.len() && (h.puzzle_brief.is_none() || h.rig[i] > 0))
+        {
             self.fit(
                 45.,
                 659.,
@@ -612,80 +618,95 @@ impl Batch {
         }
         self.fit(447., 434., 110., 30., ink, &value);
         self.rect(300., 509., 534., 38., RECESS);
-        for (x, w, label, value, color) in [
-            (45., 83., "ROW", s.row_pay, GOLD),
-            (224., 85., "COST", s.cost, if low { HOT } else { WHITE }),
-        ] {
-            self.fit(x, 493., w, 13., LABEL, label);
-            self.fit(x, 509., w, 17., color, &format!("${value}"));
-        }
-        // The balance already includes this bay's earnings. Show those
-        // earnings beside it throughout the bay, including with effects off.
-        self.resource_icon(Resource::Scrap, [325., 500.], 16., GOLD);
-        self.fit(338., 493., 66., 13., LABEL, "SCRAP");
-        self.fit(317., 509., 43., 17., GOLD, &scrap.to_string());
-        if s.scrap > 0 {
-            self.light([383., 517., 60., 30.], COOL, bank * 0.38);
-            self.fit(
-                364.,
-                509.,
-                41.,
-                16.,
-                if bank > 0.7 { WHITE } else { COOL },
-                &format!("+{}", s.scrap),
-            );
-        }
-        let load = s.blocks.len();
-        let ink = if s.overloaded {
-            HOT
-        } else if load >= h.limit.saturating_sub(8) {
-            GOLD
-        } else {
-            COOL
-        };
-        self.fit(
-            416.,
-            493.,
-            132.,
-            13.,
-            ink,
-            if s.severe {
-                "JAM 2X"
-            } else if s.overloaded {
-                "JAM 1.5X"
-            } else {
-                "BAY LOAD"
-            },
-        );
-        self.gauge(415., 517., 8, 11., load as f32 / h.limit.max(1) as f32, ink);
-        self.fit(510., 509., 47., 16., ink, &format!("{load:02}"));
-        self.combo(s, h.goal_label == "STREAK", chain, c.chain.change < 0);
-        let status = if !quota && s.objective_goal > 0 {
-            format!(
-                "{} {}/{}   {}",
-                h.goal_label, s.objective_current, s.objective_goal, s.hint
-            )
-        } else if !s.hint.is_empty() {
-            s.hint.clone()
-        } else if s.timed {
-            format!("{} LINES   {} LOST", s.lines, s.lost)
-        } else if quota {
-            if s.pieces_left >= 0 {
-                format!("{} SHIPMENTS LEFT", s.pieces_left)
-            } else {
-                "NO LAUNCH FEE".to_string()
+        if let Some(brief) = &h.puzzle_brief {
+            self.fit(45., 501., 511., 17., WHITE, &h.objective.to_uppercase());
+            self.paragraph(45., 535., 511., 62., LABEL, brief);
+            if h.rig.iter().all(|&r| r == 0) {
+                self.fit(
+                    45.,
+                    619.,
+                    490.,
+                    15.,
+                    COOL,
+                    "No tools   /   Use the pieces in order",
+                );
             }
         } else {
-            format!("{} LOST", s.lost)
-        };
-        self.fit(
-            247.,
-            536.,
-            311.,
-            14.,
-            if s.hint.is_empty() { LABEL } else { GOLD },
-            &status,
-        );
+            for (x, w, label, value, color) in [
+                (45., 83., "ROW", s.row_pay, GOLD),
+                (224., 85., "COST", s.cost, if low { HOT } else { WHITE }),
+            ] {
+                self.fit(x, 493., w, 13., LABEL, label);
+                self.fit(x, 509., w, 17., color, &format!("${value}"));
+            }
+            // The balance already includes this bay's earnings. Show those
+            // earnings beside it throughout the bay, including with effects off.
+            self.resource_icon(Resource::Scrap, [325., 500.], 16., GOLD);
+            self.fit(338., 493., 66., 13., LABEL, "SCRAP");
+            self.fit(317., 509., 43., 17., GOLD, &scrap.to_string());
+            if s.scrap > 0 {
+                self.light([383., 517., 60., 30.], COOL, bank * 0.38);
+                self.fit(
+                    364.,
+                    509.,
+                    41.,
+                    16.,
+                    if bank > 0.7 { WHITE } else { COOL },
+                    &format!("+{}", s.scrap),
+                );
+            }
+            let load = s.blocks.len();
+            let ink = if s.overloaded {
+                HOT
+            } else if load >= h.limit.saturating_sub(8) {
+                GOLD
+            } else {
+                COOL
+            };
+            self.fit(
+                416.,
+                493.,
+                132.,
+                13.,
+                ink,
+                if s.severe {
+                    "JAM 2X"
+                } else if s.overloaded {
+                    "JAM 1.5X"
+                } else {
+                    "BAY LOAD"
+                },
+            );
+            self.gauge(415., 517., 8, 11., load as f32 / h.limit.max(1) as f32, ink);
+            self.fit(510., 509., 47., 16., ink, &format!("{load:02}"));
+            self.combo(s, h.goal_label == "STREAK", chain, c.chain.change < 0);
+            let status = if !quota && s.objective_goal > 0 {
+                format!(
+                    "{} {}/{}   {}",
+                    h.goal_label, s.objective_current, s.objective_goal, s.hint
+                )
+            } else if !s.hint.is_empty() {
+                s.hint.clone()
+            } else if s.timed {
+                format!("{} LINES   {} LOST", s.lines, s.lost)
+            } else if quota {
+                if s.pieces_left >= 0 {
+                    format!("{} SHIPMENTS LEFT", s.pieces_left)
+                } else {
+                    "NO LAUNCH FEE".to_string()
+                }
+            } else {
+                format!("{} LOST", s.lost)
+            };
+            self.fit(
+                247.,
+                536.,
+                311.,
+                14.,
+                if s.hint.is_empty() { LABEL } else { GOLD },
+                &status,
+            );
+        }
         self.systems(s, h, v);
         if h.bay.is_some() {
             self.fit(45., 685., 310., 17., WHITE, &h.title);

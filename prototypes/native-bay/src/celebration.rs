@@ -197,6 +197,9 @@ impl Batch {
     }
 
     pub(super) fn wings(&mut self, flight: u8, age: f32) {
+        self.award_badge(flight, age, None);
+    }
+    pub(super) fn award_badge(&mut self, flight: u8, age: f32, medal: Option<&str>) {
         let t = age.min(2.);
         let final_exam = flight == 10;
         let ink = if final_exam { GOLD } else { COOL };
@@ -247,7 +250,9 @@ impl Batch {
             };
             self.glyph([x, y, 32. * scale, 32. * scale], ink, glyph);
         }
-        let label = if final_exam {
+        let label = if let Some(label) = medal {
+            label.into()
+        } else if final_exam {
             "PILOT LICENCE".into()
         } else {
             format!("FLIGHT  {flight:02} / 10")

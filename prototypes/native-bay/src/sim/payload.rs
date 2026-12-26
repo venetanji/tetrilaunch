@@ -55,7 +55,7 @@ impl Sim {
         self.next = self.next_shape(self.serial, &mut bag, &mut seed);
         self.bag = bag;
         self.seed = seed;
-        self.finish = self.live.as_mut().unwrap().belt.draw();
+        self.finish = self.live.as_mut().unwrap().draw_material(self.serial);
         self.rotation = 0;
     }
 

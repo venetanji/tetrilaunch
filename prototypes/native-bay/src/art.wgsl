@@ -159,6 +159,24 @@ fn stamp(bits: vec2u, uv: vec2u) -> bool {
 @group(0) @binding(0) var atlas: texture_2d<f32>;
 @group(0) @binding(1) var yard: texture_2d<f32>;
 @group(0) @binding(2) var lettering: sampler;
+@group(0) @binding(3) var stage: texture_2d<f32>;
+
+// The light sources are painted into each puzzle backdrop. Bass traces the
+// warm fixtures, treble picks out blue glass, and the middle band follows
+// the skyline. Keep the profile of the buildings fixed while aiming.
+fn puzzle_light(uv:vec2f, bands:vec3f, cue:vec4f, time:f32, district:u32) -> vec3f {
+    var pt = clamp(uv,vec2f(0.),vec2f(0.99999));
+    if (district==1u || district==2u || district==6u) && pt.y>0.76 {
+        pt.x += 0.002 * bands.z * sin(380.*pt.y+time*2.);
+    }
+    let col = textureLoad(stage,vec2u(clamp(pt*vec2f(1280.,720.),vec2f(0.),vec2f(1279.,719.))),0).rgb;
+    let light = max(max(col.r,col.g),col.b);
+    let beat = vec3f(bands.x,bands.y,bands.z);
+    let ripple = 0.5+0.5*cos(13.*pt.x - time*1.5 + f32(district));
+    let accents = (beat*0.44 + cue.x*0.11 + cue.w*0.22 + cue.z*0.13*ripple)*smoothstep(0.22,0.8,light);
+    let shade = 0.87 - 0.39*smoothstep(0.59,0.83,pt.x) - 0.14*smoothstep(0.43,0.87,pt.y);
+    return col * (vec3f(1.) + accents) * shade + vec3f(0.016,0.018,0.043);
+}
 
 // Bay 3. Move the painted express in depth along the two converging rails.
 // Coordinates here are in the original 640x360 painting. The inverse of
@@ -736,7 +754,12 @@ fn fs(v: Varyings) -> @location(0) vec4f {
             // Audio onset, outgoing wave, incoming buildup, sustained climax.
             let cue = select(vec4f(0.),vec4f(signal.yz,max(0.,(v.ink.a*255.-1.)/254.),signal.w),v.ink.a>0.);
             a = 1.;
-            if bay<=1u {
+            if bay>20u {
+                // Cover the wide preview window without flattening the painting.
+                let rel = half.x / half.y * (9. / 16.);
+                let uv = 0.5 + p / (2. * half) * min(vec2f(1.), vec2f(rel,1./rel));
+                c = puzzle_light(uv,bands,cue,v.style.z,bay-20u);
+            } else if bay<=1u {
                 c = dusk(sky, v.style.w, level, weights,cue);
             } else {
                 let bar = fract(v.style.y / select(4.,5.,bay==5u));

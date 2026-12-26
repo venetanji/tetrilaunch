@@ -26,6 +26,20 @@ pub(super) struct Live {
     pub quiet: bool,
 }
 
+impl Live {
+    // Both the next preview and actual launch use the same shipment number.
+    fn material_at(level: &Level, belt: &mut MaterialBelt, serial: u32) -> u8 {
+        level
+            .piece_materials
+            .get(serial as usize)
+            .copied()
+            .unwrap_or_else(|| belt.draw())
+    }
+    pub(super) fn draw_material(&mut self, serial: u32) -> u8 {
+        Self::material_at(&self.level, &mut self.belt, serial)
+    }
+}
+
 impl Sim {
     pub fn opening_target(bay: &Bay) -> Option<[f32; 2]> {
         bay.level
@@ -68,7 +82,7 @@ impl Sim {
             config: Some(cfg),
             funds: cfg.funds,
             next,
-            finish: belt.draw(),
+            finish: Live::material_at(l, &mut belt, 0),
             bag: Some(bag),
             weather,
             remaining: if l.song_ticks != 0 {
@@ -117,18 +131,23 @@ impl Sim {
         s.init_world();
         s.angle = -std::f32::consts::PI / 9.;
         s.power = 0.;
-        for (col, &height) in l.standing_wall.iter().enumerate() {
-            for row in 0..height {
-                let h = s.spawn_item(
-                    vector![1260. - col as f32 * CELL, 700. - f32::from(row) * CELL],
-                    Vector::zeros(),
-                    1,
-                    0,
-                );
-                s.cargo[slot(h)].finish = l.standing_wall_material;
-                if l.standing_wall_material == GOLD {
-                    s.bodies[h].set_body_type(RigidBodyType::Fixed, false);
-                }
+        let wall = l
+            .standing_wall
+            .iter()
+            .enumerate()
+            .flat_map(|(col, &height)| {
+                (0..height).map(move |row| [col as u8, row, l.standing_wall_material])
+            });
+        for [col, row, material] in wall.chain(l.obstacles.iter().copied()) {
+            let h = s.spawn_item(
+                vector![1260. - f32::from(col) * CELL, 700. - f32::from(row) * CELL],
+                Vector::zeros(),
+                1,
+                0,
+            );
+            s.cargo[slot(h)].finish = material;
+            if material == GOLD {
+                s.bodies[h].set_body_type(RigidBodyType::Fixed, false);
             }
         }
         if let Some([x, y]) = Self::opening_target(bay) {
@@ -318,7 +337,7 @@ impl Sim {
             scene.queue_finish[0] = if self.armed {
                 self.finish
             } else {
-                l.belt.clone().draw()
+                Live::material_at(level, &mut l.belt.clone(), self.serial + 1)
             };
             scene.queue_rotation[0] = self.turn(queue, if self.armed { self.rotation } else { 0 });
             scene.preview_cells = preview(queue, scene.queue_rotation[0]);

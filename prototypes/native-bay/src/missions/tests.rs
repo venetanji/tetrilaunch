@@ -49,11 +49,8 @@ fn school_requires_first_upgrade_then_uses_it_in_the_real_exam() {
         win(&mut c);
     }
     assert!(!action(&mut c, "mission:flight:4"));
-    choose(&mut c, "mission:contracts");
-    choose(&mut c, "mission:ticket:0");
-    win(&mut c);
     assert_eq!(c.profile.salvage, 15);
-    assert_eq!(c.profile.tier_contracts, 1);
+    assert_eq!(c.profile.milestones, 1);
     assert!(!c.awards.iter().any(|s| s == "FIRST_CONTRACT"));
     assert!(!action(&mut c, "mission:flight:4"));
     choose(&mut c, "run:workshop");
@@ -74,17 +71,18 @@ fn school_requires_first_upgrade_then_uses_it_in_the_real_exam() {
     assert_eq!(c.profile.licence, 10);
     assert_eq!(c.profile.runs, 0);
     choose(&mut c, "home");
+    choose(&mut c, "mission:contracts");
     choose(&mut c, "mission:ticket:0");
     win(&mut c);
-    assert_eq!(c.profile.salvage, 15);
+    assert_eq!(c.profile.salvage, 0);
     assert!(c.awards.iter().any(|s| s == "FIRST_CONTRACT"));
     choose(&mut c, "mission:retry");
     win(&mut c);
-    assert_eq!(c.profile.salvage, 15);
+    assert_eq!(c.profile.salvage, 0);
     choose(&mut c, "mission:ticket:1");
     win(&mut c);
-    assert_eq!(c.profile.tier_contracts, 3);
-    assert_eq!(c.profile.salvage, 30);
+    assert_eq!(c.profile.milestones, 1);
+    assert_eq!(c.profile.salvage, 0);
 }
 
 #[test]
@@ -309,4 +307,44 @@ fn lowering_sandbox_tier_preserves_rebar_but_removes_cryo() {
     c.action("mission:sandbox");
     choose(&mut c, "mission:launch");
     assert_eq!(c.run.unwrap().hazards, [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
+}
+
+#[test]
+fn each_floor_adds_exactly_three_optional_puzzles() {
+    let mut c = Career::default();
+    c.action("skip");
+    let salvage = c.profile.salvage;
+    for tier in 1..=10 {
+        c.profile.mark = tier - 1;
+        c.tier = tier;
+        c.home();
+        choose(&mut c, "mission:contracts");
+        assert_eq!(c.missions.board.len(), 3);
+        assert!(c.missions.board.iter().all(|t| t.tier == tier));
+        assert!(!c
+            .menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .any(|i| i.action == format!("mission:set:{}", tier + 1)));
+        for idx in 0..3 {
+            choose(&mut c, &format!("mission:ticket:{idx}"));
+            assert_eq!(c.bay.as_ref().unwrap().track, usize::from(tier - 1));
+            if idx == 0 {
+                let hint = c.missions.ticket.as_ref().unwrap().hint;
+                let bay = c.bay.as_ref().unwrap().clone();
+                c.finish(Report::default());
+                assert_eq!(c.menu.as_ref().unwrap().info, hint);
+                choose(&mut c, "mission:retry");
+                assert_eq!(c.bay.as_ref().unwrap().level, bay.level);
+            }
+            win(&mut c);
+            assert_eq!(puzzle_count(&c.profile, tier), idx + 1);
+        }
+        assert_eq!(c.profile.salvage, salvage);
+        assert_eq!(c.profile.mark, tier - 1);
+        assert!(!c.profile.ready());
+    }
+    assert_eq!(c.menu.as_ref().unwrap().info, "All 30 puzzles solved!");
 }

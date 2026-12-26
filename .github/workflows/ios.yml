@@ -217,7 +217,7 @@ jobs:
           command -v xcodegen || brew install xcodegen
           xcodegen --version
           rustup show active-toolchain
-          echo "::notice::Rust build uses local pilots without Capacitor login or purchases."
+          echo "::notice::Rust uses local pilots and native RevenueCat purchases."
 
       - name: Require signing and store secrets
         env:
@@ -237,16 +237,15 @@ jobs:
               missing=1
             fi
           done
-          if [ "$CAPACITOR" != "true" ]; then exit "$missing"; fi
           # Same rule as android.yml's store-key guard: verify:store proves the
           # SDK survived tree-shaking, not that a key was set. A build without
           # the key ships with purchases silently disabled — and with the
           # tier-3 gate live, that is a build whose full game cannot be bought.
-          if [ -z "$VITE_REVENUECAT_IOS_KEY" ]; then
-            echo "::error::VITE_REVENUECAT_IOS_KEY is not set — a build made now would have no in-app purchases behind the tier-3 gate."
+          if [[ ! "$VITE_REVENUECAT_IOS_KEY" =~ ^appl_[a-zA-Z0-9_-]+$ ]]; then
+            echo "::error::VITE_REVENUECAT_IOS_KEY must contain the App Store public SDK key."
             missing=1
           fi
-          if [ -z "$VITE_GOOGLE_IOS_CLIENT_ID" ]; then
+          if [[ "$CAPACITOR" == "true" && -z "$VITE_GOOGLE_IOS_CLIENT_ID" ]]; then
             echo "::warning::VITE_GOOGLE_IOS_CLIENT_ID is not set — Google sign-in will be hidden on this build (Apple sign-in still works)."
           fi
           exit $missing
@@ -307,6 +306,7 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          VITE_REVENUECAT_IOS_KEY: ${{ secrets.VITE_REVENUECAT_IOS_KEY }}
         run: ../prototypes/native-bay/ios/build.sh archive
 
       - name: Archive signed Capacitor application

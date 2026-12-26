@@ -11,7 +11,7 @@ fn open(c: &Career, i: usize) -> bool {
     let p = &c.profile;
     i <= LESSONS.len()
         && i <= usize::from(p.licence)
-        && (i < 4 || p.licence >= 10 || (!p.claimed_contracts.is_empty() && p.rig_started()))
+        && (i < 4 || p.licence >= 10 || p.rig_started())
 }
 
 pub(super) fn school(c: &mut Career) {
@@ -20,25 +20,18 @@ pub(super) fn school(c: &mut Career) {
     let n = usize::from(p.licence);
     let mut menu=Menu::new("Flight School").back("home")
         .subtitle(format!("{n} / 10 flights    {} salvage",p.salvage))
-        .info("Clear four lessons, stamp a contract and buy an upgrade. Fly five more lessons with your own rig, then pass the Final Exam.");
+        .info("Clear four lessons and use the salvage to fit Reactor II. Fly five more lessons with your own rig, then pass the Final Exam.");
     let mut next = 0;
     for i in 0..=LESSONS.len() {
         if i == 4 && n < 10 {
-            let done = !p.claimed_contracts.is_empty();
-            menu.items.push(
-                Choice::new("School contract", "mission:contracts")
-                    .disabled(n < 4)
-                    .selected(done)
-                    .detail("Earn salvage for your first upgrade."),
-            );
             menu.items.push(
                 Choice::new("Workshop", "run:workshop")
-                    .disabled(!done || n < 4)
+                    .disabled(n < 4)
                     .selected(p.rig_started())
                     .detail("Buy an upgrade to unlock the next flight."),
             );
             if n == 4 {
-                next = 4 + usize::from(done) + usize::from(done && p.rig_started());
+                next = 4 + usize::from(p.rig_started());
             }
         }
         if n == i && open(c, i) {
@@ -278,16 +271,20 @@ fn guide_text(c: &Career, topic: &Topic) -> (&'static str, &'static str) {
             "Each launch spends funds and each row earns them back. The quota scales with song length. If you spend below the target, recover before the last beat. Up to $150 of your final surplus carries into the next bay.",
         ),
         (true, "clock") => (
-            "One song per bay. The Bay 1 clock starts at {clock}s. Contracts stay untimed.",
+            "One song per bay. The Bay 1 clock starts at {clock}s. Puzzles use limited cargo.",
             "Your balance on the last beat decides the win. Keep shooting for 100 points and 2 refit scrap per extra row, or protect your lead. The Skydeck pays 1 scrap per row. Leave time for the press to pay out. There is no overtime.",
+        ),
+        (true,"axis-cost") => (
+            "Fuel Levy raises the price of each launch by up to $7.",
+            "The total surcharge rises through $1, $2, $4, $5, $6 and $7. Extra levies beyond that have no effect. Reactor Output increases your opening funds and the value of each row.",
         ),
         (true, "axis-time") => (
             "Shift Cut raises the quota in every remaining bay. The song length stays the same.",
-            "Each cut raises the rate you need to earn. Check the next target in the draft before you choose. Loader Magazine gives you more launches per song.",
+            "The rate increase tops out at 20 percent. Check the next target in the draft before you choose. Loader Magazine gives you more launches per song.",
         ),
         (true, "deeprun") => (
             "Ten bays, ten songs. Finish each song at or above quota.",
-            "Each song sets the clock for its bay. Keep your balance above the target or risk another shot for points and scrap. Choose hazards between bays and spend scrap on mounted systems after bays 3, 6 and 9.",
+            "Each song sets the clock for its bay. Keep your balance above the target or risk another shot for points and scrap. The game saves between bays. Resume a draft or refit without losing your seal chance. Restarting an interrupted bay counts as a retry.",
         ),
         _ => (topic.summary, topic.body),
     }
@@ -300,7 +297,7 @@ fn prices(c: &Career, text: &str) -> String {
         run.song_run = true;
         level_for_run(&run)
     } else {
-        base_level(c.profile.tier(), 1)
+        base_level(c.open_tier(), 1)
     };
     let tier = l.mark;
     let step = usize::from(tier - 1) / 2;
@@ -344,7 +341,7 @@ fn topic(c: &mut Career, i: usize) {
     let body = prices(c, body);
     if !c.missions.guide_paused {
         if let Some(d) = DRILLS.iter().find(|d| d.0 == t.id) {
-            let locked = t.tier > c.profile.tier();
+            let locked = t.tier > c.open_tier();
             let label = if locked {
                 format!("Drill opens at Tier {}", t.tier)
             } else {
@@ -387,7 +384,7 @@ pub(super) fn action(c: &mut Career, key: &str, arg: &str) -> bool {
             };
             let Some(i) = TOPICS
                 .iter()
-                .position(|t| t.id == id && t.tier <= c.profile.tier())
+                .position(|t| t.id == id && t.tier <= c.open_tier())
             else {
                 return false;
             };

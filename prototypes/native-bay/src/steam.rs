@@ -31,7 +31,7 @@ struct Awards {
     retry: Option<Instant>,
 }
 
-fn catalog() -> Vec<String> {
+pub(crate) fn catalog() -> Vec<String> {
     #[derive(serde::Deserialize)]
     struct Entry {
         #[serde(rename = "apiName")]

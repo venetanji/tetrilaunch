@@ -333,6 +333,8 @@ impl Native {
     pub(super) fn foreground(&mut self) {
         self.suspended = false;
         self.focused = true;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.c.refresh_store();
         self.last = Instant::now();
     }
     fn release(&mut self) {
@@ -746,7 +748,11 @@ impl Native {
     }
     fn input_point(&self, d: &Display, p: winit::dpi::PhysicalPosition<f64>) -> [f32; 2] {
         let rail = MOBILE && self.c.menu.is_none() && self.error.is_none() && self.sim.is_some();
-        field_point(content_field(d.content(), rail), p.x as f32, p.y as f32)
+        field_point(
+            game_field(d.content(), rail, self.c.settings.left_rail),
+            p.x as f32,
+            p.y as f32,
+        )
     }
     // Don't feed touch events through mouse hover. A turn, including
     // its release after the aiming finger lifts, must never retarget.
@@ -768,7 +774,14 @@ impl Native {
                 return;
             }
             if self.c.menu.is_none() {
-                if let Some(action) = art::touch_command(x, y) {
+                let control_x = if self.c.settings.left_rail && x < 0. {
+                    x + 1280. + RAIL
+                } else if self.c.settings.left_rail && x >= 1280. {
+                    return;
+                } else {
+                    x
+                };
+                if let Some(action) = art::touch_command(control_x, y) {
                     self.command(action);
                     return;
                 }
@@ -925,6 +938,8 @@ impl Native {
                 self.release();
             }
         }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.c.poll_store(_el);
         // Refresh an idle board at the UTC boundary. The day on a launched
         // ticket or Skydeck run stays pinned until the player leaves it.
         if self.c.bay.is_none() && self.error.is_none() && self.c.menu.is_some() {
@@ -939,8 +954,6 @@ impl Native {
                             self.c.hub(h.floor)
                         }
                     }
-                    "Daily contracts" => self.c.action("mission:contracts"),
-                    "Skydeck contracts" => self.c.action("mission:sky-contracts"),
                     "Skydeck" if self.c.menu.as_ref().unwrap().back == "home" => {
                         self.c.action("mission:skydeck")
                     }
@@ -1115,6 +1128,10 @@ impl Native {
             }
             WindowEvent::Focused(f) => {
                 self.focused = f;
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                if f {
+                    self.c.refresh_store();
+                }
                 if !f {
                     self.stop_rumble();
                     self.release();
@@ -1319,6 +1336,8 @@ mod tests {
         for k in [Left, Up, Enter, Down] {
             navigate(&mut c, k);
         }
+        assert_eq!(focused(&c), "mission:contracts");
+        navigate(&mut c, Enter);
         assert!(focused(&c).starts_with("mission:ticket:"));
         navigate(&mut c, Enter);
         assert_eq!(c.bay.as_ref().unwrap().mode, "contract");
@@ -1722,10 +1741,6 @@ mod tests {
             assert_eq!(c.profile.licence, i as u8 + 1, "flight {i} {:?}", c.report);
             storage.flush(&mut c).unwrap();
             if i == 3 {
-                select(&mut c, "mission:contracts");
-                select(&mut c, "mission:ticket:0");
-                fly(&mut c, 0);
-                assert!(c.report.unwrap().won);
                 select(&mut c, "run:workshop");
                 select(&mut c, "run:system:4");
                 select(&mut c, "run:buy:4");
@@ -1857,7 +1872,7 @@ mod tests {
                 }
                 select(&mut c, "run:pay");
             }
-            // Take Rebar Contract on its introductory hand, then a numeric
+            // Take Rebar Cargo on its introductory hand, then a numeric
             // alternative until accepting Rush Order at Final Inspection.
             let axis = [6, 2, 2, 1, 2, 2, 1, 1, 0][bay as usize - 1];
             select(&mut c, &format!("run:pick:{axis}"));
