@@ -11,10 +11,11 @@ const CARGO_HEIGHT: u32 = 32 * TEXELS;
 const GEAR_Y: u32 = CARGO_HEIGHT + TEXELS;
 const THEMES_Y: u32 = GEAR_Y + 384;
 const FLIGHT_Y: u32 = THEMES_Y + 9 * 2 * TEXELS;
-// Two 32-texel strips at the foot of the atlas, mirrored in tear().
-// Keep 6 world units of clearance across both halves at every point.
-const TEAR_DEPTH: u32 = 32;
-const TEAR_GAP: u32 = 18;
+// Two 36-texel strips at the foot of the atlas, mirrored in tear().
+// Keep at least one fully missing pixel on each face at the coarsest mip.
+const TEAR_DEPTH: u32 = 36;
+const TEAR_MIN: u32 = 1 << (LEVELS - 1);
+const TEAR_GAP: u32 = 24;
 const TEARS_Y: u32 = FLIGHT_Y + 4 * plumes::H;
 const HEIGHT: u32 = TEARS_Y + 2 * TEAR_DEPTH;
 const _: () = assert!(HEIGHT <= 8192);
@@ -179,7 +180,7 @@ fn tear_profiles(out: &mut [u8]) {
         let jag =
             tooth(step) * (1. - t) + tooth(step + 1) * t + arc_jitter(seed, along / 2, 1) * 1.5;
         let bite = (TEAR_GAP as f32 * 0.5 + jag).round() as u32;
-        let bite = bite.clamp(1, TEAR_GAP - 1);
+        let bite = bite.clamp(TEAR_MIN, TEAR_GAP - TEAR_MIN);
         for (side, cut) in [bite, TEAR_GAP - bite].into_iter().enumerate() {
             let lit = (step + seed + side as u32).is_multiple_of(2);
             // Recessed corners split into short dark fissures. Leave the
@@ -561,7 +562,12 @@ impl Batch {
     pub(super) fn cargo(&mut self, b: &Block) {
         match b.item {
             Item::Scrap(id) => self.tile(b.x, b.y, CELL, id, b.angle),
-            Item::Special { finish } => self.special(b.x, b.y, CELL, b.angle, finish, b.struck),
+            Item::Special { finish, cuts } => {
+                let sprite = self.0.len();
+                self.special(b.x, b.y, CELL, b.angle, finish, b.struck);
+                // A struck cryo cell also appends a ring after the sprite.
+                self.0[sprite].style[3] = f32::from(cuts);
+            }
             Item::Cargo {
                 cell,
                 turn,
@@ -592,22 +598,7 @@ impl Batch {
 // Bits in texture space, before either rotation. A missing neighbor after
 // a row clear exposes exactly the same edge as a severed joint.
 fn exposed(shape: u8, cell: u8, linked: u8) -> u8 {
-    let cells = cells(shape);
-    let [x, y] = cells[cell as usize];
-    let mut mask = 0;
-    for (i, [a, b]) in cells.into_iter().enumerate() {
-        if linked & (1 << i) != 0 {
-            continue;
-        }
-        mask |= match (a - x, b - y) {
-            (-1., 0.) => 1,
-            (1., 0.) => 2,
-            (0., -1.) => 4,
-            (0., 1.) => 8,
-            _ => 0,
-        };
-    }
-    mask
+    crate::sim::cut_faces(&cells(shape), cell, linked, 0)
 }
 
 #[cfg(test)]
@@ -1030,6 +1021,10 @@ fn both_sides_of_a_tear_interlock_at_every_scale() {
                 let a = cut(0u32);
                 let b = cut(1u32);
                 assert!(
+                    a >= 255 && b >= 255,
+                    "mip {level}, tear {k}, sample {i} still has a flush face ({a}, {b})"
+                );
+                assert!(
                     (a + b).abs_diff((TEAR_GAP * 255) >> level) < 12,
                     "mip {level}, tear {k}, sample {i} has a gap of {a}+{b}"
                 );
@@ -1062,4 +1057,55 @@ fn cutting_any_joint_only_opens_the_two_opposing_faces() {
         }
     }
     assert_eq!(count, 22);
+}
+
+#[test]
+fn every_broken_size_draws_its_exposed_edges_after_a_turn() {
+    use crate::campaign::Bay;
+    use crate::sim::Sim;
+    for size in [2, 4, 5] {
+        for shape in 0..7 {
+            for turn in 0..4 {
+                let mut bay = Bay::default();
+                bay.level.piece_size = size;
+                bay.level.piece_sequence = Some(vec![shape]);
+                bay.level.bond_breaker_charges = 1;
+                let mut sim = Sim::for_bay(&bay);
+                for _ in 0..turn {
+                    sim.rotate();
+                }
+                sim.fire().unwrap();
+                sim.bond().unwrap();
+                let scene = sim.scene();
+                assert_eq!(scene.blocks.len(), size as usize);
+                for block in &scene.blocks {
+                    let mut batch = Batch::default();
+                    batch.cargo(block);
+                    let q = batch.0[0];
+                    let mut expected = 0;
+                    // The block's physical neighbors before it moves away
+                    // identify which sides of the emitted sprite must tear.
+                    for neighbor in &scene.blocks {
+                        let dx = neighbor.x - block.x;
+                        let dy = neighbor.y - block.y;
+                        let u = (dx * q.style[1] + dy * q.style[2]) / CELL;
+                        let v = (dy * q.style[1] - dx * q.style[2]) / CELL;
+                        expected |= match (u.round() as i32, v.round() as i32) {
+                            (-1, 0) => 1,
+                            (1, 0) => 2,
+                            (0, -1) => 4,
+                            (0, 1) => 8,
+                            _ => 0,
+                        };
+                    }
+                    assert_ne!(expected, 0);
+                    assert_eq!(
+                        q.style[3] as u32 & 15,
+                        expected,
+                        "size {size} shape {shape} turn {turn}"
+                    );
+                }
+            }
+        }
+    }
 }

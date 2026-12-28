@@ -254,7 +254,7 @@ impl Sim {
         if self.size() == 4 {
             return offsets(shape, turn).to_vec();
         }
-        let mut cells = special_cells(shape, self.size());
+        let mut cells = special_cells(shape, self.size()).to_vec();
         let n = cells.len() as f32;
         let cx = cells.iter().map(|p| p[0]).sum::<f32>() / n;
         let cy = cells.iter().map(|p| p[1]).sum::<f32>() / n;

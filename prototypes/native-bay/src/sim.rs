@@ -115,6 +115,32 @@ pub fn cells(color: u8) -> [[f32; 2]; 4] {
     }
 }
 
+// Missing neighbors expose the same faces whether the press sheared
+// a spring or a row sale removed its other end. Whole sprites rotate in
+// the renderer. Tiny and bulk tiles stay upright at launch, so turn the
+// face directions themselves for those loads.
+pub(crate) fn cut_faces(cells: &[[f32; 2]], cell: u8, linked: u8, turn: u8) -> u8 {
+    let [x, y] = cells[cell as usize];
+    let mut mask = 0;
+    for (i, [a, b]) in cells.iter().copied().enumerate() {
+        if linked & (1 << i) != 0 {
+            continue;
+        }
+        let (mut dx, mut dy) = (a - x, b - y);
+        for _ in 0..turn {
+            (dx, dy) = (-dy, dx);
+        }
+        mask |= match (dx, dy) {
+            (-1., 0.) => 1,
+            (1., 0.) => 2,
+            (0., -1.) => 4,
+            (0., 1.) => 8,
+            _ => 0,
+        };
+    }
+    mask
+}
+
 pub fn centroid(color: u8) -> [f32; 2] {
     let shape = cells(color);
     std::array::from_fn(|axis| shape.iter().map(|p| p[axis]).sum::<f32>() / 4.)
@@ -912,7 +938,8 @@ impl Sim {
         // Fit a single angle to their interpolated centers while all six
         // links survive. The tile offset already includes the launch turn.
         let mut fit = vec![];
-        let mut check_edges = false;
+        let size = self.size();
+        let mut check_edges = size != 4;
         if self.live.is_some() && self.size() == 4 {
             fit.resize(joints.len(), (0_f32, 0_f32, 0_u8));
             for (h, b) in self.bodies.iter().filter(|(h, _)| self.has_cargo(*h)) {
@@ -945,12 +972,26 @@ impl Sim {
             for (id, joint) in self.impulse.iter() {
                 let (a, b) = (joint.body1, joint.body2);
                 let cargo = self.cargo[slot(a)];
-                if self.welded(id) || fit[cargo.shipment as usize].2 == 4 {
+                if self.welded(id) || fit.get(cargo.shipment as usize).is_some_and(|f| f.2 == 4) {
                     continue;
                 }
-                let shape = cells(self.bodies[a].user_data as u8);
-                let [x, y] = shape[cell(a) as usize];
-                let [u, v] = shape[cell(b) as usize];
+                // Tiny and bulk loads have no fitted whole sprite. A little
+                // rotation on an intact spring must not fabricate a break.
+                if size != 4
+                    && joints[cargo.shipment as usize] == size * (size - 1) / 2
+                    && visible(a)
+                    && visible(b)
+                {
+                    continue;
+                }
+                let color = self.bodies[a].user_data as u8;
+                let positions: &[_] = if size == 4 {
+                    &cells(color)
+                } else {
+                    special_cells(color, size)
+                };
+                let [x, y] = positions[cell(a) as usize];
+                let [u, v] = positions[cell(b) as usize];
                 let (dx, dy) = (u - x, v - y);
                 let adjacent = dx.abs() + dy.abs() == 1.;
                 if !visible(a)
@@ -987,6 +1028,16 @@ impl Sim {
                         item: if self.live.is_some() && (cargo.shipment == 0 || self.size() != 4) {
                             Item::Special {
                                 finish: cargo.finish,
+                                cuts: if cargo.shipment == 0 {
+                                    0
+                                } else {
+                                    cut_faces(
+                                        special_cells(color, size),
+                                        cell(h),
+                                        linked[slot(h)],
+                                        cargo.turn,
+                                    )
+                                },
                             }
                         } else if cargo.shipment == 0 {
                             Item::Scrap(cell(h))

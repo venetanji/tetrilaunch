@@ -51,6 +51,7 @@ pub enum Item {
     Scrap(u8),
     Special {
         finish: u8,
+        cuts: u8,
     },
     Cargo {
         cell: u8,
