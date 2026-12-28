@@ -56,9 +56,9 @@ fn a_surviving_spring_does_not_hide_a_twisted_or_separated_face() {
         }
         s.fire().unwrap();
         let [corner, top, left, bottom] = s.in_flight[0];
-        let links = |s: &Sim| {
+        let links = |s: &Sim, alpha| {
             let mut masks = [0; 4];
-            for b in s.scene().blocks {
+            for b in s.render_scene(alpha).blocks {
                 if let Item::Cargo {
                     cell,
                     linked,
@@ -76,18 +76,31 @@ fn a_surviving_spring_does_not_hide_a_twisted_or_separated_face() {
         // The remaining three corners share two edges and a diagonal spring.
         s.cargo[slot(corner)].blink = Some(0);
         s.elapsed = 20;
-        assert_eq!(links(&s), [0, 12, 10, 6]);
+        assert_eq!(links(&s, 1.), [0, 12, 10, 6]);
+        s.elapsed = 40;
+        assert_eq!(links(&s, 1.), [0, 12, 10, 6]);
         s.remove_and_wake(vec![corner]);
         s.bodies[top].set_rotation(Rotation::new(0.03), true);
-        assert_eq!(links(&s), [0, 12, 10, 6]);
+        s.remember_tears();
+        assert_eq!(links(&s, 1.), [0, 12, 10, 6]);
         // Independent body rotation turns both sides of that seam into
         // exposed cuts, even with the exact original center distance.
         s.bodies[top].set_rotation(Rotation::new(FRAC_PI_2), true);
-        assert_eq!(links(&s), [0, 4, 10, 4]);
+        s.remember_tears();
+        assert_eq!(links(&s, 1.), [0, 4, 10, 4]);
         let away = s.bodies[left].translation() - s.bodies[bottom].translation();
-        let pos = s.bodies[left].translation() + away * 0.25;
+        let origin = *s.bodies[left].translation();
+        let pos = origin + away * 0.25;
         s.bodies[left].set_translation(pos, true);
-        assert_eq!(links(&s), [0, 4, 2, 0]);
+        s.remember_tears();
+        assert_eq!(links(&s, 1.), [0, 4, 2, 0]);
+        // The spring can pull the pieces flush again. That cannot heal a cut.
+        s.bodies[top].set_rotation(Rotation::new(0.), true);
+        s.bodies[left].set_translation(origin, true);
+        s.remember_tears();
+        for alpha in [0., 0.25, 0.5, 0.75, 1.] {
+            assert_eq!(links(&s, alpha), [0, 4, 2, 0]);
+        }
         assert_eq!(s.impulse.len(), 3);
     }
 }
@@ -215,6 +228,32 @@ fn selling_a_row_keeps_only_surviving_links_after_slot_reuse() {
 }
 
 #[test]
+fn bulk_cut_persists_even_when_no_frame_was_drawn_during_the_twist() {
+    let mut s = bay(|l| {
+        l.piece_size = 5;
+        l.piece_sequence = Some(vec![0]);
+    });
+    s.fire().unwrap();
+    let group = s.live.as_ref().unwrap().special_flights[0].clone();
+    s.remove_and_wake(vec![group[4]]);
+    for (i, &h) in group[..4].iter().enumerate() {
+        s.bodies[h].set_translation(vector![1000. + i as f32 * CELL, 520.], true);
+        s.bodies[h].set_linvel(Vector::zeros(), true);
+    }
+    let first = group[0];
+    s.bodies[first].set_rotation(Rotation::new(FRAC_PI_2), true);
+    s.step();
+    s.bodies[first].set_rotation(Rotation::new(0.), true);
+    s.step();
+    for alpha in [0., 0.5, 1.] {
+        let mut blocks = s.render_scene(alpha).blocks;
+        blocks.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert!(matches!(blocks[0].item, Item::Special { cuts: 2, .. }));
+        assert!(matches!(blocks[1].item, Item::Special { cuts: 1, .. }));
+    }
+}
+
+#[test]
 fn tiny_and_bulk_keep_the_cut_on_the_side_of_the_sold_row() {
     for size in [2, 5] {
         let mut s = bay(|l| {
@@ -303,7 +342,9 @@ fn gold_is_persistent_and_materials_control_slot_eligibility() {
         s.bodies[s.press].set_translation(vector![x, 540.], true);
         s.tick = 1;
         if finish == CRYO {
-            s.thaw().unwrap();
+            assert!(matches!(s.thaw(), Some(Event::Thaw(980., 700.))));
+            assert_eq!(s.report().charges[2], 0);
+            assert!(s.thaw().is_none());
         }
         s.settle(&mut vec![]);
         if finish == SLAG {
@@ -578,11 +619,29 @@ fn stranded_cargo_can_be_rescued_behind_the_press_until_the_blink_expires() {
 }
 
 #[test]
+fn hitting_settled_ice_signals_only_the_first_thaw() {
+    let mut s = bay(|_| {});
+    let h = s.spawn(vector![1100., 700.], Vector::zeros(), 0);
+    s.cargo[slot(h)].finish = CRYO;
+    for expected in [1, 0] {
+        let striker = s.spawn(vector![1100., 610.], vector![0., 620.], 0);
+        let thaws = (0..24)
+            .flat_map(|_| s.step())
+            .filter(|e| matches!(e, Event::Thaw(..)))
+            .count();
+        assert_eq!(thaws, expected);
+        assert!(s.cargo[slot(h)].struck);
+        s.remove_and_wake(vec![striker]);
+    }
+}
+
+#[test]
 fn cold_cryo_shatters_on_the_press_without_counting_as_lost_or_a_sale() {
     let mut s = bay(|_| {});
     let h = s.spawn(vector![820., 700.], Vector::zeros(), 0);
     s.cargo[slot(h)].finish = CRYO;
     let events = s.step();
+    assert!(!events.iter().any(|e| matches!(e, Event::Thaw(..))));
     assert!(events.iter().any(|e| matches!(e, Event::Snap(..))));
     assert!(!s.bodies.contains(h));
     assert_eq!(

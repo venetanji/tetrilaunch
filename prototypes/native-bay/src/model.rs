@@ -7,6 +7,7 @@ pub enum Event {
     Volatile(f32, f32),
     Impact(f32, f32),
     Snap(f32, f32),
+    Thaw(f32, f32),
     Overload(f32),
     Clear {
         y: f32,
@@ -34,6 +35,7 @@ pub enum Cue {
     TimeUp,
     Broke,
     Snap,
+    Thaw,
     Overload,
     Pick,
     Mount,
@@ -42,6 +44,7 @@ pub enum Cue {
 // Rows in cargo.png, shared by the belt, launch preview and field.
 pub const REBAR: u8 = 1;
 pub const VOLATILE: u8 = 2;
+pub const CRYO: u8 = 3;
 pub const FINISHES: [&str; 8] = [
     "STANDARD", "REBAR", "VOLATILE", "CRYO", "SLAG", "TAR", "MAGNETIC", "GOLD",
 ];

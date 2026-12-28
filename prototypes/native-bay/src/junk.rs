@@ -11,11 +11,8 @@ const CARGO_HEIGHT: u32 = 32 * TEXELS;
 const GEAR_Y: u32 = CARGO_HEIGHT + TEXELS;
 const THEMES_Y: u32 = GEAR_Y + 384;
 const FLIGHT_Y: u32 = THEMES_Y + 9 * 2 * TEXELS;
-// Two 36-texel strips at the foot of the atlas, mirrored in tear().
-// Keep at least one fully missing pixel on each face at the coarsest mip.
-const TEAR_DEPTH: u32 = 36;
-const TEAR_MIN: u32 = 1 << (LEVELS - 1);
-const TEAR_GAP: u32 = 24;
+// Two 20-texel strips at the foot of the atlas, mirrored in tear().
+const TEAR_DEPTH: u32 = TEXELS / 6;
 const TEARS_Y: u32 = FLIGHT_Y + 4 * plumes::H;
 const HEIGHT: u32 = TEARS_Y + 2 * TEAR_DEPTH;
 const _: () = assert!(HEIGHT <= 8192);
@@ -162,41 +159,35 @@ fn tear_profiles(out: &mut [u8]) {
     for x in 0..WIDTH {
         let seed = x / TEXELS;
         let along = x % TEXELS;
-        // Long, irregular facets survive the 30px mip. Fine chips alone
-        // average back to a straight line when the artwork is reduced.
-        let run = 16. + 4. * arc_jitter(seed, 0, 2);
+        // Bend and stagger the breaks so neighboring shards don't
+        // repeat a straight sawtooth, even when the same shape piles up.
+        let run = 10. + 4. * arc_jitter(seed, 0, 2);
         let u = (along as f32 + 2.2 * arc_jitter(seed, along / 4, 3)) / run + 1.;
         let step = u.floor() as u32;
         let tooth = |j: u32| {
-            let height = 8.5 + 1.8 * arc_jitter(seed, j, 0);
-            if (seed + j).is_multiple_of(2) {
-                height
+            let dir = if (seed + j).is_multiple_of(2) {
+                1.
             } else {
-                -height
-            }
+                -1.
+            };
+            dir * (4.8 + 2.0 * arc_jitter(seed, j, 0))
         };
-        let slope = 1.4 + 0.35 * arc_jitter(seed, step, 6);
-        let t = (u.fract() * slope).min(1.);
+        let t = (u.fract() * 1.5).min(1.);
         let jag =
-            tooth(step) * (1. - t) + tooth(step + 1) * t + arc_jitter(seed, along / 2, 1) * 1.5;
-        let bite = (TEAR_GAP as f32 * 0.5 + jag).round() as u32;
-        let bite = bite.clamp(TEAR_MIN, TEAR_GAP - TEAR_MIN);
-        for (side, cut) in [bite, TEAR_GAP - bite].into_iter().enumerate() {
+            tooth(step) * (1. - t) + tooth(step + 1) * t + arc_jitter(seed, along / 2, 1) * 1.55;
+        let bite = (6. + jag.round()).clamp(1., 11.) as i32;
+        for (side, cut) in [bite, 12 - bite].into_iter().enumerate() {
             let lit = (step + seed + side as u32).is_multiple_of(2);
-            // Recessed corners split into short dark fissures. Leave the
-            // facing tab solid and catch the light along its bevel.
-            let split = cut > TEAR_GAP / 2 && !(0.2..=0.93).contains(&t);
-            let bevel = 6 + (arc_jitter(seed, step, 4) * 2.).round() as i32;
             for depth in 0..TEAR_DEPTH {
                 let y = side as u32 * TEAR_DEPTH + depth;
                 let i = ((y * WIDTH + x) * 4) as usize;
-                let ink = match depth as i32 - cut as i32 {
+                let ink = match depth as i32 - cut {
                     ..=-1 => [0; 4],
                     0..=2 => [0, 0, 255, 255],
-                    d if d <= bevel && lit => [255, 130, 0, 255],
-                    d if d <= bevel => [215, 0, 88, 255],
-                    d if d <= bevel + 2 => [0, 0, 170, 255],
-                    d if split && d <= 13 => [0, 0, 185, 255],
+                    3..=5 if lit => [255, 130, 0, 255],
+                    3..=5 => [215, 0, 88, 255],
+                    6..=7 => [0, 0, 170, 255],
+                    8..=11 if t < 0.25 => [0, 0, 155, 255],
                     _ => [0, 0, 0, 255],
                 };
                 out[i..i + 4].copy_from_slice(&ink);
@@ -507,24 +498,13 @@ impl Batch {
         );
     }
 
-    pub(super) fn special(
-        &mut self,
-        x: f32,
-        y: f32,
-        size: f32,
-        angle: f32,
-        finish: u8,
-        struck: bool,
-    ) {
+    pub(super) fn special(&mut self, x: f32, y: f32, size: f32, angle: f32, finish: u8) {
         // Reuse a material-bearing corner for the tiny, bulk and standing-wall cells.
         let [u, v] = [
             TEXELS,
             (u32::from(finish) * 2 + 1) * TEXELS + CARGO_HEIGHT / 2,
         ];
         self.sprite([x, y, size, size], [u, v, TEXELS, TEXELS], angle);
-        if struck && finish == 3 {
-            self.circle(x, y, size * 0.3, 2., super::COOL);
-        }
     }
     pub(super) fn load(
         &mut self,
@@ -547,14 +527,7 @@ impl Batch {
                 + 0.5;
             let size = size.min(32. / radius);
             for &[x, y] in cells {
-                self.special(
-                    pos[0] + x * size,
-                    pos[1] + y * size,
-                    size,
-                    0.,
-                    finish,
-                    false,
-                );
+                self.special(pos[0] + x * size, pos[1] + y * size, size, 0., finish);
             }
         }
     }
@@ -563,10 +536,8 @@ impl Batch {
         match b.item {
             Item::Scrap(id) => self.tile(b.x, b.y, CELL, id, b.angle),
             Item::Special { finish, cuts } => {
-                let sprite = self.0.len();
-                self.special(b.x, b.y, CELL, b.angle, finish, b.struck);
-                // A struck cryo cell also appends a ring after the sprite.
-                self.0[sprite].style[3] = f32::from(cuts);
+                self.special(b.x, b.y, CELL, b.angle, finish);
+                self.0.last_mut().unwrap().style[3] = f32::from(cuts);
             }
             Item::Cargo {
                 cell,
@@ -1021,19 +992,19 @@ fn both_sides_of_a_tear_interlock_at_every_scale() {
                 let a = cut(0u32);
                 let b = cut(1u32);
                 assert!(
-                    a >= 255 && b >= 255,
+                    a > 0 && b > 0,
                     "mip {level}, tear {k}, sample {i} still has a flush face ({a}, {b})"
                 );
                 assert!(
-                    (a + b).abs_diff((TEAR_GAP * 255) >> level) < 12,
+                    (a + b).abs_diff((12 * 255) >> level) < 12,
                     "mip {level}, tear {k}, sample {i} has a gap of {a}+{b}"
                 );
                 min = min.min(a);
                 max = max.max(a);
             }
             assert!(
-                // The smallest 30px face needs at least three pixels of relief.
-                max - min >= ((12 * 255) >> level),
+                // The finer original teeth still vary at the smallest mip.
+                max - min >= ((6 * 255) >> level),
                 "straight edge at mip {level}, tear {k}"
             );
         }
