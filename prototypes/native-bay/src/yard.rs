@@ -1,6 +1,6 @@
 // All rectangles are in the same 1280x720 coordinate system as the cannon.
 use super::*;
-use crate::campaign::{Menu, PadStyle};
+use crate::campaign::{Binding, Menu};
 
 pub const PAGE: usize = if crate::MOBILE { 4 } else { 8 };
 const ROW: f32 = 400. / PAGE as f32;
@@ -212,7 +212,10 @@ impl Batch {
                 self.light([215., y, 214., 39.], GOLD, 0.13);
             }
             let font = if crate::MOBILE { 22. } else { 18. };
-            if let Some(n) = system_choice(&ch.action) {
+            if let Some(binding) = &ch.binding {
+                self.fit(165., y - font * 0.5, 311., font, color, &ch.label);
+                self.prompt(546., y, 112., 28., binding);
+            } else if let Some(n) = system_choice(&ch.action) {
                 self.system_art(n, [176., y], 38., 0., color);
                 self.fit(202., y - font * 0.5, 403., font, color, &ch.label);
             } else {
@@ -242,22 +245,20 @@ impl Batch {
         }
         if !menu.back.is_empty() {
             self.switch_plate([230., 613., 190., FOOT], RECESS, EDGE);
-            self.fit(
-                157.,
-                605.,
-                159.,
+            if !crate::MOBILE || menu.pad.is_some() {
+                self.prompt(186., 613., 66., 25., &Binding::menu(menu.pad, false));
+            }
+            self.caption(
+                if crate::MOBILE && menu.pad.is_none() {
+                    230.
+                } else {
+                    263.
+                },
+                613.,
+                94.,
                 16.,
                 WHITE,
-                &format!(
-                    "{}  {}",
-                    match menu.pad {
-                        Some(PadStyle::PlayStation) => "Circle",
-                        Some(PadStyle::Standard) => "B",
-                        None if crate::MOBILE => "<",
-                        None => "ESC",
-                    },
-                    if home { "EXIT" } else { "BACK" }
-                ),
+                if home { "EXIT" } else { "BACK" },
             );
         }
         if menu.items.len() > PAGE {
@@ -426,33 +427,64 @@ impl Batch {
                 if ch.selected { COOL } else { GOLD },
                 &ch.label.to_uppercase(),
             );
-            self.paragraph(696., 480., 435., 142., WHITE, &ch.detail);
+            if let Some(binding) = &ch.binding {
+                self.prompt(781., 533., 164., 50., binding);
+                self.fit(885., 522., 237., 21., WHITE, binding.name());
+            } else {
+                self.paragraph(696., 480., 435., 142., WHITE, &ch.detail);
+            }
         }
         self.menu_footer(menu);
     }
 
     fn menu_footer(&mut self, menu: &Menu) {
-        let enter = match menu.pad {
-            Some(PadStyle::PlayStation) => "CROSS",
-            Some(PadStyle::Standard) => "A",
-            None => "ENTER",
-        };
-        let text = if crate::MOBILE && menu.pad.is_none() {
-            if menu.is_draft() {
-                "TAP A CARD TO CHOOSE".to_string()
-            } else {
-                return;
-            }
-        } else if menu.is_draft() {
-            format!("LEFT / RIGHT   CHOOSE      {enter}   TOGGLE      DOWN   GO TO LAUNCH")
-        } else if menu.items.len() > PAGE {
-            format!("UP / DOWN   SELECT      {enter}   CONFIRM      LEFT / RIGHT   PAGE")
-        } else {
-            format!("UP / DOWN   SELECT      {enter}   CONFIRM")
-        };
+        let touch = crate::MOBILE && menu.pad.is_none();
+        if touch && !menu.is_draft() {
+            return;
+        }
         self.rect(640., 681., 1080., 38., NAVY);
-        let w = 13.;
-        self.lettering([640., 675.], [w, 15.], true, WHITE, &text);
+        if touch {
+            self.caption(640., 681., 500., 16., WHITE, "TAP A CARD TO CHOOSE");
+            return;
+        }
+        let draft = menu.is_draft();
+        let paged = menu.items.len() > PAGE;
+        let x = if draft || paged { 640. } else { 755. };
+        self.caption(
+            x - 235.,
+            681.,
+            215.,
+            16.,
+            LABEL,
+            if draft {
+                "<  >  CHOOSE"
+            } else {
+                "UP / DOWN   SELECT"
+            },
+        );
+        self.prompt(x - 45., 681., 76., 26., &Binding::menu(menu.pad, true));
+        self.fit(
+            x + 4.,
+            673.,
+            120.,
+            16.,
+            WHITE,
+            if draft { "TOGGLE" } else { "CONFIRM" },
+        );
+        if draft || paged {
+            self.caption(
+                x + 259.,
+                681.,
+                225.,
+                16.,
+                LABEL,
+                if draft {
+                    "DOWN   GO TO LAUNCH"
+                } else {
+                    "<  >   PAGE"
+                },
+            );
+        }
     }
 }
 #[test]

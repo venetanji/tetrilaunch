@@ -46,6 +46,7 @@ pub(super) struct Counters {
     shots: Counter,
 }
 
+#[cfg(test)]
 const NAMES: [&str; 10] = [
     "Bay", "Coils", "Press", "Loader", "Reactor", "Bond", "Demo", "Thaw", "Cushion", "Burner",
 ];
@@ -233,18 +234,13 @@ impl Batch {
     }
 
     fn systems(&mut self, s: &Scene, h: &Hud, v: &View, rack: SystemRack) {
-        let key = |i: usize| {
-            h.pad_hints
-                .as_ref()
-                .map_or(h.hint_keys[i].as_str(), |p| p[i])
-        };
         for (i, rect @ [x, y, _, height]) in rack.plates() {
             let tier = h.rig[i];
             let tall = height > 44.;
             let stock = match i {
-                5 => Some((s.charges[0], 3)),
-                6 => Some((s.charges[1], 4)),
-                7 => Some((s.thaw, 0)),
+                5 => Some((s.charges[0], 7)),
+                6 => Some((s.charges[1], 8)),
+                7 => Some((s.thaw, 9)),
                 _ => None,
             };
             let hot = i == 6 && s.active == 1;
@@ -270,120 +266,104 @@ impl Batch {
             } else {
                 0.
             };
-            let label_y = if tall && stock.is_some() {
-                y - 22.
-            } else {
-                y - 15.
-            };
-            let icon = if stock.is_some() {
-                [x - 34., label_y + 6.]
-            } else {
-                [x - 32., y]
-            };
-            self.system_art(i, icon, if stock.is_some() { 25. } else { 34. }, age, ink);
-            self.fit(
-                if stock.is_some() { x - 22. } else { x - 12. },
-                label_y,
-                if stock.is_some() { 45. } else { 60. },
-                14.,
-                WHITE,
-                NAMES[i],
-            );
-            let pips = if let Some((n, button)) = stock {
-                self.fit(
-                    x + 29.,
-                    label_y,
-                    18.,
-                    15.,
-                    if n == 0 && !hot { LABEL } else { GOLD },
+            // One silhouette, one level meter. Tools reserve the right side
+            // for their live binding, with the charge count beside the icon.
+            let size: f32 = if tall { 46. } else { 32. };
+            let cy = y - if tall { 5. } else { 3. };
+            let mut icon_x = x;
+            if let Some((n, button)) = stock {
+                let show_button = !crate::MOBILE
+                    || matches!(h.bindings[button], crate::campaign::Binding::Pad(..));
+                icon_x -= if show_button { 31. } else { 14. };
+                let count_x = if show_button { x - 7. } else { x + 21. };
+                let enabled = n != 0 || hot;
+                let color = if enabled { GOLD } else { LABEL };
+                self.caption(
+                    count_x,
+                    cy,
+                    19.,
+                    if tall { 21. } else { 18. },
+                    color,
                     &n.to_string(),
                 );
-                self.fit(
-                    x - 43.,
-                    if tall { y - 1. } else { y },
-                    87.,
-                    13.,
-                    if n == 0 && !hot { LABEL } else { ink },
-                    if crate::MOBILE {
-                        if hot {
-                            "ARMED"
-                        } else if n == 0 {
-                            "EMPTY"
-                        } else {
-                            "TAP"
-                        }
-                    } else {
-                        key(button)
-                    },
-                );
-                y + if tall { 22. } else { 15. }
+                if show_button {
+                    let start = self.0.len();
+                    self.prompt(
+                        x + 23.,
+                        cy,
+                        44.,
+                        if tall { 27. } else { 22. },
+                        &h.bindings[button],
+                    );
+                    if !enabled {
+                        self.fade_from(start, 0.5);
+                    }
+                }
+            }
+            let size = if stock.is_some() {
+                size.min(32_f32)
             } else {
-                y + 9.
+                size
             };
+            self.system_art(i, [icon_x, cy], size, age, ink);
             for j in 0..3 {
                 self.rect(
-                    x - 3. + j as f32 * 19.,
-                    pips,
-                    16.,
+                    x + (j as f32 - 1.) * 22.,
+                    y + if tall { 25. } else { 14. },
+                    19.,
                     4.,
                     if j < tier { ink } else { STEEL },
                 );
             }
         }
-        if crate::MOBILE {
-            return;
+    }
+
+    fn controls(&mut self, h: &Hud, y: f32) {
+        self.rect(300., y, 532., 29., NAVY);
+        self.prompt(72., y, 55., 22., &h.bindings[1]);
+        self.prompt(129., y, 55., 22., &h.bindings[2]);
+        self.fit(161., y - 7., 70., 14., LABEL, "ROTATE");
+        self.prompt(285., y, 77., 22., &h.bindings[0]);
+        self.fit(329., y - 7., 60., 14., LABEL, "FIRE");
+        self.prompt(450., y, 70., 22., &h.bindings[11]);
+        self.fit(489., y - 7., 66., 14., LABEL, "PAUSE");
+    }
+
+    fn bay_status(&mut self, h: &Hud, v: &View, rack: SystemRack) {
+        if !crate::MOBILE {
+            self.controls(h, 666.);
         }
-        self.rect(300., 666., 532., 25., NAVY);
         if let Some(i) = v.hovered.filter(|&i| rack.0.get(i) == Some(&true)) {
+            let detail = if h.rig[i] == 0 {
+                "LOANED".into()
+            } else {
+                format!("LEVEL {} / 3", h.rig[i])
+            };
             self.fit(
                 45.,
-                659.,
-                500.,
-                15.,
+                685.,
+                505.,
+                16.,
                 WHITE,
-                &format!("{}   LEVEL {} / 3", SYSTEMS[i].to_uppercase(), h.rig[i]),
+                &format!("{}   {detail}", SYSTEMS[i].to_uppercase()),
             );
+        } else if h.bay.is_some() && h.hazards.iter().any(|n| *n > 0) {
+            self.fit(45., 685., 310., 17., WHITE, &h.title);
+            let risks: u16 = h.hazards.iter().copied().map(u16::from).sum();
+            self.fit(
+                405.,
+                686.,
+                147.,
+                15.,
+                GOLD,
+                &format!("{risks} RISK{}", if risks == 1 { "" } else { "S" }),
+            );
+        } else if h.bay.is_some() {
+            self.fit(45., 685., 310., 17., WHITE, &h.title);
+            self.fit(370., 686., 181., 15., GOLD, &h.objective);
         } else {
-            let hazard = h
-                .hazards
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| **n > 0)
-                .map(|(i, n)| {
-                    format!(
-                        "{}{}",
-                        [
-                            "Quota",
-                            "Fuel",
-                            if s.song_run { "Rate" } else { "Time" },
-                            "Wind",
-                            "Sweep",
-                            "Ice",
-                            "Bar",
-                            "Slag",
-                            "Vol",
-                            "Tar",
-                            "Mag"
-                        ][i],
-                        n
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            if hazard.is_empty() {
-                self.fit(
-                    45.,
-                    659.,
-                    291.,
-                    14.,
-                    LABEL,
-                    &format!("ROTATE  {} / {}", key(1), key(2)),
-                );
-                self.fit(371., 659., 182., 14., LABEL, &format!("PAUSE  {}", key(5)));
-            } else {
-                self.fit(45., 659., 66., 14., HOT, "RISKS");
-                self.fit(118., 659., 434., 14., WHITE, &hazard);
-            }
+            self.fit(45., 686., 170., 15., COOL, &h.banner);
+            self.fit(219., 685., 339., 17., WHITE, &h.title);
         }
     }
 
@@ -489,7 +469,7 @@ impl Batch {
                 if met {
                     "QUOTA MET"
                 } else {
-                    "FUNDS / QUOTA"
+                    "QUOTA"
                 }
             } else if quota {
                 h.goal_label
@@ -646,14 +626,21 @@ impl Batch {
                 },
             );
             let disabled = s.launches == 0;
-            let undo = if let Some(pad) = h.pad_hints {
-                format!("{}  UNDO", pad[3])
-            } else if crate::MOBILE {
-                "UNDO".into()
+            let undo = &h.bindings[7];
+            if crate::MOBILE && matches!(undo, crate::campaign::Binding::Key(_)) {
+                self.lobby_button(UNDO, "UNDO", false, false, disabled);
             } else {
-                format!("{}  UNDO", h.hint_keys[3])
-            };
-            self.lobby_button(UNDO, &undo, false, false, disabled);
+                self.lobby_button(UNDO, "", false, false, disabled);
+                let start = self.0.len();
+                self.prompt(419., 612., 75., 30., undo);
+                self.fit(469., 602., 76., 20., WHITE, "UNDO");
+                if disabled {
+                    self.fade_from(start, 0.5);
+                }
+                if !crate::MOBILE {
+                    self.controls(h, 667.);
+                }
+            }
             let pieces = crate::fit_rooms::ROOMS[index].pieces;
             self.fit(45., 552., 292., 14., LABEL, "FIRING ORDER");
             let step = (294. / pieces.len() as f32).min(70.);
@@ -676,7 +663,7 @@ impl Batch {
         }
         for (x, w, label, value, color) in [
             (45., 83., "ROW", s.row_pay, GOLD),
-            (224., 85., "COST", s.cost, if low { HOT } else { WHITE }),
+            (238., 70., "COST", s.cost, if low { HOT } else { WHITE }),
         ] {
             self.fit(x, 493., w, 13., LABEL, label);
             self.fit(x, 509., w, 17., color, &format!("${value}"));
@@ -766,12 +753,11 @@ impl Batch {
                 if h.bay.is_some() { GOLD } else { WHITE },
                 detail,
             );
-        } else if h.bay.is_some() {
-            self.fit(45., 685., 310., 17., WHITE, &h.title);
-            self.fit(370., 686., 181., 15., GOLD, &h.objective);
+            if !crate::MOBILE {
+                self.controls(h, 666.);
+            }
         } else {
-            self.fit(45., 686., 170., 15., COOL, &h.banner);
-            self.fit(219., 685., 339., 17., WHITE, &h.title);
+            self.bay_status(h, v, rack);
         }
         if s.menu.is_none() {
             self.bay_banner(s, h);
@@ -1116,7 +1102,7 @@ mod tests {
         };
         assert!(display(1010, 0.).0.contains("QUOTAMET+$10"));
         let (label, width) = display(990, 0.1);
-        assert!(label.contains("FUNDS/QUOTA-$20$990"), "{label}");
+        assert!(label.contains("QUOTA-$20$990"), "{label}");
         assert!(width < 9.);
         assert!(display(990, 1.).0.contains("$10SHORT"));
         let (label, width) = display(1000, 1.1);
@@ -1291,10 +1277,10 @@ mod tests {
             assert_eq!(rack.at(x, y), Some(i));
             assert_eq!(w, 103.);
             assert_eq!(h, if crate::MOBILE && i >= 5 { 72. } else { 44. });
-            assert!(labels.contains(NAMES[i]), "{labels}");
+            assert!(!labels.contains(NAMES[i]), "{labels}");
         }
         assert!(
-            labels.contains("Bond2") && labels.contains("Demo4") && labels.contains("Thaw6"),
+            ["2", "4", "6"].iter().all(|n| labels.contains(n)),
             "{labels}"
         );
         assert_eq!(plates[6].glyph[0], (HOT << 8 | 255).swap_bytes());
@@ -1311,6 +1297,25 @@ mod tests {
             assert_eq!(face.rect, [RAIL_X - crate::RAIL, y, 136., h]);
             assert_eq!(touch_command(face.rect[0] + crate::RAIL, y), Some(command));
         }
+    }
+
+    #[test]
+    fn full_rack_has_one_risk_total_and_hover_reveals_a_single_name() {
+        let h = Hud {
+            rig: [2; 10],
+            bay: Some(3),
+            hazards: [1; 11],
+            ..Default::default()
+        };
+        let rack = SystemRack::new(h.rig, [0; 3]);
+        let mut v = view(0., false);
+        let mut b = Batch::default();
+        b.bay_status(&h, &v, rack);
+        assert!(glyphs(&b).contains("11RISKS"));
+        v.hovered = Some(6);
+        b.0.clear();
+        b.bay_status(&h, &v, rack);
+        assert!(glyphs(&b).contains("DEMOLITIONRACKLEVEL2/3"));
     }
 
     #[test]
@@ -1340,7 +1345,7 @@ mod tests {
                     _ => None,
                 }
             );
-            assert!(glyphs(&b).contains(NAMES[id]));
+            assert!(!glyphs(&b).contains(NAMES[id]));
         }
         assert_eq!(rack.at(40., 600.), None);
         assert_eq!(SystemRack::default().at(300., 603.), None);

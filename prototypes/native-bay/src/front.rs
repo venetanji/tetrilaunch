@@ -148,6 +148,36 @@ impl Lobby {
             Layout::Refit { cards, left, cost } => b.refit_yard(m, focus, cards, *left, *cost),
             Layout::List => unreachable!(),
         }
+        if !crate::MOBILE && !m.items.is_empty() && !m.unlock_fanfare() {
+            let back = !m.back.is_empty();
+            let x = if back { 560. } else { 639. };
+            b.rect(640., 699., if back { 326. } else { 176. }, 36., NAVY);
+            b.prompt(
+                x - 39.,
+                699.,
+                75.,
+                25.,
+                &crate::campaign::Binding::menu(m.pad, true),
+            );
+            b.fit(x + 6., 692., 78., 15., WHITE, "SELECT");
+            if back {
+                b.prompt(
+                    x + 132.,
+                    699.,
+                    66.,
+                    25.,
+                    &crate::campaign::Binding::menu(m.pad, false),
+                );
+                b.fit(
+                    x + 172.,
+                    692.,
+                    66.,
+                    15.,
+                    WHITE,
+                    if m.back == "exit" { "EXIT" } else { "BACK" },
+                );
+            }
+        }
         true
     }
 }

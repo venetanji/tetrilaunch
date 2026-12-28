@@ -150,6 +150,7 @@ pub struct Menu {
 }
 #[derive(Default, Clone, Debug)]
 pub struct Choice {
+    pub binding: Option<Binding>,
     pub bounds: Option<[f32; 4]>,
     pub label: String,
     pub detail: String,
@@ -319,8 +320,7 @@ pub struct Hud {
     pub limit: usize,
     pub complete: bool,
     pub refit: bool,
-    pub hint_keys: [String; 7],
-    pub pad_hints: Option<[&'static str; 6]>,
+    pub bindings: [Binding; 12],
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Record {
@@ -412,7 +412,9 @@ pub struct Career {
     pub paused: bool,
     pub settings: Settings,
     pub feedback: Option<crate::haptics::Pulse>,
+    // A connected pad still has bindings and haptics when the mouse is in use.
     pub pad_style: Option<PadStyle>,
+    pub keyboard_hints: bool,
     pub capture: Option<(bool, usize)>,
     pub slot: usize,
     pub switch: Option<usize>,
@@ -535,11 +537,32 @@ impl Career {
             .as_ref()
             .is_some_and(|r| !r.sandbox && r.skydeck.is_none() && r.bay == 1);
         let blocked = self.run.as_ref().is_some_and(|r| r.skydeck.is_some());
+        // Keep the full equipment and risk names available without crowding
+        // the live rack, including for players without a hover cursor.
+        let describe = |names: &[&str], levels: &[u8]| {
+            names
+                .iter()
+                .zip(levels)
+                .filter(|(_, n)| **n != 0)
+                .map(|(name, n)| format!("{name} {n}"))
+                .collect::<Vec<_>>()
+                .join(" / ")
+        };
+        let mut detail = describe(&progression::SYSTEMS, &bay.rig);
+        if let Some(r) = &self.run {
+            let risks = describe(&progression::HAZARDS, &r.hazards);
+            if !risks.is_empty() {
+                if !detail.is_empty() {
+                    detail.push('\n');
+                }
+                detail.push_str(&risks);
+            }
+        }
         let menu = Menu::new("Paused")
             .subtitle(&bay.title)
             .info(&bay.objective)
             .back("resume")
-            .item(Choice::new("Resume", "resume"))
+            .item(Choice::new("Resume", "resume").detail(detail))
             .item(
                 Choice::new(
                     if single { "Restart run" } else { "Retry bay" },
@@ -872,24 +895,21 @@ impl Career {
         let mut m = Menu::new(if pad { "Controller" } else { "Keyboard" })
             .back("controls")
             .info("Choose an action and press a new control. Assigned controls swap places.");
+        let style = pad.then(|| self.pad_style.unwrap_or_default());
         for (i, name) in LABELS.iter().enumerate() {
-            let key = if pad {
-                self.pad_style
-                    .unwrap_or_default()
-                    .name(self.settings.pads[i])
-                    .to_owned()
-            } else {
-                key_label(&self.settings.keys[i]).to_owned()
-            };
-            m = m.item(Choice::new(
-                format!("{name}   {key}"),
-                format!("bind:{}:{i}", if pad { "p" } else { "k" }),
-            ));
+            let binding = self.settings.binding(i, style);
+            let mut choice =
+                Choice::new(*name, format!("bind:{}:{i}", if pad { "p" } else { "k" }));
+            choice.binding = Some(binding);
+            m.items.push(choice);
         }
         self.show(m.item(Choice::new(
             "Reset bindings",
             if pad { "reset-pads" } else { "reset-keys" },
         )));
+    }
+    pub fn prompt_style(&self) -> Option<PadStyle> {
+        self.pad_style.filter(|_| !self.keyboard_hints)
     }
     pub fn hud(&self) -> Hud {
         let b = self.bay.as_ref().unwrap();
@@ -950,14 +970,38 @@ impl Career {
             limit: (32 + b.level.pile_allowance).max(1) as usize,
             complete: r.is_some() && b.level.id == 10,
             refit: r.is_some() && b.level.id.is_multiple_of(3),
-            pad_hints: self
-                .pad_style
-                .map(|pad| [9, 1, 2, 7, 8, 11].map(|i| pad.name(self.settings.pads[i]))),
-            hint_keys: [9, 1, 2, 7, 8, 11, 0].map(|i| key_label(&self.settings.keys[i]).to_owned()),
+            bindings: std::array::from_fn(|i| self.settings.binding(i, self.prompt_style())),
         }
     }
 }
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Binding {
+    Key(String),
+    Pad(PadStyle, u8),
+}
+impl Default for Binding {
+    fn default() -> Self {
+        Self::Key(String::new())
+    }
+}
+impl Binding {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Key(key) => key_label(key),
+            Self::Pad(style, id) => style.name(*id),
+        }
+    }
+}
+impl Settings {
+    fn binding(&self, action: usize, style: Option<PadStyle>) -> Binding {
+        match style {
+            Some(pad) => Binding::Pad(pad, self.pads[action]),
+            None => Binding::Key(self.keys[action].clone()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum PadStyle {
     #[default]
     Standard,

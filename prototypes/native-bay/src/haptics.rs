@@ -53,6 +53,9 @@ pub struct Pad {
 }
 
 impl Pad {
+    pub fn active(&self) -> Option<GamepadId> {
+        self.active
+    }
     pub fn select(&mut self, id: GamepadId) {
         if self.active != Some(id) {
             self.stop();

@@ -93,6 +93,11 @@ const BELT_CAP: f64 = 1.0 / 3.0;
 const GUST: f32 = 0.015;
 const REACTOR_FUNDS: i32 = 60;
 
+// Extra net funds per reference shift, before scaling to the song.
+// Five base rows on opening tiers. Taper as press speed, harder cargo
+// and spill fines take over. The last two tiers already carry a premium.
+const SONG_PRESSURE: [i32; 10] = [500, 500, 450, 400, 350, 300, 250, 200, 100, 0];
+
 fn economy(level: &mut Level, rung: u8) {
     let n = i32::from(rung) - 1;
     let i = i32::from(level.id) - 1;
@@ -395,10 +400,12 @@ pub fn level_for_run(run: &Run) -> Level {
                 l.slag_bounty *= 7;
             }
         }
-        // Preserve the net earning rate after Shift Cuts and Final Inspection.
+        // Add the same base work to each bay of the tier, including practice.
+        // The shorter ninth song asks for proportionally less. Shift Cuts
+        // still raise the required rate. No surcharge on Skydeck or Tier 10.
         // Only the displayed seconds round up. The quota uses the exact ticks.
         let ticks = crate::tempo::ticks(l.id);
-        let net = f64::from(l.target_score - stock_funds);
+        let net = f64::from(l.target_score - stock_funds + SONG_PRESSURE[usize::from(l.mark - 1)]);
         let shift = f64::from(l.time_limit_sec * 120);
         l.target_score = stock_funds + (net * f64::from(ticks) / shift).round() as i32;
         l.song_ticks = ticks;

@@ -35,6 +35,8 @@ Use `--fullscreen` or press **F11** for borderless fullscreen. Windows starts fu
 | Controller aim | Move the landing outline with the left stick. Release to hold the target. The D-pad trims angle and power. Stick pull switches the left stick to slingshot aim |
 | Controller systems | Square / X for Bond Breaker, Triangle / Y to arm Demolition, L2 / LT for Thaw Lance. Each needs an available charge. Cross / A fires the armed shot |
 
+Button prompts follow the last keyboard, mouse or controller input. Xbox face buttons use coloured letters and PlayStation buttons use shapes. If a driver presents a virtual Xbox controller, the standalone build uses Xbox prompts. The Steam build also checks Steam Input when one controller is connected. Gameplay prompts reflect your bindings. The system rack shows equipment icons, level lights and remaining charges. Hover for a name or pause with Resume selected to see installed systems and risks.
+
 **Haptics** in Settings and controls defaults to on for phones and connected controllers. The lightest tick means the cannon is ready. A shot taps, a loss or blast thumps, and a successful clear gives two beats. Sound and haptics are independent. Use a controller button or stick to direct vibration to that controller. The Steam build uses short pulses on Steam Deck, Steam Controller and Switch Pro when Steam Input identifies one pad. Other controllers use motor rumble where supported.
 
 The HUD shows fitted systems and tools with loaned charges. Up to five fit on a single row. An empty rig gives that space to the bay objective. The Controls menu supports rebinding. Focus loss pauses the bay. The dotted guide follows the center of the rotated outline in free flight. Point at the middle of the gap. The outline stops at the floor or right wall and updates as you rotate. A collision with the press or a pile can deflect the shot. Aim over the striped piston. Fill all the marked slots as it advances. A last shot can still pay out after the clock expires. Press once to skip the final line sweep. Turn effects off for an immediate result and a static Flight School badge.
@@ -74,7 +76,7 @@ Use the [native release checklist](../../docs/NATIVE.md) before tagging. The Rus
 
 Run `./target/release/tetrilaunch-bay --song-run --seed 140` to start at the Tier 1 elevator with a disposable pilot. Add `--practice` to select any bay or tier. This mode does not touch saved pilots or Steam. Normal launches save the pilot and run full songs. Use `--clock-run --no-save` to compare the original clock.
 
-Each bay uses the full track. The target keeps the old required net funds per second after hazards, relative to eight launches and a stock Reactor. Shift Cut raises that rate. Upgrades and carry still give you a head start.
+Each bay uses the full track. Your quota depends on the track length and the net funds you need to earn per second. For example, Launch Bay requires $1,683 at Tier 1 and $1,972 at Tier 10. Shift Cut raises the rate. Upgrades and carry still give you a head start.
 
 **Finish the song at or above quota.** The funds bar shifts from blue through mint to lime, then turns gold at quota. MAX marks a full bar. The star marks bonus play. If a launch or spill takes you below quota, the highlight disappears until you recover. Keep shooting for more points and refit scrap, or protect your lead. The last beat includes any press payout on that tick. There is no overtime. A top-out or bankruptcy can still end the attempt early. Up to $150 of your final surplus carries forward.
 

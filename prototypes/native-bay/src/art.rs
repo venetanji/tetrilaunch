@@ -6,6 +6,8 @@ mod celebration;
 mod front;
 #[path = "mobile_menu.rs"]
 mod mobile_menu;
+#[path = "prompts.rs"]
+mod prompts;
 pub use mobile_menu::menu_field;
 #[path = "instruments.rs"]
 mod instruments;

@@ -287,18 +287,27 @@ impl Display {
     }
 
     async fn new(el: &ActiveEventLoop, benchmark: bool) -> Self {
-        let fullscreen = (!benchmark
-            && (std::env::args().any(|a| a == "--fullscreen")
-                || (cfg!(windows) && !std::env::args().any(|a| a == "--windowed"))))
-        .then_some(winit::window::Fullscreen::Borderless(None));
+        let fullscreen = std::env::args().any(|a| a == "--fullscreen")
+            || (!benchmark && cfg!(windows) && !std::env::args().any(|a| a == "--windowed"));
         let attributes = Window::default_attributes()
             .with_title("Tetrilaunch  /  Native Bay")
-            .with_fullscreen(fullscreen)
+            .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
             .with_resizable(!benchmark);
-        // Mobile surfaces belong to the OS. A physical desktop size here
-        // makes UIKit create a small window in one corner of a Retina screen.
+        // Gamescope can keep the first X11 surface and upscale it. Request
+        // the physical output immediately instead of waiting for a resize.
+        // UIKit and Android own their surfaces, including Retina scaling.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        let attributes = attributes.with_inner_size(winit::dpi::PhysicalSize::new(1280, 720));
+        let attributes = if fullscreen {
+            match el
+                .primary_monitor()
+                .or_else(|| el.available_monitors().next())
+            {
+                Some(display) => attributes.with_inner_size(display.size()),
+                None => attributes,
+            }
+        } else {
+            attributes.with_inner_size(winit::dpi::PhysicalSize::new(1280, 720))
+        };
         #[cfg(target_os = "ios")]
         let attributes = {
             use winit::platform::ios::{ValidOrientations, WindowAttributesExtIOS};
