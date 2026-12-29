@@ -43,9 +43,20 @@ The 13 full HD screenshots come from the Rust renderer at `94b1fc1`. The capture
 | Volatile explosion | 8 | 108 | 2088 |
 | Launch Pad | Puzzle 1 | 140 | 635 |
 
-The [gameplay trailer](trailer.mp4) runs 44.57 seconds. It opens with a TV flying across the ringed planet into a triple clear. The quieter passage follows the last two placements in Steel Crown, puzzle 28. The train, crumbling hotel, Foundry eruption and volatile blasts lead to six rows clearing in two waves. The [poster](trailer-poster.jpg) is frame 2576 of the animated title.
+The [gameplay trailer](trailer.mp4) runs 58.42 seconds. It starts at the beginning of Fire Inside and follows the first 128 beats at 140 BPM. The last chord rings out over the animated title. The [poster](trailer-poster.jpg) comes from 56.8 seconds. The master is H.264 at 1920 × 1080, 60 fps and 12.7 Mbps with 48 kHz stereo AAC.
 
-The edit uses beats 240–344 of Fire Inside (about 1:43–2:28 at 140 BPM), the Rust build’s synchronized effects and extra game sounds for the medal and title. Gameplay was captured at normal speed from `94b1fc1` on Vulkan using scripted controls and two physics ticks per frame. The edit cuts in for impacts and skips part of the wait between puzzle launches. The master is H.264 at 1920 × 1080, 60 fps and 17.8 Mbps with 48 kHz stereo AAC.
+The edit follows the TV launch into a triple clear, a passing train and the last two shots of Steel Crown. Six close-ups pair the relevant game sprite with the live landing. All ten campaign tiers appear before the title. The finale clears two rows and then four more.
+
+| Time | Material | Action |
+| --- | --- | --- |
+| 0:14 | Rebar | Bond Breaker splits a reinforced shipment. |
+| 0:18 | Tar | Welded cells hold while nearby bonds snap. |
+| 0:22 | Cryo | The next TV thaws three cells. |
+| 0:31 | Magnetic | A vertical piano rotates into a horizontal bridge. |
+| 0:34 | Slag | A Demolition charge frees a blocked row. |
+| 0:40 | Volatile | The hard landing triggers two blasts. |
+
+The captures use Rust revision 94b1fc1 with the updated crane and chimney light positions in the two Tier 1 shots. The game ran on Vulkan with scripted controls at two physics ticks per frame. The cut skips part of the wait between puzzle launches. The mix uses the game’s effects, with extra cues for the medal and title. The illustrated material panels are part of the trailer edit.
 
 ### Rebuilding the artwork
 
