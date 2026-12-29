@@ -43,7 +43,9 @@ The 13 full HD screenshots come from the Rust renderer at `94b1fc1`. The capture
 | Volatile explosion | 8 | 108 | 2088 |
 | Launch Pad | Puzzle 1 | 140 | 635 |
 
-The [gameplay trailer](trailer.mp4) runs 38.4 seconds. It starts with the television launch and a double clear, visits all ten numbered bays, shows Launch Pad completed and puzzle 30 in progress, then cuts from a triple clear to the new featured capsule. The soundtrack is Fire Inside at 140 BPM with the game’s effects. Gameplay runs at normal speed, with four brief close-ups of the board. The Rust renderer at `94b1fc1` ran on Vulkan with scripted controls and two physics ticks per frame. The [poster](trailer-poster.jpg) is the title card at 35.2 seconds. The video is H.264 at 1920 × 1080, 60 fps and 14.3 Mbps with 48 kHz stereo AAC.
+The [gameplay trailer](trailer.mp4) runs 44.57 seconds. It opens with a TV flying across the ringed planet into a triple clear. The quieter passage follows the last two placements in Steel Crown, puzzle 28. The train, crumbling hotel, Foundry eruption and volatile blasts lead to six rows clearing in two waves. The [poster](trailer-poster.jpg) is frame 2576 of the animated title.
+
+The edit uses beats 240–344 of Fire Inside (about 1:43–2:28 at 140 BPM), the Rust build’s synchronized effects and extra game sounds for the medal and title. Gameplay was captured at normal speed from `94b1fc1` on Vulkan using scripted controls and two physics ticks per frame. The edit cuts in for impacts and skips part of the wait between puzzle launches. The master is H.264 at 1920 × 1080, 60 fps and 17.8 Mbps with 48 kHz stereo AAC.
 
 ### Rebuilding the artwork
 
