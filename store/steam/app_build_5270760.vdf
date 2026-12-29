@@ -43,7 +43,7 @@
 	{
 		// Depot IDs confirmed against the dashboard 2026-09-14.
 		"5270761" "depot_build_5270761.vdf"   // Windows  -> win-unpacked/
-		"5270762" "depot_build_5270762.vdf"   // macOS    -> mac/ (x64; see file)
+		"5270762" "depot_build_5270762.vdf"   // macOS    -> mac/ (universal)
 		"5270763" "depot_build_5270763.vdf"   // Linux    -> linux-unpacked/
 	}
 }
