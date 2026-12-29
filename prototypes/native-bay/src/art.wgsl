@@ -750,7 +750,7 @@ fn rail(p: vec2f, size: vec2f, side: f32, signal: vec3f, drive: vec2f) -> vec3f 
 
 // Address both faces by the shared boundary in unrotated cargo space.
 // The final two strips hold matching contours for opposing faces.
-const tear_depth = 32u;
+const tear_depth = 36u;
 fn torn_edge(face: vec4f, seam: u32, along: u32, depth: u32, second: bool, lod: u32, metal: vec3f) -> vec4f {
     let x = seam%21u*120u + along;
     let y = textureDimensions(yard).y - select(2u,1u,second)*tear_depth + depth;
@@ -765,7 +765,10 @@ fn tear(face: vec4f, origin: vec2u, p: vec2u, mask: u32, theme: u32, lod: u32) -
               | select(0u,4u,p.y<tear_depth) | select(0u,8u,p.y>=120u-tear_depth);
     let cut = mask & sides;
     if cut==0u { return face; }
-    let finish=origin.y/240u;
+    // Tiny and bulk loads repeat the same material stamp in the
+    // second half of the sheet. Match its opposite edges to each other.
+    let repeated=origin.y>=1920u;
+    let finish=origin.y/240u%8u;
     var metal=vec3f(0.85,0.58,0.32);
     if finish==1u {metal=vec3f(0.56,0.68,0.77);}
     if finish==2u {metal=vec3f(1.,0.32,0.11);}
@@ -778,11 +781,11 @@ fn tear(face: vec4f, origin: vec2u, p: vec2u, mask: u32, theme: u32, lod: u32) -
     var tile=face;
     if (cut&3u)!=0u {
         let right=(cut&2u)!=0u;
-        tile=torn_edge(tile,key+select(0u,1u,right),p.y,select(p.x,119u-p.x,right),right,lod,metal);
+        tile=torn_edge(tile,key+select(0u,1u,right && !repeated),p.y,select(p.x,119u-p.x,right),right,lod,metal);
     }
     if (cut&12u)!=0u {
         let bottom=(cut&8u)!=0u;
-        tile=torn_edge(tile,key+select(5u,12u,bottom),p.x,select(p.y,119u-p.y,bottom),bottom,lod,metal);
+        tile=torn_edge(tile,key+select(5u,12u,bottom && !repeated),p.x,select(p.y,119u-p.y,bottom),bottom,lod,metal);
     }
     return tile;
 }

@@ -92,6 +92,175 @@ fn a_surviving_spring_does_not_hide_a_twisted_or_separated_face() {
     }
 }
 
+// Inspect the final render data by original cell ID. Arena iteration order
+// changes when the next load occupies the slots freed by a sale.
+fn fragment_links(scene: Scene, shape: u8, turn: u8) -> [Option<u8>; 4] {
+    let mut masks = [None; 4];
+    for b in scene.blocks {
+        if let Item::Cargo {
+            cell,
+            turn: actual,
+            linked,
+            intact,
+            ..
+        } = b.item
+        {
+            assert_eq!((b.color, actual), (shape, turn));
+            assert!(!intact, "whole stamp after losing a joint on cell {cell}");
+            assert!(masks[cell as usize].replace(linked).is_none());
+        }
+    }
+    masks
+}
+
+#[test]
+fn pressure_exposes_both_faces_even_when_the_stem_stays_flush() {
+    for returning in [false, true] {
+        let mut s = bay(|l| l.piece_sequence = Some(vec![2]));
+        // Turn the T so just its stem (cell 3) meets the press.
+        for _ in 0..3 {
+            s.rotate();
+        }
+        s.fire().unwrap();
+        let group = s.in_flight[0];
+        for (h, [x, y]) in
+            group
+                .into_iter()
+                .zip([[860., 520.], [860., 560.], [860., 600.], [820., 560.]])
+        {
+            s.bodies[h].set_translation(vector![x, y], true);
+            s.bodies[h].set_linvel(Vector::zeros(), true);
+        }
+        s.tick = if returning { s.stroke() + 3 } else { 3 };
+        let mut events = vec![];
+        s.fracture(800., &mut events);
+        assert_eq!(events.len(), 3);
+        assert_eq!(s.impulse.len(), 3);
+        let expected = [6, 5, 3, 0].map(Some);
+        assert_eq!(fragment_links(s.scene(), 2, 1), expected);
+        // Even if it falls back into the same gap it cannot hide the break.
+        for y in [650., 560.] {
+            s.bodies[group[3]].set_translation(vector![820., y], true);
+            assert_eq!(fragment_links(s.scene(), 2, 1), expected);
+        }
+    }
+}
+
+#[test]
+fn selling_a_row_keeps_only_surviving_links_after_slot_reuse() {
+    for shape in 0..7 {
+        for turn in 0..4 {
+            let points = offsets(shape, turn);
+            let right = points.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+            let bottom = points.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+            let cells = points.map(|[x, y]| [1260. + x - right, 700. + y - bottom]);
+            // Sell each distinct occupied row, including middle rows where
+            // the survivors may share only a long, non-face spring.
+            for (row, [_, y]) in cells.into_iter().enumerate() {
+                if cells[..row].iter().any(|p| p[1] == y) || cells.iter().all(|p| p[1] == y) {
+                    continue;
+                }
+                let mut s = bay(|l| l.piece_sequence = Some(vec![shape]));
+                for _ in 0..(turn + 4 - initial_turn(shape)) % 4 {
+                    s.rotate();
+                }
+                s.fire().unwrap();
+                let group = s.in_flight[0];
+                let mut remaining = 0u8;
+                for (i, h) in group.into_iter().enumerate() {
+                    let [x, v] = cells[i];
+                    s.bodies[h].set_translation(vector![x, v], true);
+                    s.bodies[h].set_linvel(Vector::zeros(), true);
+                    if v != y {
+                        remaining |= 1 << i;
+                    }
+                }
+                for col in 0..8 {
+                    let x = 1260. - col as f32 * CELL;
+                    if !cells.contains(&[x, y]) {
+                        s.spawn(vector![x, y], Vector::zeros(), 0);
+                    }
+                }
+                s.bodies[s.press].set_translation(vector![947., 540.], true);
+                s.tick = 1;
+                let mut events = vec![];
+                s.settle(&mut events);
+                assert!(
+                    matches!(events.as_slice(), [Event::Clear { y: sold, slots: 8, .. }] if *sold == y)
+                );
+                let expected = std::array::from_fn(|i| {
+                    (remaining & (1 << i) != 0).then_some(remaining & !(1 << i))
+                });
+                assert_eq!(fragment_links(s.scene(), shape, turn), expected);
+
+                // Refill the same eight slots with unrelated cargo. Neither
+                // matching coordinates nor recycled handles can heal the seam.
+                let replacements: [_; 8] = std::array::from_fn(|col| {
+                    s.spawn(
+                        vector![1260. - col as f32 * CELL, y],
+                        Vector::zeros(),
+                        shape,
+                    )
+                });
+                for (i, h) in group.into_iter().enumerate() {
+                    if cells[i][1] == y {
+                        assert!(!s.bodies.contains(h));
+                        assert!(replacements.iter().any(|&r| slot(r) == slot(h)));
+                    }
+                }
+                assert_eq!(fragment_links(s.render_scene(0.5), shape, turn), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn tiny_and_bulk_keep_the_cut_on_the_side_of_the_sold_row() {
+    for size in [2, 5] {
+        let mut s = bay(|l| {
+            l.piece_size = size;
+            l.piece_sequence = Some(vec![0]);
+        });
+        if size == 2 {
+            s.rotate();
+        }
+        s.fire().unwrap();
+        let group = s.live.as_ref().unwrap().special_flights[0].clone();
+        // The turned domino and the long L both have one cell hanging
+        // below the right end. Only its top should tear when the row sells.
+        for (i, h) in group.into_iter().enumerate() {
+            let pos = if i + 1 == size as usize {
+                vector![1260., 700.]
+            } else {
+                vector![1260. - (size as usize - 2 - i) as f32 * CELL, 660.]
+            };
+            s.bodies[h].set_translation(pos, true);
+            s.bodies[h].set_linvel(Vector::zeros(), true);
+            s.bodies[h].set_rotation(Rotation::new(0.12), true);
+        }
+        assert!(
+            s.scene()
+                .blocks
+                .iter()
+                .all(|b| matches!(b.item, Item::Special { cuts: 0, .. })),
+            "unbroken {size}-cell shipment"
+        );
+        for col in size - 1..8 {
+            s.spawn(vector![1260. - col as f32 * CELL, 660.], Vector::zeros(), 0);
+        }
+        s.bodies[s.press].set_translation(vector![947., 540.], true);
+        s.tick = 1;
+        s.settle(&mut vec![]);
+        let scene = s.scene();
+        assert_eq!(scene.lines, 1);
+        assert_eq!(scene.blocks.len(), 1);
+        assert!(matches!(
+            scene.blocks[0].item,
+            Item::Special { cuts: 4, .. }
+        ));
+    }
+}
+
 #[test]
 fn press_breaks_only_incident_bonds_in_both_directions_and_bond_breaker_ignores_speed() {
     for material in [0, REBAR] {
