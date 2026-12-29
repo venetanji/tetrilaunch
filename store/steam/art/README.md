@@ -43,7 +43,9 @@ The 13 full HD screenshots come from the Rust renderer at `94b1fc1`. The capture
 | Volatile explosion | 8 | 108 | 2088 |
 | Launch Pad | Puzzle 1 | 140 | 635 |
 
-The [gameplay trailer](trailer.mp4) runs 58.42 seconds. It starts at the beginning of Fire Inside and follows the first 128 beats at 140 BPM. The last chord rings out over the animated title. The [poster](trailer-poster.jpg) comes from 56.8 seconds. The master is H.264 at 1920 × 1080, 60 fps and 12.7 Mbps with 48 kHz stereo AAC.
+The [gameplay trailer](trailer.mp4) runs exactly one minute. It opens on the first note of Fire Inside at 140 BPM. At 0:55, the last clear gives way to five seconds of animated key art. The [poster](trailer-poster.jpg) comes from 0:58.75. The master is H.264 at 1920 × 1080, 60 fps and 13.3 Mbps with 48 kHz stereo AAC.
+
+The closing shot uses the unlettered `source/launch.png` as the starting frame for a BFL Studio animation. The 24 fps animation plays at its original speed in the 60 fps edit. The game lettering is composited separately to keep the title sharp. The cannon sound sits under the final chord.
 
 The edit follows the TV launch into a triple clear, a passing train and the last two shots of Steel Crown. Six close-ups pair the relevant game sprite with the live landing. All ten campaign tiers appear before the title. The finale clears two rows and then four more.
 
