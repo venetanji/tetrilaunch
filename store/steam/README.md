@@ -13,7 +13,7 @@ Phase 5 before touching anything here.
 | --- | --- |
 | `app_build_5270760.vdf` | The build. App ID, `ContentRoot`, `Preview`, `SetLive`, and the depot → depot-script map. |
 | `depot_build_5270761.vdf` | Windows depot ← `win-unpacked/` |
-| `depot_build_5270762.vdf` | macOS depot ← `mac/` (x64; runs everywhere via Rosetta 2 — see the file) |
+| `depot_build_5270762.vdf` | macOS depot ← `mac/` (universal) |
 | `depot_build_5270763.vdf` | Linux depot ← `linux-unpacked/` (the Steam Deck one) |
 
 **`output/` is gitignored** — it is the `BuildOutput` cache and logs.
@@ -75,7 +75,7 @@ path that stops existing fails loudly.
 | Depot | Content root | Launch binary / target |
 | --- | --- | --- |
 | Windows `5270761` | `app/desktop/release/win-unpacked/` | `Tetrilaunch.exe` |
-| macOS `5270762` | `app/desktop/release/mac/` (x64) | `Tetrilaunch.app` |
+| macOS `5270762` | `app/desktop/release/mac/` (universal) | `Tetrilaunch.app` |
 | Linux `5270763` | `app/desktop/release/linux-unpacked/` | `tetrilaunch` (lowercase) |
 
 Three things about that table:
@@ -83,11 +83,10 @@ Three things about that table:
 - **The Linux binary is lowercase.** `tetrilaunch`, not `Tetrilaunch` — see
   `linux.executableName`. A launch option that disagrees installs and never
   starts.
-- **macOS ships x64, on purpose.** A Steam depot is chosen by OS, not CPU, so one
-  Mac depot must run on every Mac; x64 does (native on Intel, Rosetta 2 on Apple
-  Silicon) from an artifact CI already builds. Native-arm64 / universal is a
-  documented follow-up (`docs/STEAM.md`), not the first cut. `release/mac-arm64/`
-  holds the arm64 tree if we switch.
+- **macOS ships one universal app.** The native workflow combines the two Rust
+  executables before Developer ID signing and notarization. It verifies Intel
+  and Apple silicon support in both the game and its bundled Steam library.
+  Direct downloads still use separate DMGs.
 - **`dist:steam` builds the host platform and host arch only.** For anything
   else, drive electron-builder directly (`npx electron-builder --dir --linux`
   and so on) from `app/desktop/`, or let CI's matrix do it.

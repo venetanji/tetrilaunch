@@ -98,20 +98,29 @@ ENTRY
     fi
     ;;
 macOS)
-    # Steam uses the x64 .app on both platforms, as pinned by depot 5270762.
-    archs=(x86_64)
-    if [[ $steam != true ]]; then archs+=(aarch64); fi
     mkdir "$stage/game.iconset"
     for size in 16 32 128 256 512; do
         sips -z "$size" "$size" "$icons/icon.png" --out "$stage/game.iconset/icon_${size}x${size}.png" >/dev/null
         sips -z "$((2*size))" "$((2*size))" "$icons/icon.png" --out "$stage/game.iconset/icon_${size}x${size}@2x.png" >/dev/null
     done
     iconutil -c icns "$stage/game.iconset"
-    for arch in "${archs[@]}"; do
+    for arch in x86_64 aarch64; do
         rustup target add "$arch-apple-darwin"
         build "$arch-apple-darwin"
+        # Steam installs one bundle. Patch each thin binary before joining
+        # them so neither slice retains a build-machine SDK path.
+        if [[ $steam == true ]]; then
+            thin="$stage/$arch"
+            install -m755 "$exe" "$thin"
+            dep=$(otool -L "$thin" | awk '/libsteam_api.dylib/ {print $1}')
+            test -n "$dep"
+            install_name_tool -change "$dep" '@executable_path/libsteam_api.dylib' "$thin"
+            if [[ $arch == x86_64 ]]; then continue; fi
+            lipo -create "$stage/x86_64" "$stage/aarch64" -output "$stage/Tetrilaunch"
+            exe="$stage/Tetrilaunch"
+        fi
         dir=mac
-        if [[ $arch == aarch64 ]]; then dir=mac-arm64; fi
+        if [[ $steam != true && $arch == aarch64 ]]; then dir=mac-arm64; fi
         contents="$out/$dir/Tetrilaunch.app/Contents"
         mkdir "$out/$dir"
         mkdir -p "$contents/MacOS" "$contents/Resources"
@@ -121,9 +130,6 @@ macOS)
         plutil -lint "$contents/Info.plist"
         if [[ $steam == true ]]; then
             cp "$sdk/libsteam_api.dylib" "$contents/MacOS/"
-            dep=$(otool -L "$exe" | awk '/libsteam_api.dylib/ {print $1}')
-            test -n "$dep"
-            install_name_tool -change "$dep" '@executable_path/libsteam_api.dylib' "$contents/MacOS/Tetrilaunch"
         fi
     done
     ;;

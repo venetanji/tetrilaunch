@@ -91,6 +91,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Verify universal Steam bundle without publishing
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          STEAM_DEPOT_BUILD: true
+        run: |
+          set -euo pipefail
+          mv app/desktop/release "$RUNNER_TEMP/standalone"
+          bash prototypes/native-bay/desktop/package.sh
+          bash prototypes/native-bay/desktop/macos.sh preview
+
   package:
     if: github.event_name != 'pull_request' && !contains(github.ref, '-testflight.')
     name: ${{ matrix.name }}

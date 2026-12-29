@@ -51,7 +51,17 @@ for arch in x64 arm64; do
         codesign --sign "$identity" "${flags[@]}" "$sdk"
     fi
     codesign --sign "$identity" "${flags[@]}" "$app"
-    codesign --verify --deep --strict "$app"
+    codesign --verify --deep --strict --all-architectures "$app"
+    if [[ ${STEAM_DEPOT_BUILD:-false} == true ]]; then
+        game="$app/Contents/MacOS/Tetrilaunch"
+        for binary in "$game" "$sdk"; do
+            lipo "$binary" -verify_arch x86_64 arm64
+            lipo -info "$binary"
+        done
+        for cpu in x86_64 arm64; do
+            otool -arch "$cpu" -L "$game" | grep -F '@executable_path/libsteam_api.dylib'
+        done
+    fi
     if [[ $1 == distribution ]]; then
         ditto -c -k --keepParent "$app" "$temp/$arch.zip"
         notarize "$temp/$arch.zip" "$app"
