@@ -1165,9 +1165,8 @@ impl Native {
         self.audio.route(&scene, v);
         v.beat = self.audio.update(v.paused, false, &self.events);
         if end_sweep {
-            if scene.song_run {
-                scene.finish_age = Some((v.time + SWEEP - self.clear_until).max(0.));
-            }
+            // Keep the end marker even when hiding the verdict for a line clear.
+            scene.finish_age = Some((v.time + SWEEP - self.clear_until).max(0.));
             scene.menu = None;
             scene.over = false;
             scene.guide.clear();

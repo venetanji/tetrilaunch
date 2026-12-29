@@ -630,6 +630,36 @@ fn reduced_sheets_keep_coverage_and_the_tv_rim() {
 #[test]
 fn launch_bay_keeps_the_sky_open_and_the_crane_edges_translucent() {
     let data = launch_bay();
+    // The lights must land on the painted crane and stack, using the same
+    // crop the GPU sees. A transparent pixel here means a floating lamp.
+    let mut b = Batch::default();
+    b.yard_skyline();
+    let [cx, cy, w, h] = b.0[0].rect;
+    b.song_lights(
+        1,
+        super::Beat {
+            available: true,
+            ..Default::default()
+        },
+    );
+    let alpha = |x: f32, y: f32| {
+        let u = ((0.5 + (x - cx) / w) * YARD_W as f32) as usize;
+        let v = ((0.5 + (y - cy) / h) * YARD_H as f32) as usize;
+        data[(v * YARD_W as usize + u) * 4 + 3]
+    };
+    let mut mounted = 0;
+    for shape in &b.0 {
+        let [x, y, width, height] = shape.rect;
+        if [width, height] == [75., 44.] {
+            assert_eq!(alpha(x, y - 5.), 0, "vent must open into the sky");
+        } else if [width, height] != [6., 4.] {
+            continue;
+        }
+        assert!(alpha(x, y) > 128, "light over empty sky at {x}, {y}");
+        mounted += 1;
+    }
+    assert_eq!(mounted, 5);
+
     let mut offset = 0;
     for level in 0..LEVELS {
         let (width, height) = ((YARD_W >> level) as usize, (YARD_H >> level) as usize);

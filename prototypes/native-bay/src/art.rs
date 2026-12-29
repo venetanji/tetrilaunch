@@ -244,8 +244,27 @@ fn location(scene: &Scene, view: &View) -> usize {
     }
 }
 
+// The stinger replaces the recording and its clock. Keep both the last
+// visible beat (including the smoothed phase) and the scenery timer while
+// the sweep, receipt or loss is showing. The HUD and particles keep ticking.
+#[derive(Default)]
+struct Backdrop {
+    beat: Beat,
+    time: f32,
+}
+
+impl Backdrop {
+    fn update(&mut self, scene: &Scene, beat: Beat, time: f32) {
+        if scene.finish_age.is_some() || scene.over || scene.overtime {
+            return;
+        }
+        self.beat = follow_music(self.beat, beat, time - self.time);
+        self.time = time;
+    }
+}
+
 pub struct Art {
-    sky: Beat,
+    backdrop: Backdrop,
     pistons: bay_frame::Pistons,
     lobby: front::Lobby,
     counters: instruments::Counters,
@@ -311,7 +330,7 @@ impl Art {
         let skyline_len = batch.0.len();
         let stage = junk::PuzzleArt::new(device);
         Self {
-            sky: Beat::default(),
+            backdrop: Backdrop::default(),
             pistons: Default::default(),
             lobby: Default::default(),
             counters: Default::default(),
@@ -339,6 +358,7 @@ impl Art {
     }
 
     pub fn reset(&mut self) {
+        self.backdrop = Backdrop::default();
         self.award_at = None;
         self.counters = Default::default();
         self.last_time = 0.;
@@ -352,7 +372,7 @@ impl Art {
             self.bursts.clear();
         }
         self.furnace.update(scene, view.time - self.last_time);
-        self.sky = follow_music(self.sky, view.beat, view.time - self.last_time);
+        self.backdrop.update(scene, view.beat, view.time);
         let elapsed = (view.time - self.last_time).clamp(0., 0.1);
         self.last_time = view.time;
         self.bursts.retain(|(start, e, _)| {
@@ -396,21 +416,22 @@ impl Art {
         }
         // Only Launch Bay uses the original transparent yard silhouette.
         b.0[1].color[3] = if bay == 1 && !puzzle { 255 } else { 0 };
+        let Backdrop { beat, time } = self.backdrop;
         let sky = &mut b.0[0];
-        sky.style[3] = self.sky.phase;
+        sky.style[3] = beat.phase;
         // The sky is opaque. Reserve zero alpha for disabled effects and
         // use the remaining values for the pre-transition buildup.
-        let [moon, eclipse, twins] = if view.fx { self.sky.weights } else { [0.; 3] };
-        let playing = view.fx && self.sky.available;
-        sky.style[1] = if playing { self.sky.position } else { 0. };
+        let [moon, eclipse, twins] = if view.fx { beat.weights } else { [0.; 3] };
+        let playing = view.fx && beat.available;
+        sky.style[1] = if playing { beat.position } else { 0. };
         // The Foundry uses the music cursor for lava flow. Its free time
         // component carries the side-vent envelope to the painted plumes.
         sky.style[2] = if bay == 5 && !puzzle {
-            works::foundry_sides(self.sky.position)
+            works::foundry_sides(beat.position)
         } else {
-            view.time
+            time
         };
-        let d = self.sky.dynamics;
+        let d = beat.dynamics;
         let byte = |v: f32| (255. * v).round() as u8;
         sky.color = [
             bay as u8 + if puzzle { 20 } else { 0 },
@@ -428,21 +449,21 @@ impl Art {
             d.peak
         };
         sky.glyph = [
-            u32::from_le_bytes([self.sky.energy, d.hit, d.change, peak].map(byte)),
+            u32::from_le_bytes([beat.energy, d.hit, d.change, peak].map(byte)),
             u32::from_le_bytes([moon, d.bass, d.mid, d.treble].map(byte)),
         ];
         if view.fx {
-            b.weather(bay, view.time, self.sky.energy);
+            b.weather(bay, time, beat.energy);
             if !puzzle {
-                b.song_lights(bay, self.sky);
+                b.song_lights(bay, beat);
                 if playing {
-                    b.background_actors(bay, self.sky);
+                    b.background_actors(bay, beat);
                 }
                 // The hotel and express take the place of their old traffic
                 // loops. Retain those loops when playback isn't available.
                 if !playing || bay > 3 {
                     let start = b.0.len();
-                    b.traffic(bay, view.time, self.sky);
+                    b.traffic(bay, time, beat);
                     if playing {
                         b.fade_from(start, if matches!(bay, 6 | 8 | 9) { 0.47 } else { 0.84 });
                     }
@@ -506,7 +527,7 @@ impl Art {
             for &(start, event, angle) in &self.bursts {
                 b.burst(event, view.time - start, angle);
             }
-            if let Some(age) = scene.finish_age.filter(|_| view.fx) {
+            if let Some(age) = scene.finish_age.filter(|_| view.fx && scene.song_run) {
                 b.finish_sweep(scene.press_x, scene.press_top, age);
             }
             b.thaw_marks(&scene.blocks);
@@ -1463,6 +1484,63 @@ fn pile_shade_covers_the_frame_and_keeps_the_fade_aligned() {
             assert!((v - y - (120. + 270. * t) * h / 720.).abs() < 0.01);
         }
     }
+}
+
+#[test]
+fn sweep_and_results_hold_the_last_backdrop_until_a_new_run() {
+    let beat = Beat {
+        position: 237.,
+        phase: 2.,
+        energy: 0.8,
+        weights: [0., 0., 1.],
+        available: true,
+        ..Default::default()
+    };
+    let mut backdrop = Backdrop::default();
+    backdrop.update(&Scene::default(), beat, 153.);
+    for mut ending in [
+        Scene {
+            finish_age: Some(0.),
+            ..Default::default()
+        },
+        Scene {
+            overtime: true,
+            ..Default::default()
+        },
+        Scene {
+            over: true,
+            ..Default::default()
+        },
+    ] {
+        // The bed can briefly fade before the mixer clears its timestamp.
+        backdrop.update(
+            &ending,
+            Beat {
+                position: 0.,
+                ..beat
+            },
+            153.1,
+        );
+        backdrop.update(&ending, Beat::default(), 155.);
+        assert_eq!(backdrop.time, 153.);
+        assert!(backdrop.beat.available);
+        assert_eq!(backdrop.beat.position, beat.position);
+        assert_eq!(backdrop.beat.weights, beat.weights);
+        ending.over = true;
+        ending.won = true;
+        backdrop.update(&ending, Beat::default(), 160.);
+        assert_eq!(backdrop.beat.position, beat.position);
+    }
+    backdrop.update(
+        &Scene::default(),
+        Beat {
+            position: 0.,
+            ..beat
+        },
+        165.,
+    );
+    assert_eq!(backdrop.beat.position, 0.);
+    assert_eq!(backdrop.time, 165.);
 }
 
 #[test]
