@@ -81,22 +81,22 @@ impl Batch {
 
         // The crane's four bulbs chase up the girder. The stack behind
         // the press vents once per bar, with the kick lighting its rim.
-        for n in 0..4 {
+        let crane = [(187., 346.), (239., 288.), (291., 228.), (343., 175.)];
+        for (n, (x, y)) in crane.into_iter().enumerate() {
             let t = (beat_n - n as f32).rem_euclid(4.);
             let a =
                 (1. - t).max(0.).powi(2) * (0.55 + 0.30 * beat.energy + 0.15 * beat.dynamics.mid);
-            let x = 187. + n as f32 * 52.;
-            let y = 260. - n as f32 * 31.;
             self.light([x, y, 44., 38.], AMBER, a * 0.78);
             self.shape([x, y, 6., 4.], AMBER, 0.).color[3] = (60. + 195. * a) as u8;
         }
         let kick = ((1. - bars.fract()).powi(6) * (0.3 + beat.energy * 0.7))
             .max(beat.dynamics.bass * 0.86);
-        self.light([1149., 293., 75., 44.], AMBER, kick * 0.65);
+        let (rim_x, rim_y) = (1191., 272.);
+        self.light([rim_x, rim_y, 75., 44.], AMBER, kick * 0.65);
         for i in 0..10 {
             let t = (bars - i as f32 * 0.034).rem_euclid(1.);
-            let x = pixel(1149. + t * 50. + (i as f32 * 2.4).sin() * (4. + t * 18.));
-            let y = pixel(288. - t * 95.);
+            let x = pixel(rim_x + t * 50. + (i as f32 * 2.4).sin() * (4. + t * 18.));
+            let y = pixel(rim_y - 5. - t * 95.);
             let r = pixel(5. + t * 14.);
             self.shape([x, y, r, r * 0.63], ink, 0.).color[3] =
                 ((1. - t).powi(2) * (25. + beat.energy * 38. + beat.dynamics.treble * 19.)) as u8;
