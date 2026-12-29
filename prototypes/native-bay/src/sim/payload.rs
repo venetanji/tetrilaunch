@@ -87,11 +87,23 @@ impl Sim {
         1. / (1. + 0.12 * n.min(24) as f32)
     }
 
+    // Both the lance and direct hits can thaw a cell. Several contacts may
+    // arrive in the same physics tick, but the ice only gives way once.
+    fn thaw_cell(&mut self, h: RigidBodyHandle) -> Option<Event> {
+        let cargo = &mut self.cargo[slot(h)];
+        if cargo.struck {
+            return None;
+        }
+        cargo.struck = true;
+        let p = self.bodies[h].translation();
+        Some(Event::Thaw(p.x, p.y))
+    }
+
     pub fn thaw(&mut self) -> Option<Event> {
         if self.over || self.quota_since.is_some() || self.live.as_ref()?.stats.charges[2] == 0 {
             return None;
         }
-        let (h, b) = self
+        let (h, _) = self
             .bodies
             .iter()
             .filter(|(h, b)| {
@@ -104,9 +116,9 @@ impl Sim {
                     && b.linvel().norm_squared() < SETTLE_SPEED_SQ
             })
             .min_by(|(_, a), (_, b)| a.translation().x.total_cmp(&b.translation().x))?;
-        self.cargo[slot(h)].struck = true;
+        let event = self.thaw_cell(h)?;
         self.live.as_mut()?.stats.charges[2] -= 1;
-        Some(Event::Impact(b.translation().x, b.translation().y))
+        Some(event)
     }
 
     pub(super) fn split_payload(&mut self) -> Option<Event> {
@@ -247,7 +259,7 @@ impl Sim {
             }
         }
         for h in strikes {
-            self.cargo[slot(h)].struck = true;
+            events.extend(self.thaw_cell(h));
         }
         if !centers.is_empty() {
             self.blast_volatile(&centers, events);

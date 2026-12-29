@@ -750,7 +750,7 @@ fn rail(p: vec2f, size: vec2f, side: f32, signal: vec3f, drive: vec2f) -> vec3f 
 
 // Address both faces by the shared boundary in unrotated cargo space.
 // The final two strips hold matching contours for opposing faces.
-const tear_depth = 36u;
+const tear_depth = 20u;
 fn torn_edge(face: vec4f, seam: u32, along: u32, depth: u32, second: bool, lod: u32, metal: vec3f) -> vec4f {
     let x = seam%21u*120u + along;
     let y = textureDimensions(yard).y - select(2u,1u,second)*tear_depth + depth;

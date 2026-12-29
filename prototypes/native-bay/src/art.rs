@@ -40,7 +40,7 @@ mod ui;
 pub use ui::{menu_click, menu_key};
 
 use crate::{
-    model::{Beat, Event, Scene, View},
+    model::{Beat, Block, Event, Item, Scene, View, CRYO},
     GpuFrame,
 };
 use bytemuck::{Pod, Zeroable};
@@ -367,9 +367,15 @@ impl Art {
             self.bursts.extend(
                 events
                     .iter()
-                    .filter(|e| !matches!(e, Event::Sound(_) | Event::Clear { .. }))
+                    .filter(|e| {
+                        !matches!(e, Event::Sound(_) | Event::Clear { .. } | Event::Thaw(..))
+                    })
                     .take(12)
-                    .chain(events.iter().filter(|e| matches!(e, Event::Clear { .. })))
+                    .chain(
+                        events
+                            .iter()
+                            .filter(|e| matches!(e, Event::Clear { .. } | Event::Thaw(..))),
+                    )
                     .map(|&e| (view.time, e, scene.angle)),
             );
             self.bursts.drain(..self.bursts.len().saturating_sub(32));
@@ -484,10 +490,6 @@ impl Art {
             b.cannon(scene);
             for block in &scene.blocks {
                 b.cargo(block);
-                if block.struck && matches!(block.item, crate::model::Item::Cargo { finish: 3, .. })
-                {
-                    b.circle(block.x, block.y, 9., 2., COOL);
-                }
             }
             for &[x, y] in &scene.bombs {
                 b.bomb(x, y);
@@ -507,6 +509,7 @@ impl Art {
             if let Some(age) = scene.finish_age.filter(|_| view.fx) {
                 b.finish_sweep(scene.press_x, scene.press_top, age);
             }
+            b.thaw_marks(&scene.blocks);
             b.plant(scene, view.fx, view.beat);
             if let Some(h) = &scene.hud {
                 b.instruments(scene, h, view, &mut self.counters);
@@ -1308,6 +1311,52 @@ impl Batch {
         self.condensed(513., 513., 12., 14., ink, &format!("{load:02}"));
     }
 
+    // The status belongs to the cell, even when a single sprite spans the
+    // shipment. Stamp it upright after previews and effects, also with FX off.
+    fn thaw_marks(&mut self, blocks: &[Block]) {
+        for b in blocks {
+            if b.struck
+                && matches!(
+                    b.item,
+                    Item::Cargo { finish: CRYO, .. } | Item::Special { finish: CRYO, .. }
+                )
+            {
+                self.glyph(
+                    [b.x, b.y, 20., 20.],
+                    NAVY,
+                    [60, 126, 255, 255, 255, 255, 126, 60],
+                );
+                self.glyph(
+                    [b.x, b.y, 16., 16.],
+                    0x90ffcc,
+                    [0, 64, 96, 51, 30, 12, 0, 0],
+                );
+            }
+        }
+    }
+
+    fn thaw_burst(&mut self, x: f32, y: f32, age: f32) {
+        let first = self.0.len();
+        self.light([x, y, 76., 76.], 0x90ffec, (1. - age / 0.25) * 0.72);
+        // Chips peel away from the ice and tumble back down.
+        for i in 0..8 {
+            let a = i as f32 * TAU / 8. + 0.32 + 0.22 * arc_jitter(i, 0, 1);
+            let (dy, dx) = a.sin_cos();
+            let r = 13. + age * (58. + 14. * (i % 3) as f32);
+            let px = x + dx * r;
+            let py = y + dy * r - age * (90. - age * 195.);
+            let (u, v) = (a + age * 11.).sin_cos();
+            self.rod(
+                [px - 3. * u, py - 3. * v],
+                [px + 3. * u, py + 3. * v],
+                3.,
+                0x63dafa,
+            );
+            self.rect(px + 2. * u, py + 2. * v, 2., 2., 0xeeffff);
+        }
+        self.fade_from(first, ((0.6 - age) / 0.4).clamp(0., 1.));
+    }
+
     fn burst(&mut self, event: Event, age: f32, angle: f32) {
         let (x, y, color, n) = match event {
             Event::Shot => (
@@ -1316,6 +1365,7 @@ impl Batch {
                 HOT,
                 10,
             ),
+            Event::Thaw(x, y) => return self.thaw_burst(x, y, age),
             Event::Impact(x, y) => (x, y, DIM, 4),
             Event::Overload(face) => (face, crate::sim::PRESS_TOP, HOT, 20),
             Event::Snap(x, y) | Event::BondBreak(x, y) => {
@@ -1769,4 +1819,51 @@ fn gusts_follow_effective_wind_and_leave_calm_skies_clear() {
         assert_eq!(l.rect[1], r.rect[1]);
         assert_eq!(l.style[3], -r.style[3]);
     }
+}
+
+#[test]
+fn thaw_mark_survives_without_particles_on_whole_and_broken_ice() {
+    let tile = |item, struck| Block {
+        item,
+        struck,
+        slow: true,
+        x: 912.,
+        y: 604.,
+        color: 1,
+        angle: 1.,
+    };
+    let ice = |intact| Item::Cargo {
+        cell: 3,
+        turn: 2,
+        linked: 0,
+        finish: CRYO,
+        intact,
+    };
+    for item in [
+        ice(true),
+        ice(false),
+        Item::Special {
+            finish: CRYO,
+            cuts: 6,
+        },
+    ] {
+        let mut b = Batch::default();
+        b.thaw_marks(&[
+            tile(item, false),
+            tile(Item::Special { finish: 0, cuts: 0 }, true),
+        ]);
+        assert!(b.0.is_empty());
+        b.thaw_marks(&[tile(item, true)]);
+        assert_eq!(b.0.len(), 2);
+        for stamp in b.0 {
+            assert_eq!(&stamp.rect[..2], &[912., 604.]);
+            assert_eq!(stamp.color[3], 255);
+        }
+    }
+    let mut b = Batch::default();
+    b.burst(Event::Thaw(912., 604.), 0.12, 0.);
+    assert!(b.0.iter().any(|q| q.color[3] > 0));
+    b.0.clear();
+    b.burst(Event::Thaw(912., 604.), 0.6, 0.);
+    assert!(b.0.iter().all(|q| q.color[3] == 0));
 }

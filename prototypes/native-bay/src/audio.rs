@@ -200,6 +200,7 @@ impl Event {
             Self::Shot => Cue::Shoot,
             Self::Impact(..) => Cue::Impact,
             Self::Snap(..) => Cue::Snap,
+            Self::Thaw(..) => Cue::Thaw,
             Self::Overload(_) => Cue::Overload,
             Self::Blast(..) | Self::Volatile(..) => Cue::Explosion,
             Self::Clear { .. } => Cue::LineClear,
@@ -254,6 +255,7 @@ impl Effects {
             (Cue::TimeUp, fx!("timeUp"), 1., 1.),
             (Cue::Broke, fx!("broke"), 1., 1.),
             (Cue::Snap, fx!("bondBreak2"), 0.52, 0.88),
+            (Cue::Thaw, fx!("thawLance"), 1., 1.),
             (Cue::Pick, fx!("uiClick"), 0.55, 1.),
             (Cue::Accept, fx!("transactionConfirm"), 0.7, 1.),
             (Cue::Mount, fx!("systemMount"), 0.8, 1.),
@@ -303,8 +305,8 @@ impl Effects {
         })
     }
 
-    // Each cue owns one voice. Different cues overlap, while a cluster of
-    // lost cubes plays one complete sound instead of restarting every tick.
+    // Each cue owns one voice. Different cues overlap, while cubes
+    // lost or thawed in a cluster share one complete hit.
     fn trigger(&mut self, mut cues: u32) {
         // A collision takes precedence over the readiness chirp. Keep
         // the original 60 ms impact debounce across audio callbacks.
@@ -327,7 +329,7 @@ impl Effects {
             }
             if !self.active.contains(&i) {
                 self.active.push(i);
-            } else if voice.cue == Cue::PieceLost {
+            } else if matches!(voice.cue, Cue::PieceLost | Cue::Thaw) {
                 continue;
             }
             voice.cursor = 0;
@@ -537,7 +539,7 @@ impl Audio {
         let shared = &self.transport;
         shared.paused.store(paused, Relaxed);
         shared.muted.store(muted, Relaxed);
-        if !paused && !muted {
+        if !paused && !muted && !shared.silence_fx.load(Relaxed) {
             let cues = events.iter().fold(0, |bits, e| {
                 let bits = bits | e.cue().bit();
                 if matches!(
@@ -595,7 +597,7 @@ mod tests {
     fn shipped_effects_decode_overlap_and_expire() {
         let mut effects = Effects::load(48000).unwrap();
         let bits = effects.voices.iter().fold(0, |bits, v| bits | v.cue.bit());
-        assert_eq!(bits.count_ones(), 21);
+        assert_eq!(bits.count_ones(), 22);
         assert!(effects
             .voices
             .iter()
@@ -620,6 +622,44 @@ mod tests {
         }
         assert!(effects.active.is_empty());
         assert_eq!(effects.sample(), 0.);
+    }
+    #[test]
+    fn thaw_cluster_plays_one_complete_tap_alongside_the_hit() {
+        let mut audio = Audio::default();
+        let events = [
+            Event::Impact(900., 620.),
+            Event::Thaw(900., 620.),
+            Event::Thaw(940., 620.),
+        ];
+        audio.settings(true, false);
+        audio.update(false, false, &events);
+        assert_eq!(audio.transport.cues.swap(0, Relaxed), 0);
+        audio.settings(false, true);
+        audio.update(false, false, &events);
+        let cues = audio.transport.cues.swap(0, Relaxed);
+        assert_eq!(cues, Cue::Thaw.bit() | Cue::Impact.bit());
+        let mut effects = Effects::load(48000).unwrap();
+        effects.trigger(cues);
+        assert_eq!(effects.active.len(), 2);
+        let tap = effects
+            .voices
+            .iter()
+            .position(|v| v.cue == Cue::Thaw)
+            .unwrap();
+        let length = effects.voices[tap].samples.len();
+        assert!((130 * 48..=150 * 48).contains(&length));
+        for _ in 0..400 {
+            effects.sample();
+        }
+        // The next cell in the same load thaws one physics tick later.
+        effects.trigger(Cue::Thaw.bit());
+        assert_eq!(effects.voices[tap].cursor, 400);
+        for _ in 400..length {
+            effects.sample();
+        }
+        assert!(!effects.active.contains(&tap));
+        effects.trigger(Cue::Thaw.bit());
+        assert!(effects.active.contains(&tap));
     }
     #[test]
     fn floor_hit_one_tick_after_reload_is_a_clean_impact() {

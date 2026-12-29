@@ -1,5 +1,5 @@
 use crate::campaign::{Bay, LessonGoal, Level, PileTier, Report};
-use crate::model::{Block, Cue, Event, Item, Scene, REBAR, VOLATILE};
+use crate::model::{Block, Cue, Event, Item, Scene, CRYO, REBAR, VOLATILE};
 use crate::rules::{Bag, BayConfig, Random};
 use rapier2d::prelude::*;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_3};
@@ -242,11 +242,11 @@ struct Cargo {
     landed: Option<u32>,
     landed_half: u32,
     struck: bool,
+    torn: u8, // Original neighbors whose shared face has already opened.
     swept: bool,
     blink: Option<u32>,
 }
 
-const CRYO: u8 = 3;
 const SLAG: u8 = 4;
 const TAR: u8 = 5;
 const MAGNETIC: u8 = 6;
@@ -294,6 +294,7 @@ pub struct Sim {
     weather: Weather,
     previous: Vec<Option<Pose>>,
     cargo: Vec<Cargo>,
+    spring_counts: Vec<u8>,
     elapsed: u32,
     mods: [bool; 10],
     charges: [u8; 2],
@@ -878,6 +879,55 @@ impl Sim {
     pub fn desktop_scene(&self, alpha: f32, target: Option<[f32; 2]>, loft: f32) -> Scene {
         self.frame_scene(alpha, Some(self.display_guide(target, loft)))
     }
+    // Once part of a load is gone, a surviving spring can let its faces
+    // twist apart, then pull them flush again. Record the first opening at
+    // physics rate. Interpolation must never decide whether a seam healed.
+    fn remember_tears(&mut self) {
+        if self.live.is_none() || self.impulse.is_empty() {
+            return;
+        }
+        let size = self.size();
+        let full = size * (size - 1) / 2;
+        self.spring_counts.clear();
+        self.spring_counts.resize(self.serial as usize + 1, 0);
+        for (id, joint) in self.impulse.iter() {
+            if !self.welded(id) {
+                self.spring_counts[self.cargo[slot(joint.body1)].shipment as usize] += 1;
+            }
+        }
+        let cell = |h: RigidBodyHandle| (self.bodies[h].user_data >> 8) as u8;
+        for (id, joint) in self.impulse.iter() {
+            let (a, b) = (joint.body1, joint.body2);
+            let cargo = self.cargo[slot(a)];
+            if cargo.shipment == 0
+                || self.spring_counts[cargo.shipment as usize] == full
+                || self.welded(id)
+                || cargo.torn & (1 << cell(b)) != 0
+            {
+                continue;
+            }
+            let color = self.bodies[a].user_data as u8;
+            let positions: &[_] = if size == 4 {
+                &cells(color)
+            } else {
+                special_cells(color, size)
+            };
+            let [x, y] = positions[cell(a) as usize];
+            let [u, v] = positions[cell(b) as usize];
+            let (dx, dy) = (u - x, v - y);
+            if dx.abs() + dy.abs() == 1.
+                && !Pose::read(a, &self.bodies[a]).shares_edge(
+                    Pose::read(b, &self.bodies[b]),
+                    [dx, dy],
+                    cargo.turn,
+                )
+            {
+                self.cargo[slot(a)].torn |= 1 << cell(b);
+                self.cargo[slot(b)].torn |= 1 << cell(a);
+            }
+        }
+    }
+
     fn frame_scene(&self, alpha: f32, display: Option<(Vec<[f32; 2]>, f32, f32)>) -> Scene {
         // Only presentation lags by a fraction of a tick. Never blend across
         // a recycled arena slot, a reset or the frozen end-of-run state.
@@ -930,8 +980,13 @@ impl Sim {
                 continue;
             }
             let (a, b) = (joint.body1, joint.body2);
-            linked[slot(a)] |= 1 << cell(b);
-            linked[slot(b)] |= 1 << cell(a);
+            let (ca, cb) = (self.cargo[slot(a)], self.cargo[slot(b)]);
+            // Keep the outline stable for the entire loss warning, including
+            // the frames where the blinking cell is drawn again.
+            if ca.blink.is_none() && cb.blink.is_none() {
+                linked[slot(a)] |= (1 << cell(b)) & !ca.torn;
+                linked[slot(b)] |= (1 << cell(a)) & !cb.torn;
+            }
             joints[self.cargo[slot(a)].shipment as usize] += 1;
         }
         // The four body axes can rotate independently on distance springs.
@@ -939,7 +994,6 @@ impl Sim {
         // links survive. The tile offset already includes the launch turn.
         let mut fit = vec![];
         let size = self.size();
-        let mut check_edges = size != 4;
         if self.live.is_some() && self.size() == 4 {
             fit.resize(joints.len(), (0_f32, 0_f32, 0_u8));
             for (h, b) in self.bodies.iter().filter(|(h, _)| self.has_cargo(*h)) {
@@ -949,7 +1003,6 @@ impl Sim {
                     continue;
                 }
                 if joints[i] != 6 || c.blink.is_some() {
-                    check_edges = true;
                     continue;
                 }
                 let [x, y] = offsets(b.user_data as u8, c.turn)[cell(h) as usize];
@@ -965,49 +1018,6 @@ impl Sim {
                     .blink
                     .is_none_or(|t| ((self.elapsed - t) * 1000 / 120 / 160).is_multiple_of(2))
         };
-        // A partial shipment uses individual sprites. Only suppress their
-        // torn rims if the two faces still meet. Never join unrelated cells
-        // just because they touch, or change the joints used by physics.
-        if check_edges {
-            for (id, joint) in self.impulse.iter() {
-                let (a, b) = (joint.body1, joint.body2);
-                let cargo = self.cargo[slot(a)];
-                if self.welded(id) || fit.get(cargo.shipment as usize).is_some_and(|f| f.2 == 4) {
-                    continue;
-                }
-                // Tiny and bulk loads have no fitted whole sprite. A little
-                // rotation on an intact spring must not fabricate a break.
-                if size != 4
-                    && joints[cargo.shipment as usize] == size * (size - 1) / 2
-                    && visible(a)
-                    && visible(b)
-                {
-                    continue;
-                }
-                let color = self.bodies[a].user_data as u8;
-                let positions: &[_] = if size == 4 {
-                    &cells(color)
-                } else {
-                    special_cells(color, size)
-                };
-                let [x, y] = positions[cell(a) as usize];
-                let [u, v] = positions[cell(b) as usize];
-                let (dx, dy) = (u - x, v - y);
-                let adjacent = dx.abs() + dy.abs() == 1.;
-                if !visible(a)
-                    || !visible(b)
-                    || (adjacent
-                        && !pose(a, &self.bodies[a]).shares_edge(
-                            pose(b, &self.bodies[b]),
-                            [dx, dy],
-                            cargo.turn,
-                        ))
-                {
-                    linked[slot(a)] &= !(1 << cell(b));
-                    linked[slot(b)] &= !(1 << cell(a));
-                }
-            }
-        }
         let mut blocks = Vec::with_capacity(self.bodies.len());
         blocks.extend(
             self.bodies
@@ -1313,6 +1323,7 @@ impl Sim {
         let lost_before = self.lost;
         let lines_before = self.lines;
         self.settle(&mut events);
+        self.remember_tears();
         if self.lost != lost_before {
             events.push(Event::Sound(Cue::PieceLost));
         }

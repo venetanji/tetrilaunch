@@ -86,14 +86,7 @@ impl Batch {
             self.preview(s.next, s.finish, s.rotation, pivot, CELL);
         } else {
             for &[a, b] in &s.loaded_cells {
-                self.special(
-                    pivot[0] + a * CELL,
-                    pivot[1] + b * CELL,
-                    CELL,
-                    0.,
-                    s.finish,
-                    false,
-                );
+                self.special(pivot[0] + a * CELL, pivot[1] + b * CELL, CELL, 0., s.finish);
             }
         }
         // Tint the same cutout as live cargo. The old 63/255 sprite and
