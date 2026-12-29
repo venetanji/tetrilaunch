@@ -1909,6 +1909,24 @@ const routedGains = new WeakMap<HTMLAudioElement, GainNode>();
  *  it would start from full every step. */
 const levels = new WeakMap<HTMLAudioElement, number>();
 
+/** Sample only the mapped, audible bed. A retained element under a stinger
+ * can be playing at zero gain even while its own volume still reads one. */
+export function pulsePosition(): number | null {
+  const bed = music;
+  if (!soundOn || !musicOn || suspended || stinger || musicName !== "bay-1" || !bed
+      || bed.error || bed.paused || bed.ended || bed.seeking || bed.muted || !bed.volume
+      || bed.readyState < 3 /* HAVE_FUTURE_DATA */ || bed.playbackRate <= 0
+      || !Number.isFinite(bed.duration) || bed.duration <= 0
+      || levels.get(bed) === 0 || (musicSources.has(bed) && ctx?.state !== "running")) return null;
+  const seconds = bed.currentTime;
+  return seconds >= 0 && seconds < bed.duration ? seconds : null;
+}
+
+export function playPulseAccent(): void {
+  // Half the ordinary UI confirmation gain (-6 dB), above the launch in pitch.
+  if (ctx?.state === "running") playFx("uiConfirm", { rate: 1.35, gain: 0.25 });
+}
+
 function routeMusic(el: HTMLAudioElement): void {
   if (!ctx || !musicFilter) return;
   // Once captured, this element is audible only while the context runs — so a

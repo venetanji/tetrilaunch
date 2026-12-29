@@ -404,6 +404,7 @@ export function screenToWorld(
 }
 
 export interface Scene {
+  pulse?: boolean;
   cubes: Cube[];
   /** The live piece joints, for the weld seams drawn between adjacent cubes
    *  (see drawJointSeams). Optional: a caller with nothing to say about
@@ -870,7 +871,7 @@ export function render(
   dpr: number,
   scene: Scene,
   viewport?: Viewport,
-): void {
+): Viewport {
   // An EXPLICIT viewport means an off-field surface (attract.ts's demo panel,
   // fitted with fitViewport) — no rail, no safe-area insets, nothing in the
   // letterbox band for the wall glow to stay out of. Otherwise the solver's
@@ -949,6 +950,12 @@ export function render(
   // of this (a clip is fixed in device space the moment it is set), so this one
   // call is the whole restoration.
   ctx.setTransform(wsc, 0, 0, wsc, wtx, wty);
+  // Dim the industrial plate and cargo together, leaving seams, hazards,
+  // trajectory, launcher and the game's own clear cues at full contrast.
+  if (scene.pulse) {
+    ctx.fillStyle = "rgba(4, 5, 24, 0.32)";
+    ctx.fillRect(0, sky, WORLD.width, WORLD.height - sky);
+  }
   // Over the cubes, not under: a seam between adjacent cubes is covered by the
   // very cubes it joins, so drawing it underneath draws nothing.
   drawJointSeams(ctx, scene.constraints, alpha);
@@ -981,6 +988,7 @@ export function render(
   drawEffects(ctx, scene.effects, scene.now);
 
   ctx.restore();
+  return vp;
 }
 
 // ---------------------------------------------------------------------------

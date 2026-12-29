@@ -24,7 +24,7 @@ import { CELL, WORLD } from "../../src/game/engine";
 import { MATERIAL_SPEC, PIECE_COLORS, shipmentColor, type Material, type PieceType } from "../../src/game/theme";
 import { mulberry32 } from "../../src/game/mods";
 import { JOINT_DAMPING, type Cube } from "../../src/game/pieces";
-import { render } from "../../src/game/render";
+import { render, type Viewport } from "../../src/game/render";
 import { BLAST_AMBER, FX_TTL, type FxEvent } from "../../src/game/fx";
 import { VOLATILE_BLAST_CELLS } from "../../src/game/lineClear";
 import { setBlitSkipper, startCensus, stopCensus, type DrawCensus } from "./probe";
@@ -342,10 +342,10 @@ function percentile(sorted: number[], p: number): number {
  * apart would have the counts describing one scene and the milliseconds
  * another, which is the failure mode that makes an attribution table lie.
  */
-function prepare(opts: RenderPerfOptions): {
+function prepare(opts: RenderPerfOptions, pulse?: boolean): {
   canvas: HTMLCanvasElement;
   g: Game;
-  draw: (t: number) => void;
+  draw: (t: number) => Viewport;
   now: number;
 } {
   const canvas = document.getElementById("game") as HTMLCanvasElement;
@@ -357,7 +357,7 @@ function prepare(opts: RenderPerfOptions): {
   if (!ctx) throw new Error("no 2d context");
 
   const g = buildGame(opts.variant, opts.count, opts.lesson);
-  let now = performance.now();
+  let now = pulse === undefined ? performance.now() : 100_000;
 
   // Settle the pile first, un-timed: render cost depends on what the cubes are
   // DOING (a moving cube is awake, a blinking one draws its blink), so timing a
@@ -379,8 +379,9 @@ function prepare(opts: RenderPerfOptions): {
   const noTrajectory: Matter.Vector[] = [];
   const noEffects: FxEvent[] = [];
 
-  const draw = (t: number): void => {
-    render(ctx, opts.cssW, opts.cssH, opts.dpr, {
+  const draw = (t: number): Viewport => {
+    return render(ctx, opts.cssW, opts.cssH, opts.dpr, {
+      pulse,
       cubes: layers.cubes ? g.cubes : noCubes,
       constraints: layers.seams ? g.constraints : noConstraints,
       compactor: g.compactor, cannon: g.cannon,
@@ -625,9 +626,62 @@ export function snapshotScene(opts: RenderPerfOptions & { png?: boolean }): Snap
   };
 }
 
+// Real compositor pacing, unlike the synchronous raster probe. Rebuild the
+// seeded, settled pile on fresh pages and compare poses before reporting.
+// Only the synthetic fixture uses a fixed clock. Music plays in both arms.
+async function pulseArm(opts: RenderPerfOptions, enabled: boolean, reduced: boolean) {
+  const { Pulse } = await import("../../src/game/pulse");
+  const { unlockAudio, playMusic, pulsePosition } = await import("../../src/lib/audio");
+  const { g, draw, canvas, now } = prepare(opts, enabled);
+  const poses = g.cubes.map(({ body, type, material }) =>
+    [body.position.x, body.position.y, body.angle, type, material]);
+  const pulse = enabled ? new Pulse(canvas, reduced) : null;
+  unlockAudio();
+  playMusic("bay-1");
+  const frame = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
+  const deadline = performance.now() + 10_000;
+  while ((pulsePosition() ?? 0) <= 0) {
+    if (performance.now() > deadline) throw new Error("No live bay-1 clock");
+    await frame();
+  }
+  const intervals: number[] = [];
+  let previous = await frame();
+  const start = pulsePosition()!;
+  for (let i = -60; i < opts.frames; i++) {
+    const view = draw(now + i * DT);
+    // Inject ordinary game events, leaving their timing against the bed
+    // to the production code. No readback inside the measured interval.
+    if (i % 30 === 0) pulse?.shot();
+    if (i % 60 === 0) pulse?.clear();
+    pulse?.draw(view);
+    const next = await frame();
+    if (i >= 0) intervals.push(next - previous);
+    previous = next;
+  }
+  const end = pulsePosition();
+  if (end === null || end <= start) throw new Error("Playback stalled");
+  const gl = document.querySelector<HTMLCanvasElement>("#pulse")?.getContext("webgl2");
+  if (enabled && (!gl || gl.isContextLost() || !gl.getParameter(gl.CURRENT_PROGRAM))) {
+    throw new Error("No active WebGL2 overlay");
+  }
+  const debug = gl?.getExtension("WEBGL_debug_renderer_info");
+  const backend = gl?.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+  intervals.sort((a, b) => a - b);
+  // Freeze the optional screenshot 120ms into a clear, after timing.
+  const view = draw(now + opts.frames * DT);
+  pulse?.clear(performance.now() - 120);
+  pulse?.draw(view);
+  g.destroy();
+  return {
+    enabled, poses, backend, start, end, over25Ms: intervals.filter(ms => ms > 25).length,
+    p50Ms: percentile(intervals, 0.5), p95Ms: percentile(intervals, 0.95),
+  };
+}
+
 declare global {
   interface Window {
     __renderperf: {
+      pulseArm: typeof pulseArm;
       run: (opts: RenderPerfOptions) => RenderPerfResult;
       snapshot: (opts: RenderPerfOptions & { png?: boolean }) => SnapshotResult;
       probe: (opts: RenderPerfOptions) => DrawCensus & { cubesDrawn: number };
@@ -636,4 +690,4 @@ declare global {
   }
 }
 
-window.__renderperf = { run: runRenderPerf, snapshot: snapshotScene, probe: probeScene, blitAb };
+window.__renderperf = { pulseArm, run: runRenderPerf, snapshot: snapshotScene, probe: probeScene, blitAb };
