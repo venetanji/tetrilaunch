@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tetrilaunch — Steam artwork preview</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      padding: 24px 3vw 54px;
+      background: #0b1018;
+      color: #eaf5ff;
+      font: 15px system-ui, sans-serif;
+      max-width: 1630px;
+    }
+    header,
+    figcaption {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    header {
+      padding: 0 0 17px;
+      border-bottom: 1px solid #2c394a;
+      margin-bottom: 22px;
+    }
+    h1 {
+      font-size: clamp(18px, 1.6vw, 28px);
+      margin: 0;
+      font-weight: 700;
+      letter-spacing: -0.035em;
+    }
+    header span {
+      font: 600 12px monospace;
+      letter-spacing: 0.09em;
+      color: #7be4d1;
+    }
+    figcaption {
+      font-size: 13px;
+      font-weight: 600;
+      margin: 0 0 8px;
+      color: #dbe8f6;
+    }
+    small {
+      color: #90a4b6;
+      font: 12px monospace;
+    }
+    figure {
+      margin: 0;
+      min-width: 0;
+    }
+    a {
+      display: block;
+      text-decoration: none;
+      position: relative;
+      color: inherit;
+      cursor: zoom-in;
+    }
+    a:hover,
+    a:focus-visible {
+      outline: 2px solid #7be4d1;
+    }
+    img {
+      display: block;
+      width: 100%;
+    }
+    video {
+      display: block;
+      width: 100%;
+      max-height: 77vh;
+      background: #070b12;
+    }
+    #trailer {
+      margin: 28px auto;
+      scroll-margin-top: 18px;
+    }
+    .grid {
+      display: grid;
+      gap: 1.6vw;
+      align-items: start;
+      margin-bottom: 25px;
+    }
+    .top {
+      grid-template-columns: 1.5fr 1fr 0.72fr;
+    }
+    .strip {
+      grid-template-columns: 1fr 1fr;
+    }
+    .search {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      margin-top: 17px;
+    }
+    .search a {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .search img {
+      width: auto;
+      max-width: 100%;
+    }
+    .hero .logo {
+      position: absolute;
+      width: 31%;
+      bottom: 9%;
+      left: 3%;
+    }
+    .more {
+      grid-template-columns: 1fr 1fr 1fr;
+    }
+    details {
+      margin: 18px 0;
+      border-top: 1px solid #304051;
+    }
+    summary {
+      cursor: pointer;
+      padding: 17px 0;
+      font-weight: 600;
+      color: #a6c6df;
+    }
+    summary:hover {
+      color: #fff;
+    }
+    @media (max-width: 940px) {
+      .top {
+        grid-template-columns: 1.5fr 1fr;
+      }
+      .top figure:last-child {
+        max-width: 300px;
+      }
+      .more,
+      .strip {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+    @media (max-width: 640px) {
+      .grid,
+      .top,
+      .strip {
+        grid-template-columns: 1fr;
+        gap: 22px;
+      }
+      header {
+        flex-wrap: wrap;
+      }
+      .top figure:last-child {
+        max-width: 100%;
+      }
+    }
+  </style>
+  <header>
+    <h1>Tetrilaunch &nbsp;·&nbsp; Steam artwork</h1>
+    <span>LOCAL PREVIEW &nbsp; / &nbsp; 5270760</span>
+  </header>
+  <main>
+    <div class="grid top">
+      <figure>
+        <figcaption>Featured capsule <small>1232 × 706</small></figcaption>
+        <a href="main.png"
+          ><img
+            src="main.png"
+            alt="Flying television above the sunset scrapyard"
+        /></a>
+      </figure>
+      <div>
+        <figure>
+          <figcaption>
+            Store and library header <small>920 × 430</small>
+          </figcaption>
+          <a href="header.png"><img src="header.png" alt="Store header" /></a>
+        </figure>
+        <figure style="margin-top: 20px">
+          <figcaption>
+            Search and recommendations <small>462 × 174</small>
+          </figcaption>
+          <a href="small.png"><img src="small.png" alt="Small capsule" /></a>
+        </figure>
+        <div class="search">
+          <a href="small.png"
+            ><img
+              src="small.png"
+              style="width: 231px"
+              alt="231 pixel preview" /></a
+          ><a href="small.png"
+            ><img src="small.png" style="width: 120px" alt="120 pixel preview"
+          /></a>
+        </div>
+      </div>
+      <figure>
+        <figcaption>Vertical capsule <small>748 × 896</small></figcaption>
+        <a href="vertical.png"
+          ><img src="vertical.png" alt="Vertical capsule"
+        /></a>
+      </figure>
+    </div>
+    <div class="grid" style="grid-template-columns: 1fr 22%">
+      <figure>
+        <figcaption>
+          Library hero with separate logo <small>3840 × 1240</small>
+        </figcaption>
+        <a class="hero" href="library-hero.png"
+          ><img src="library-hero.png" alt="Panoramic library artwork" /><img
+            class="logo"
+            src="library-logo.png"
+            alt="Tetrilaunch"
+        /></a>
+      </figure>
+      <figure>
+        <figcaption>Library capsule <small>600 × 900</small></figcaption>
+        <a href="library-capsule.png"
+          ><img src="library-capsule.png" alt="Library capsule"
+        /></a>
+      </figure>
+    </div>
+    <figure id="trailer">
+      <figcaption>Gameplay trailer <small>38.4 s · 1080p60</small></figcaption>
+      <video
+        controls
+        preload="metadata"
+        poster="trailer-poster.jpg"
+        playsinline
+        src="trailer.mp4"
+      >
+        <a href="trailer.mp4">Play the Tetrilaunch trailer</a>
+      </video>
+    </figure>
+    <details>
+      <summary>Store background, library logo and event artwork</summary>
+      <div class="grid strip">
+        <a href="page-background.png"
+          ><img src="page-background.png" alt="Store background"
+        /></a>
+        <a href="library-logo.png"
+          ><img src="library-logo.png" alt="Library logo"
+        /></a>
+        <a href="event-cover.png"
+          ><img src="event-cover.png" alt="Event cover"
+        /></a>
+        <a href="event-header.png"
+          ><img src="event-header.png" alt="Event header"
+        /></a>
+      </div>
+    </details>
+    <details open>
+      <summary>13 gameplay screenshots from the Rust build</summary>
+      <div class="grid more" id="shots"></div>
+    </details>
+  </main>
+  <script>
+    const gallery = document.getElementById("shots");
+    for (const file of [
+      "sunset",
+      "bay-05",
+      "launch-pad",
+      "bay-03",
+      "volatile",
+      "bay-01",
+      "bay-02",
+      "bay-04",
+      "bay-06",
+      "bay-07",
+      "bay-08",
+      "bay-09",
+      "bay-10",
+    ]) {
+      const link = document.createElement("a");
+      const img = new Image();
+      img.src = link.href = "screenshots/" + file + ".jpg";
+      img.alt = file;
+      link.append(img);
+      gallery.append(link);
+    }
+  </script>
+</html>

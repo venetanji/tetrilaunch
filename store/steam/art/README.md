@@ -1,6 +1,6 @@
 # Tetrilaunch on Steam
 
-Upload the artwork for app 5270760 through Steamworks after review. The [asset guide](https://partner.steamgames.com/doc/store/assets) describes the placement of each file. Keep sale text, pricing, quotes and release dates off the base art.
+Open [the local preview](preview.html) in a browser to check the search thumbnails, hero with its separate title and gameplay gallery. Upload the artwork for app 5270760 through Steamworks after review. The [asset guide](https://partner.steamgames.com/doc/store/assets) describes the placement of each file. Keep sale text, pricing, quotes and release dates off the base art.
 
 | Placement | File | Pixels |
 | --- | --- | --- |
@@ -25,13 +25,29 @@ Position the library logo at the left, leaving the television and cannon visible
 
 ### Trailer and captures
 
-All 13 images in `screenshots/` show unmodified play in the Rust build at `17bba11`, recorded on a 1920 × 1080 virtual display. The ten numbered shots use Practice with seeds 100 through 109 respectively. The additional shots feature an equipped rig, volatile cargo and Launch Pad. Practice makes it possible to choose each location and rig without changing a career save.
+The 13 full HD screenshots come from the Rust renderer at `94b1fc1`. The captures use the game’s own simulation, campaign drafts and song analysis on a disposable pilot. The ten numbered screenshots show tiers 1 through 10 in Song Run. The puzzle is the first Launch Pad solution. No HUD labels are painted over.
 
-The [gameplay trailer](trailer.mp4) runs 37.7 seconds. It opens on a television launch and includes two row clears, all ten bays and the first puzzle. Gameplay runs at normal speed. The edit uses Fire Inside at 140 BPM with effects from the game. The closing card uses the main capsule. The [poster](trailer-poster.jpg) is a frame at 35.2 seconds. The [Steam trailer guide](https://partner.steamgames.com/doc/store/trailer) covers upload and preview. The video is H.264 at 1080p30 and 9.1 Mbps with stereo AAC at 48 kHz. Software rendering can repeat frames, so check the motion on a real display before publishing.
+| Scene | Tier | Seed | Tick at 120 Hz |
+| --- | --- | --- | --- |
+| Sunset | 1 | 109 | 631 |
+| Launch Bay | 1 | 109 | 3196 |
+| Cargo Dock | 2 | 105 | 2359 |
+| Freight Yard | 3 | 106 | 1196 |
+| Assembly Line | 4 | 107 | 2398 |
+| Foundry | 5 | 112 | 5566 |
+| Cryo Bay | 6 | 109 | 2035 |
+| Reactor Deck | 7 | 110 | 1951 |
+| Orbital Ramp | 8 | 108 | 1918 |
+| Gravity Well | 9 | 112 | 1159 |
+| Compactor Core | 10 | 103 | 3924 |
+| Volatile explosion | 8 | 108 | 2088 |
+| Launch Pad | Puzzle 1 | 140 | 635 |
+
+The [gameplay trailer](trailer.mp4) runs 38.4 seconds. It starts with the television launch and a double clear, visits all ten numbered bays, shows Launch Pad completed and puzzle 30 in progress, then cuts from a triple clear to the new featured capsule. The soundtrack is Fire Inside at 140 BPM with the game’s effects. Gameplay runs at normal speed, with four brief close-ups of the board. The Rust renderer at `94b1fc1` ran on Vulkan with scripted controls and two physics ticks per frame. The [poster](trailer-poster.jpg) is the title card at 35.2 seconds. The video is H.264 at 1920 × 1080, 60 fps and 14.3 Mbps with 48 kHz stereo AAC.
 
 ### Rebuilding the artwork
 
-The master illustration in `source/dusk.png` is shared with the phone campaign. The title uses a geometric mint and amber alphabet. Both small Steam icons use the mobile launcher artwork from `store/appstore/icon-1024.png`. Keep the source illustration, video and store uploads outside the public marketing build. The site imports the transparent logo and shortcut separately.
+The Steam set uses three compositions of the same launch. `source/launch.png` supplies the featured, search, header and background images. `source/launch-portrait.png` leaves sky above the TV for the vertical and library capsules. `source/launch-wide.png` keeps the screen centered in the panoramic library and event banners. The library hero is exported at 3840 × 1240 from a 2188 × 718 source. Keep `source/dusk.png` for the existing phone campaign. The title uses a geometric mint and amber alphabet. Both small Steam icons use the mobile launcher artwork from `store/appstore/icon-1024.png`. Keep the source illustration, video and store uploads outside the public marketing build. The site imports the transparent logo and shortcut separately.
 
 From the repository root, follow the [pinned image setup](../achievements/README.md), then run
 
@@ -42,6 +58,30 @@ node app/scripts/steam-achievements.mjs --check
 ```
 
 Rebuilding capsules leaves the gameplay captures and trailer intact. Review the screenshots against the approved build before making the store page live.
+
+<details>
+<summary>Illustration prompts</summary>
+
+The built-in image generation tool provided the source illustrations. The capsule script adds the existing title separately. The first composition guided both store formats. The featured capsule illustration guided the panorama.
+
+### Launch composition reference
+
+Create an original ultrawide 2.35:1 panoramic, full bleed, textless video game key art illustration. Tetrilaunch is a wild scrapyard physics puzzle arcade game about shooting breakable junk out of a cannon. Illustrate one iconic moment, the instant a stubby oversized metal cannon has fired a retro chunky CRT television straight at us at the camera. Glorious force and playful, analog rock album energy. Draw in exquisite deliberate high-density 16-bit pixel art with hard stepped pixel clusters, dramatic limited-color ramps and selective pixel dithering. Hand-crafted vintage Japanese arcade cover quality with strong silhouettes and rim lighting, no blur or vector outlines, no smooth 3D.
+LAYOUT: the entire action is framed COMPLETELY WITHIN THE RIGHT 55% of the picture. The LEFT 45% from top to bottom is calm dark indigo negative space: beautiful low-contrast navy night sky, small distant steel gantry cranes on the bottom horizon, a couple stars, no foreground action there. It will have typography added later. Do not draw any text at all. On the RIGHT half: dramatically foreshortened large, very legible, seafoam/turquoise battered square CRT television flying toward us, canted 15 degrees clockwise, framed entirely inside the image, center at 62% across and 40% down. Its big curved glass screen lights up in a rich cyan glow with scanlines and a single bold warm cream T-shaped four-block tetromino symbol (three squares across, one centered below), fine crack in the corner, two channel dials, detached antenna, bolts and wires flying off. Just behind it near lower RIGHT edge a powerful yellow industrial launcher with black hazard stripes, dark steel round muzzle pointing diagonally up-left directly at the flying TV. Strong connected arcing orange and lemon jet of flame, formed of bold graphic pixelated shapes, from the barrel to the back of TV, loose sparks and small pieces of sharp scrap metal exploding outward, not cluttered. In distance across the right is a vivid sunset with warm apricot disk, coral and magenta bands, violet clouds, cranes and industrial skyline silhouettes backlit, scrap piles along bottom. Teal highlights and tangerine backlight popping off the night, evocative and big and bold even at thumbnail size. No characters, no words, no logo, no extraneous symbols, no graphic borders, no lettering, no UI. Wide cinema landscape.
+
+### Store capsules
+
+Create the companion landscape illustration for this exact game artwork, in widescreen 16:9 horizontal composition. Match the reference design faithfully. REFRAME by zooming out and adding sky and scenery to left and above. The right half of the canvas has the battered seafoam chunky CRT with a T of four glowing cream blocks on the cracked cyan glass, connected by a brilliant arcing tangerine plume of flame to the stubby hazard-striped cannon lower right. Action on the RIGHT, more breathing room around it. TV center positioned at x=66%, y=40% of canvas; full TV about 34% of the canvas width. Sunset disk in coral sky, gantry cranes, indigo scrap heaps, bolts and battered scrap, wires in flight. Vivid and dramatic, expressive bold illustration, saturated apricot rim light. The entire left 45% MUST be dim deep blue-purple night sky with the silhouette of a distant crane on the far left bottom only. Tiny pixel stars, wispy teal aurora in the top left corner. This empty dark space on left is for adding branding later. Emphasize beautiful precise crunchy hand-pixeled textures. NO WORDS. No letters, no logo, no type, no frame, no characters, zero extra televisions, single cannon. Preserve the exact product design, tetromino screen icon and palette from the first image. Edge to edge premium 16-bit arcade box artwork.
+
+### Portrait capsules
+
+Make the portrait companion artwork to this exact panoramic game illustration. Output a SINGLE full bleed portrait 2:3 poster with NO words or typography. Recompose and extend vertically, keep the same battered teal CRT and chunky yellow and black steel junk launcher, the same cracked lit cyan screen with the same four-square ivory T tetromino, gorgeous dense detailed hard-edged pixel art, orange sparks, same magenta sunset and crane silhouettes and expressive indigo sky. Keep the visual style exactly identical. Layout essential: the TOP THIRD, from top edge down to 34% of height, is ONLY quiet empty very dark indigo night sky with a few tiny stars with one or two dim wisps at the edges, reserved for a title we will add ourselves. All the action in bottom two thirds of frame. Foreshortened CRT visible in full, rotated 15 degrees clockwise as in the source, the top of the TV begins at 38% down the image, its center is 42% across and 54% down. Very satisfying vivid fiery blast from the barrel of the cannon on the bottom right up to the back of the TV. Loose bolts. Bold cover image, tighten the composition, don't add objects or extra televisions or floating blocks. ONE television, ONE cannon. Poster, full bleed edge to edge. No text at all.
+
+### Panoramic library and event art
+
+Create a single ultra-wide panoramic 3.1:1 textless Steam library hero, landscape, a companion illustration for the same pixel-art physics game. Use the source art and reframe the scene. Preserve the exact detailed retro teal television, golden industrial launcher, sunset and hand-pixelled arcade game atmosphere, the details, color and light, only change framing and placement for a panorama. Center the flying CRT screen precisely in the middle of this panorama with the cannon coming into the shot from lower right at the 75 percent mark. Leave more room above and below the flying television, a clear strip of sky above the TV, do not crop it. TV is the dynamic hero but only about one-quarter the width of the landscape. The four luminous ivory squares in a T on the curved CRT screen should be dead center, clear and bright as reference. One small spray of dramatic flying teal debris and screws. Orange fiery blast from the near black-and-yellow cannon muzzle up left behind the television. Distant luminous giant sun, orange cranes, excavator claw, towers and a junk yard silhouette, orange sunset reflected on the dark harbor water. Extend the scene to BOTH sides. Right edge: distant silhouetted gantry cranes against layered coral clouds, hills of scrap. Left: open moody deep midnight purple sky topped with faint green aurora way up high, distant silhouettes of cranes and steel junk on the low horizon with a few pinpricks of warm lights. Keep lower left quadrant calm low contrast and dark. No lettering, no game title, no logos or text, no UI, no dark bars. Exact same crunchy high density pixel art, edge-to-edge illustration. Wide cinema panorama.
+
+</details>
 
 ## Short description
 
