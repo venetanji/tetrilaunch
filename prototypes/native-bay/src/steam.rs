@@ -165,6 +165,22 @@ impl Session {
             storage,
         ))
     }
+    // Steam Input can expose a DualSense to the OS as a virtual Xbox pad.
+    // Only override that identity when there is a single unambiguous device.
+    pub fn playstation(&self) -> bool {
+        use steamworks::InputType;
+        if !self.input_ready {
+            return false;
+        }
+        let input = self.client.input();
+        let mut ids = [0; sys::STEAM_INPUT_MAX_COUNT as usize];
+        input.get_connected_controllers_slice(&mut ids) == 1
+            && matches!(
+                input.get_input_type_for_handle(ids[0]),
+                InputType::PS3Controller | InputType::PS4Controller | InputType::PS5Controller
+            )
+    }
+
     // These devices expose short high-definition pulses through Steam Input.
     // Leave mixed-device setups to gilrs so we only rumble the active pad.
     pub fn haptic(&mut self, pulse: Pulse, has_motors: bool) -> bool {

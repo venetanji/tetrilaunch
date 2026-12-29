@@ -259,12 +259,14 @@ impl Storage {
         if c.switch.is_some() {
             // The active controller belongs to the session, outside pilot data.
             let pad_style = c.pad_style;
+            let keyboard_hints = c.keyboard_hints;
             let song_run = c.song_run;
             let store = std::mem::take(&mut c.store);
             *c = self.enter(c.seed_word, c.practice);
             c.store = store;
             c.front();
             c.pad_style = pad_style;
+            c.keyboard_hints = keyboard_hints;
             c.song_run = song_run;
         }
         Ok(())
@@ -404,7 +406,9 @@ fn switching_pilots_preserves_current_controller_labels() {
     storage.flush(&mut c).unwrap();
     assert_eq!(c.slot, 1);
     c.bindings(true);
-    assert_eq!(c.menu.as_ref().unwrap().items[0].label, "Fire   Cross");
+    let fire = &c.menu.as_ref().unwrap().items[0];
+    assert_eq!(fire.label, "Fire");
+    assert_eq!(fire.binding.as_ref().unwrap().name(), "Cross");
     c.pad_style = None;
     c.switch = Some(0);
     storage.flush(&mut c).unwrap();

@@ -194,6 +194,49 @@ fn final_premiums_only_apply_to_the_song_inspection() {
     }
 }
 
+// The inspection pilot stops shooting at quota. This one keeps shooting
+// through the final beat, alternating two low landing targets. It earned
+// $2,597 against the old $1,145 opening quota with the school Reactor.
+#[test]
+#[ignore = "plays the opening song past quota"]
+fn physical_opening_surplus() {
+    let mut rig = STOCK;
+    rig[REACTOR] = 2;
+    let mut run = Run::new(146, 1, rig, 0);
+    run.song_run = true;
+    let level = level_for_run(&run);
+    let mut sim = Sim::for_bay(&Bay {
+        rig,
+        seed: run.seed,
+        level: level.clone(),
+        mode: "run".into(),
+        ..Default::default()
+    });
+    let mut next = 78;
+    for step in 0..level.song_ticks {
+        if step >= next && sim.ready() {
+            let scene = sim.scene();
+            if scene.next >= 5 {
+                sim.rotate();
+            }
+            let x = if scene.launches.is_multiple_of(2) {
+                1020.
+            } else {
+                1120.
+            };
+            sim.aim_cursor(x, 700., 1.);
+            sim.fire().unwrap();
+            next = step + 245;
+        }
+        sim.step();
+    }
+    let r = sim.report();
+    assert!(
+        r.won && r.bonus_lines > 0 && r.funds < 2 * level.target_score,
+        "{r:?}"
+    );
+}
+
 #[test]
 #[ignore = "plays Tier 10 Full Rebar until the last beat"]
 fn physical_full_rebar() {

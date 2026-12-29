@@ -24,18 +24,31 @@ const BUTTONS: [Button; 16] = [
     Button::DPadRight,
 ];
 
-fn controller_style(pad: Option<&Gilrs>) -> Option<campaign::PadStyle> {
-    let (_, device) = pad?.gamepads().next()?;
-    Some(
-        if device.vendor_id() == Some(0x054c)
-            || device.name().contains("DualSense")
-            || device.name().contains("DualShock")
-        {
-            campaign::PadStyle::PlayStation
-        } else {
-            campaign::PadStyle::Standard
-        },
-    )
+fn pad_family(vendor: Option<u16>, name: &str) -> campaign::PadStyle {
+    let name = name.to_ascii_lowercase();
+    if vendor == Some(0x054c)
+        || [
+            "dualsense",
+            "dualshock",
+            "dual shock",
+            "playstation",
+            "ps4 controller",
+            "ps5 controller",
+        ]
+        .iter()
+        .any(|part| name.contains(part))
+    {
+        campaign::PadStyle::PlayStation
+    } else {
+        campaign::PadStyle::Standard
+    }
+}
+
+fn controller_style(pads: &Gilrs, active: Option<gilrs::GamepadId>) -> Option<campaign::PadStyle> {
+    let device = active
+        .and_then(|id| pads.connected_gamepad(id))
+        .or_else(|| pads.gamepads().next().map(|(_, p)| p))?;
+    Some(pad_family(device.vendor_id(), device.name()))
 }
 
 fn swap_binding<T: PartialEq>(list: &mut [T], index: usize, value: T) {
@@ -264,7 +277,11 @@ impl Native {
         }
         let game = Self::with_devices(c, storage, audio::Audio::new(), Gilrs::new().ok());
         #[cfg(feature = "steam")]
-        let game = Self { steam, ..game };
+        let game = {
+            let mut game = Self { steam, ..game };
+            game.refresh_pad();
+            game
+        };
         Ok(game)
     }
     fn with_devices(
@@ -273,7 +290,7 @@ impl Native {
         audio: audio::Audio,
         pad: Option<Gilrs>,
     ) -> Self {
-        c.pad_style = controller_style(pad.as_ref());
+        c.pad_style = pad.as_ref().and_then(|pads| controller_style(pads, None));
         Self {
             #[cfg(feature = "steam")]
             steam: None,
@@ -579,22 +596,52 @@ impl Native {
             }
         }
     }
+    fn use_keyboard_or_pointer(&mut self) {
+        self.c.keyboard_hints = true;
+        self.rumble.deselect();
+    }
+
+    fn refresh_pad(&mut self) {
+        let style = self.pad.as_ref().and_then(|pads| {
+            let family = controller_style(pads, self.rumble.active())?;
+            #[cfg(feature = "steam")]
+            if pads.gamepads().count() == 1
+                && self.steam.as_ref().is_some_and(steam::Session::playstation)
+            {
+                return Some(campaign::PadStyle::PlayStation);
+            }
+            Some(family)
+        });
+        if self.c.pad_style != style {
+            self.c.pad_style = style;
+            if self
+                .c
+                .menu
+                .as_ref()
+                .is_some_and(|m| m.title == "Controller")
+                && self.c.capture.is_none()
+            {
+                self.c.bindings(true);
+            }
+        }
+    }
+
+    fn use_pad(&mut self, id: gilrs::GamepadId) {
+        if self.rumble.active() != Some(id) {
+            self.rumble.select(id);
+            self.refresh_pad();
+        }
+        self.c.keyboard_hints = false;
+        self.view.hovered = None;
+    }
+
     fn pads(&mut self, d: &Display) {
         while let Some(ev) = self.pad.as_mut().and_then(Gilrs::next_event) {
-            if matches!(ev.event, EventType::Connected | EventType::Disconnected) {
-                self.c.pad_style = controller_style(self.pad.as_ref());
-                if self
-                    .c
-                    .menu
-                    .as_ref()
-                    .is_some_and(|m| m.title == "Controller")
-                    && self.c.capture.is_none()
-                {
-                    self.c.bindings(true);
-                }
-            }
             if matches!(ev.event, EventType::Disconnected) {
                 self.rumble.disconnect(ev.id);
+            }
+            if matches!(ev.event, EventType::Connected | EventType::Disconnected) {
+                self.refresh_pad();
             }
             if !self.focused || self.overlay_active() {
                 continue;
@@ -611,7 +658,7 @@ impl Native {
                         }
                         continue;
                     }
-                    self.rumble.select(ev.id);
+                    self.use_pad(ev.id);
                     if self.skip_clear() {
                         continue;
                     }
@@ -652,8 +699,8 @@ impl Native {
                     }
                 }
                 EventType::AxisChanged(axis, value, _) => {
-                    if value.abs() > 0.35 {
-                        self.rumble.select(ev.id);
+                    if matches!(axis, Axis::LeftStickX | Axis::LeftStickY) && value.abs() > 0.35 {
+                        self.use_pad(ev.id);
                     }
                     self.pad_axis(axis, value)
                 }
@@ -748,6 +795,13 @@ impl Native {
         if self.error.is_some() || self.c.capture.is_some() || self.showing_clear() {
             return;
         }
+        // Ignore the cursor placement sent on focus and tiny stick/mouse noise.
+        if old.is_some_and(|[a, b]| (x - a).hypot(y - b) >= 2.)
+            && self.cursor.is_some()
+            && !self.c.keyboard_hints
+        {
+            self.use_keyboard_or_pointer();
+        }
         if let Some(m) = &self.c.menu {
             if old.is_none() || old == self.cursor {
                 return;
@@ -799,6 +853,7 @@ impl Native {
     // its release after the aiming finger lifts, must never retarget.
     fn touch(&mut self, id: u64, phase: TouchPhase, [x, y]: [f32; 2]) {
         if phase == TouchPhase::Started {
+            self.use_keyboard_or_pointer();
             if let Some(error) = &self.error {
                 // Consume this press. The next sync retries the still-dirty
                 // career before play can resume. Never dismiss account errors.
@@ -943,6 +998,7 @@ impl Native {
         if self.scroll.abs() < 1. {
             return;
         }
+        self.use_keyboard_or_pointer();
         let up = self.scroll > 0.;
         self.scroll = self.scroll.fract();
         if self.c.menu.is_some() {
@@ -1073,7 +1129,7 @@ impl Native {
         }
         scene.menu = self.error.clone().or_else(|| self.c.menu.clone());
         if let Some(m) = &mut scene.menu {
-            m.pad = self.c.pad_style;
+            m.pad = self.c.prompt_style();
         }
         scene.focus = self.c.focus;
         const SWEEP: f32 = 1.05;
@@ -1231,7 +1287,7 @@ impl Native {
             } => {
                 if let PhysicalKey::Code(k) = event.physical_key {
                     if actionable_key(&mut self.held, k, event.state, event.repeat, is_synthetic) {
-                        self.rumble.deselect();
+                        self.use_keyboard_or_pointer();
                         self.key(d, k);
                     }
                 }
@@ -1241,7 +1297,7 @@ impl Native {
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             WindowEvent::MouseInput { state, button, .. } => {
                 if state.is_pressed() {
-                    self.rumble.deselect();
+                    self.use_keyboard_or_pointer();
                 }
                 match (button, state.is_pressed()) {
                     (MouseButton::Left, true) => self.press(None),
@@ -1803,6 +1859,38 @@ mod tests {
     }
 
     #[test]
+    fn prompts_follow_input_without_forgetting_the_connected_controller() {
+        use campaign::{Binding, PadStyle::*};
+        assert_eq!(pad_family(Some(0x054c), "Wireless Controller"), PlayStation);
+        assert_eq!(pad_family(None, "SONY DUALSENSE"), PlayStation);
+        assert_eq!(pad_family(None, "Xbox 360 Controller"), Standard);
+        let mut game = aiming_game();
+        game.c.bay.as_mut().unwrap().rig[6] = 2;
+        game.c.pause();
+        assert!(game.c.menu.as_ref().unwrap().items[0]
+            .detail
+            .contains("Demolition Rack 2"));
+        game.c.resume();
+        game.c.pad_style = Some(PlayStation);
+        assert_eq!(game.c.hud().bindings[0], Binding::Pad(PlayStation, 0));
+        game.use_keyboard_or_pointer();
+        assert_eq!(game.c.prompt_style(), None);
+        assert_eq!(game.c.hud().bindings[0].name(), "Space");
+        game.c.bindings(true);
+        assert_eq!(
+            game.c.menu.as_ref().unwrap().items[0].binding,
+            Some(Binding::Pad(PlayStation, 0))
+        );
+        game.c.settings.keys.swap(1, 2);
+        assert_eq!(game.c.hud().bindings[1].name(), "E");
+        game.c.pad_style = Some(Standard);
+        game.c.keyboard_hints = false;
+        assert_eq!(game.c.hud().bindings[0], Binding::Pad(Standard, 0));
+        game.c.pad_style = None;
+        assert_eq!(game.c.hud().bindings[0].name(), "Space");
+    }
+
+    #[test]
     fn controller_system_labels_follow_the_buttons_that_arm_and_fire() {
         let mut storage = save::Storage::open(true).unwrap();
         let mut c = storage.enter(140, false);
@@ -1814,14 +1902,14 @@ mod tests {
         game.load_bay();
         let index = |button| BUTTONS.iter().position(|b| *b == button).unwrap();
         assert_eq!(
-            game.c.hud().pad_hints.unwrap(),
+            [9, 1, 2, 7, 8, 11].map(|i| game.c.hud().bindings[i].name().to_owned()),
             ["L2", "L1", "R1", "Square", "Triangle", "Options"]
         );
         game.play_button(index(Button::North));
         assert_eq!(game.sim.as_ref().unwrap().scene().active, 1);
         game.play_button(index(Button::North));
         swap_binding(&mut game.c.settings.pads, 8, index(Button::West) as u8);
-        assert_eq!(game.c.hud().pad_hints.unwrap()[4], "Square");
+        assert_eq!(game.c.hud().bindings[8].name(), "Square");
         game.play_button(index(Button::West));
         game.play_button(index(Button::South));
         let scene = game.sim.as_ref().unwrap().scene();
@@ -1994,8 +2082,8 @@ mod tests {
             // Fixed replay, one attempt per bay. Entries select the first
             // launch time, rotations and target jitter for the pile reader.
             let policies = if song_run {
-                // The last-beat balance changes carry into bays 3 and 8.
-                [20, 9, 16, 16, 12, 3, 1, 1, 4, 8]
+                // Allow time to place the opening loads and keep enough carry.
+                [80, 4, 57, 16, 27, 4, 16, 1, 4, 8]
             } else {
                 [20, 9, 9, 16, 12, 3, 1, 5, 4, 8]
             };
