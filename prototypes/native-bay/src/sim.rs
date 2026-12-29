@@ -178,6 +178,23 @@ impl Pose {
         }
     }
 
+    // A spring holds centers at a distance but allows each cell to spin.
+    // Compare both ends of the shared edge after the same turn used by
+    // the sprite. Solver jitter under half a chamfer needn't open a crack.
+    fn shares_edge(self, other: Self, [dx, dy]: [f32; 2], turn: u8) -> bool {
+        let ends = |pose: Self, side: f32| {
+            let (s, c) = (pose.angle + f32::from(turn) * FRAC_PI_2).sin_cos();
+            let normal = vector![c * dx - s * dy, s * dx + c * dy] * (CELL / 2.);
+            let tangent = vector![-normal.y, normal.x];
+            let mid = vector![pose.x, pose.y] + normal * side;
+            [mid - tangent, mid + tangent]
+        };
+        ends(self, 1.)
+            .into_iter()
+            .zip(ends(other, -1.))
+            .all(|(a, b)| (a - b).norm_squared() <= 1.5 * 1.5)
+    }
+
     fn interpolate(self, next: Self, alpha: f32) -> Self {
         // Rapier wraps angles at ±π. Take the short arc across that seam.
         let delta = next.angle - self.angle;
@@ -895,12 +912,17 @@ impl Sim {
         // Fit a single angle to their interpolated centers while all six
         // links survive. The tile offset already includes the launch turn.
         let mut fit = vec![];
+        let mut check_edges = false;
         if self.live.is_some() && self.size() == 4 {
             fit.resize(joints.len(), (0_f32, 0_f32, 0_u8));
             for (h, b) in self.bodies.iter().filter(|(h, _)| self.has_cargo(*h)) {
                 let c = self.cargo[slot(h)];
                 let i = c.shipment as usize;
-                if i == 0 || joints[i] != 6 || c.blink.is_some() {
+                if i == 0 || joints[i] == 0 {
+                    continue;
+                }
+                if joints[i] != 6 || c.blink.is_some() {
+                    check_edges = true;
                     continue;
                 }
                 let [x, y] = offsets(b.user_data as u8, c.turn)[cell(h) as usize];
@@ -910,16 +932,46 @@ impl Sim {
                 fit[i].2 += 1;
             }
         }
+        let visible = |h| {
+            self.has_cargo(h)
+                && self.cargo[slot(h)]
+                    .blink
+                    .is_none_or(|t| ((self.elapsed - t) * 1000 / 120 / 160).is_multiple_of(2))
+        };
+        // A partial shipment uses individual sprites. Only suppress their
+        // torn rims if the two faces still meet. Never join unrelated cells
+        // just because they touch, or change the joints used by physics.
+        if check_edges {
+            for (id, joint) in self.impulse.iter() {
+                let (a, b) = (joint.body1, joint.body2);
+                let cargo = self.cargo[slot(a)];
+                if self.welded(id) || fit[cargo.shipment as usize].2 == 4 {
+                    continue;
+                }
+                let shape = cells(self.bodies[a].user_data as u8);
+                let [x, y] = shape[cell(a) as usize];
+                let [u, v] = shape[cell(b) as usize];
+                let (dx, dy) = (u - x, v - y);
+                let adjacent = dx.abs() + dy.abs() == 1.;
+                if !visible(a)
+                    || !visible(b)
+                    || (adjacent
+                        && !pose(a, &self.bodies[a]).shares_edge(
+                            pose(b, &self.bodies[b]),
+                            [dx, dy],
+                            cargo.turn,
+                        ))
+                {
+                    linked[slot(a)] &= !(1 << cell(b));
+                    linked[slot(b)] &= !(1 << cell(a));
+                }
+            }
+        }
         let mut blocks = Vec::with_capacity(self.bodies.len());
         blocks.extend(
             self.bodies
                 .iter()
-                .filter(|(h, _)| {
-                    self.has_cargo(*h)
-                        && self.cargo[slot(*h)].blink.is_none_or(|t| {
-                            ((self.elapsed - t) * 1000 / 120 / 160).is_multiple_of(2)
-                        })
-                })
+                .filter(|(h, _)| visible(*h))
                 .map(|(h, b)| {
                     let p = pose(h, b);
                     let cargo = self.cargo[slot(h)];

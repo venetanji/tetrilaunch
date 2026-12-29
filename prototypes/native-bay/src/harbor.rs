@@ -23,43 +23,40 @@ fn along([x, y]: Point, [u, v]: Point, t: f32) -> Point {
     [x + t * (u - x), y + t * (v - y)]
 }
 
-// The side wings are at y=340, the cornice at 215. The crown comes
-// down in three sections, on 98, 160 and 192 (see the sky shader).
+// The hotel spans x=334..924, with just the narrow central tower
+// above the two wings. Descend ahead of each strike and traverse the
+// cornice before climbing again. Stay on the surviving lower floors.
 fn path(t: f32) -> Point {
     const KEYS: &[(f32, Point)] = &[
-        (-2., [809., 579.]),
-        (5., [849., 346.]),
-        (16., [799., 262.]),
-        (32., [691., 318.]),
-        (52., [627., 162.]),
-        (64., [602., 143.]),
-        (80., [683., 195.]),
-        (96., [641., 120.]),
-        (98., [649., 164.]),
-        (105., [435., 294.]),
-        (116., [423., 208.]),
-        (128., [514., 284.]),
-        (144., [619., 222.]),
-        (158., [643., 150.]),
-        (160., [653., 195.]),
-        (167., [849., 257.]),
-        (176., [812., 322.]),
-        (192., [652., 237.]),
-        (200., [674., 166.]),
-        (210., [866., 315.]),
-        (216., [872., 275.]),
-        (224., [771., 602.]),
-        (240., [790., 670.]),
+        (-2., [806., 490.]),
+        (5., [834., 367.]),
+        (16., [788., 313.]),
+        (32., [647., 317.]),
+        (52., [632., 192.]),
+        (64., [634., 176.]),
+        (80., [653., 213.]),
+        (94., [635., 176.]),
+        (98., [638., 195.]),
+        (104., [630., 308.]),
+        (116., [421., 319.]),
+        (128., [514., 370.]),
+        (140., [638., 306.]),
+        (151., [638., 183.]),
+        (160., [645., 263.]),
+        (165., [655., 315.]),
+        (176., [824., 349.]),
+        (187., [656., 306.]),
+        (192., [647., 352.]),
+        (200., [746., 388.]),
+        (210., [831., 327.]),
+        (216., [825., 362.]),
+        (224., [771., 485.]),
     ];
     for pair in KEYS.windows(2) {
         let [(start, a), (end, b)] = [pair[0], pair[1]];
         if t <= end {
             let k = ((t - start) / (end - start)).clamp(0., 1.);
-            let mut p = along(a, b, smooth(k));
-            if matches!(start as i32, 98 | 160 | 200 | 216) {
-                p[1] -= 4. * k * (1. - k) * if start == 216. { 180. } else { 106. };
-            }
-            return p;
+            return along(a, b, smooth(k));
         }
     }
     KEYS.last().unwrap().1
@@ -70,7 +67,29 @@ fn foot(t: f32, side: f32, i: usize) -> Point {
     let step = phase.rem_euclid(2.);
     let reach = |when: f32| {
         let [x, y] = path(when);
-        [x + side * [74., 85., 63.][i], y + [-6., 38., 70.][i]]
+        // Pick a hold once per step. The supporting tripod only widens
+        // when it can transfer its weight onto the wings. Reserve enough
+        // stone to last the entire stance, even across a collapsing floor.
+        let spread = smooth((y - 288.) / 32.);
+        let end = when + 0.55;
+        let crown = if end >= 192. {
+            352.
+        } else if end >= 160. {
+            260.
+        } else {
+            180.
+        };
+        let reach = [74., 85., 63.][i];
+        let inset = [4., 0., 8.][i] * (1. - spread);
+        let u =
+            (x + side * reach).clamp(584. + inset - 236. * spread, 688. - inset + 222. * spread);
+        let ledge = if (584.0..=688.).contains(&u) {
+            crown
+        } else {
+            356.
+        };
+        let v = (y + [-6., 38., 70.][i]).clamp(ledge, 530.);
+        [u, v]
     };
     let start = t - step + 0.65;
     let swing = ((step - 1.18) / 0.82).clamp(0., 1.);
@@ -102,7 +121,10 @@ impl Batch {
         let t = beat.position;
         let sweep = (t * PI * 0.5 + side * PI * 0.5).sin();
         let grip = 0.5 + 0.5 * (TAU * t).cos();
-        let crash = (1. - (t - 98.).abs()).max(0.) + (1. - (t - 160.).abs()).max(0.);
+        let crash = [98., 160., 192.]
+            .map(|hit| (1. - (t - hit).abs()).max(0.))
+            .into_iter()
+            .sum::<f32>();
         let slam = 0.2 + grip * 0.25 + crash * 0.5;
         let elbow = [x + side * 82., y - 2. + 16. * sweep];
         let wrist = [
@@ -146,7 +168,7 @@ impl Batch {
                 let foot = foot(t, side, i);
                 let hip = [x + side * 30., y - 7. + n * 16.];
                 // Bend away from the body. The knee follows the shin
-                // during flight while the planted toes stay on the ledge.
+                // as the opposite tripod pulls the shell up the facade.
                 let knee = [
                     (hip[0] + foot[0]) * 0.5 + side * (32. - 4. * n),
                     (hip[1] + foot[1]) * 0.5 - 25. + 6. * n,
@@ -224,7 +246,7 @@ impl Batch {
         }
     }
 
-    fn masonry(&mut self, center: Point, age: f32, seed: f32, force: f32) {
+    fn masonry(&mut self, center: Point, age: f32, seed: f32, force: f32, collapse: bool) {
         if !(0.0..4.).contains(&age) {
             return;
         }
@@ -237,9 +259,24 @@ impl Batch {
         );
         for i in 0..21 {
             let k = i as f32 + seed * 31.;
-            let u = age * (0.88 + (k * 0.217).sin() * 0.17);
-            let px = x + force * (k * 5.21).sin() * (u * 86. + 13.);
-            let py = y + u * (42. * u - force * (31. + 58. * (k * 4.13).cos()));
+            // At the three major hits, let the second wave peel away
+            // along the facade as the delayed columns cave in.
+            let slide = collapse && i >= 8;
+            let drift = (k * 5.21).sin();
+            let (px, py, u) = if slide {
+                let u = age - 0.45 - (i - 8) as f32 * 0.13;
+                if u < 0. {
+                    continue;
+                }
+                (638. + drift * (49. + u * 29.), y + 20. + u * u * 64., u)
+            } else {
+                let u = age * (0.88 + (k * 0.217).sin() * 0.17);
+                (
+                    x + force * drift * (u * 86. + 13.),
+                    y + u * (42. * u - force * (31. + 58. * (k * 4.13).cos())),
+                    u,
+                )
+            };
             let size = force * (4. + (i % 6) as f32 * 2.);
             if py > 574. {
                 continue;
@@ -249,7 +286,18 @@ impl Batch {
             self.shape([snap(px), snap(py), size, size * 0.74], ink, 0.)
                 .style = [0., c, s, 0.];
             if i % 3 == 0 {
-                self.rect(px, py - 2., size, 2., BONE);
+                let offset = size * 0.24;
+                self.shape(
+                    [
+                        snap(px) + s * offset,
+                        snap(py) - c * offset,
+                        size * 0.87,
+                        2.,
+                    ],
+                    BONE,
+                    0.,
+                )
+                .style = [0., c, s, 0.];
             }
         }
         self.fade_from(first, ((4. - age) * 0.55).min(1.));
@@ -273,7 +321,7 @@ impl Batch {
             (192., 612., 289.),
             (200., 668., 321.),
             (216., 858., 327.),
-            (224., 749., 561.),
+            (224., 749., 513.),
             (230., 377., 319.),
             (236., 1014., 365.),
         ]
@@ -304,7 +352,13 @@ impl Batch {
                 self.circle(u, v, 9., 0., DARK);
                 self.circle(u + dir * 4., v + 4., 6., 0., LIP);
             }
-            self.masonry([x, y], age, i as f32, 1.4);
+            self.masonry(
+                [x, y],
+                age,
+                i as f32,
+                1.4,
+                matches!(impact as i32, 98 | 160 | 192),
+            );
         }
         let first = self.0.len();
         if t < 225. {
@@ -322,13 +376,50 @@ impl Batch {
             -1.
         };
         let pt = foot(landing, sign, 1);
-        self.masonry(pt, (t - landing) * 3., landing, 0.48);
+        self.masonry(pt, (t - landing) * 3., landing, 0.48, false);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn three_feet_on_surviving_masonry_even_during_impacts() {
+        // Independently sample the stable part of the painted facade.
+        for step in 0..225 * 16 {
+            let t = step as f32 / 16.;
+            let [cx, cy] = path(t);
+            let mut held = 0;
+            for side in [-1., 1.] {
+                for i in 0..3 {
+                    let [x, y] = foot(t, side, i);
+                    if foot(t + 0.01, side, i) != [x, y] || foot(t - 0.01, side, i) != [x, y] {
+                        continue;
+                    }
+                    let top = if (582.0..=690.).contains(&x) {
+                        if t >= 192. {
+                            352.
+                        } else if t >= 160. {
+                            260.
+                        } else {
+                            176.
+                        }
+                    } else {
+                        356.
+                    };
+                    if (346.0..=912.).contains(&x) && (top..=532.).contains(&y) {
+                        held += 1;
+                    }
+                    assert!(
+                        (x - cx).hypot(y - cy) < 125.,
+                        "overextended leg at {t} ({cx},{cy}) -> ({x},{y})"
+                    );
+                }
+            }
+            assert!(held >= 3, "{held} secure grips at beat {t}");
+        }
+    }
+
     #[test]
     fn dock_survives_the_full_recording_including_the_three_collapses() {
         let mut b = Batch::default();

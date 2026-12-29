@@ -48,6 +48,51 @@ fn shape_preview_survives_demolition_and_matches_the_physical_shot() {
 }
 
 #[test]
+fn a_surviving_spring_does_not_hide_a_twisted_or_separated_face() {
+    for turn in 0..4 {
+        let mut s = bay(|l| l.piece_sequence = Some(vec![1]));
+        for _ in 0..turn {
+            s.rotate();
+        }
+        s.fire().unwrap();
+        let [corner, top, left, bottom] = s.in_flight[0];
+        let links = |s: &Sim| {
+            let mut masks = [0; 4];
+            for b in s.scene().blocks {
+                if let Item::Cargo {
+                    cell,
+                    linked,
+                    intact,
+                    ..
+                } = b.item
+                {
+                    assert!(!intact);
+                    masks[cell as usize] = linked;
+                }
+            }
+            masks
+        };
+        // A disappearing corner exposes the same faces as its removal.
+        // The remaining three corners share two edges and a diagonal spring.
+        s.cargo[slot(corner)].blink = Some(0);
+        s.elapsed = 20;
+        assert_eq!(links(&s), [0, 12, 10, 6]);
+        s.remove_and_wake(vec![corner]);
+        s.bodies[top].set_rotation(Rotation::new(0.03), true);
+        assert_eq!(links(&s), [0, 12, 10, 6]);
+        // Independent body rotation turns both sides of that seam into
+        // exposed cuts, even with the exact original center distance.
+        s.bodies[top].set_rotation(Rotation::new(FRAC_PI_2), true);
+        assert_eq!(links(&s), [0, 4, 10, 4]);
+        let away = s.bodies[left].translation() - s.bodies[bottom].translation();
+        let pos = s.bodies[left].translation() + away * 0.25;
+        s.bodies[left].set_translation(pos, true);
+        assert_eq!(links(&s), [0, 4, 2, 0]);
+        assert_eq!(s.impulse.len(), 3);
+    }
+}
+
+#[test]
 fn press_breaks_only_incident_bonds_in_both_directions_and_bond_breaker_ignores_speed() {
     for material in [0, REBAR] {
         let mut s = bay(|l| {

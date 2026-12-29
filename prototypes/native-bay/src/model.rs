@@ -56,7 +56,7 @@ pub enum Item {
         cell: u8,
         turn: u8,
         finish: u8,
-        // Bit j means this cell still shares a physical joint with cell j.
+        // Links for drawing. A twisted or hidden neighbor cannot cover a cut.
         linked: u8,
         intact: bool,
     },

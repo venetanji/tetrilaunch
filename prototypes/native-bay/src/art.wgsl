@@ -212,8 +212,9 @@ fn express(tile: vec2u, pixel: vec2u, position: f32, bands: vec3f, reveal: f32) 
         let blend=smoothstep(0.,0.62,reveal-0.33*p.x/640.)*(1.-smoothstep(154.,230.,p.y));
         base=mix(base,night,blend);
     }
-    if d.x<1. || p.y<81. {return base;}
-    let lane = d.y/d.x;
+    // The bridge continues past the vanishing point to the left edge.
+    // Only the moving cars need positive depth for inverse projection.
+    if p.y<81. {return base;}
     let scale = 0.55+d.x*0.0025;
     let height = (d.y-0.094*d.x)/scale;
     let span = log(1.+d.x*0.005)*7.3;
@@ -232,7 +233,7 @@ fn express(tile: vec2u, pixel: vec2u, position: f32, bands: vec3f, reveal: f32) 
         }
         return base;
     }
-    if lane < -0.028 {return base;}
+    if d.x<1. || d.y < -0.028*d.x {return base;}
     let trips = min(position,128.)/32. + clamp(position-128.,0.,48.)/24.
               + max(position-176.,0.)/16.;
     let u = fract(0.42+trips);
@@ -266,6 +267,60 @@ fn express(tile: vec2u, pixel: vec2u, position: f32, bands: vec3f, reveal: f32) 
     return base;
 }
 
+// Dislodge one course at a time. Each column falls from the last
+// silhouette and disappears into the rubble at a different depth.
+// Measurements use the 1280 x 720 backdrop shared with harbor.rs.
+fn collapse(tile: vec2u, p: vec2f, position: f32, facade: vec3f) -> vec3f {
+    let dx = p.x-638.;
+    let column = floor((dx+72.)/12.);
+    let block = fract(column*column*0.397 + column*0.61);
+    let chip = fract(floor(p.x/4.)*0.618 + column*0.39);
+    let rubble = floor(7.*block + 4.*chip)*2.;
+    let spire = 108.+rubble+12.*(1.-abs(dx)/72.);
+    let crown = 200.+rubble+27.*ribbon(dx-22.,48.);
+    // A deep bite out of the left half, with a few piers still standing
+    // on the right. No clipping plane crosses the rubble at the last hit.
+    let ruin = 282.+rubble+43.*ribbon(dx+20.,57.)-24.*ribbon(dx-42.,20.);
+    let last = position>=192.;
+    let middle = position>=160.;
+    let start = select(98.,select(160.,192.,last),middle);
+    let old = select(0.,select(spire,crown,last),middle);
+    let next = select(spire,select(crown,ruin,last),middle);
+    let delay = abs(dx-select(27.,-22.,last))*0.009 + 0.52*block;
+    let age = clamp((position-start-delay)/1.9,0.,1.);
+    let drop = floor(age*age*(next-old)*0.5)*2.;
+    let depth = p.y-old-drop;
+    if depth<0. {
+        // Borrow the open sky immediately outside each pillar. Compress
+        // its lower edge above the wing roofs, leaving the stars still.
+        let u = select(284.-(p.x-566.)*0.42,353.+(710.-p.x)*0.42,dx>0.);
+        let v = min(p.y,194.+(p.y-194.)*0.61);
+        return textureLoad(atlas,tile+vec2u(u32(u),u32(v*0.5)),0).rgb;
+    }
+    if p.y>next+42. {return facade;}
+    var stone = facade;
+    if drop>0. && p.y<next {
+        // The crown breaks into moving shafts of windows before settling.
+        let shift = sin(age*3.141593)*(block-0.5)*13.;
+        stone = textureLoad(atlas,tile+vec2u((p+vec2f(shift,-drop))*0.5),0).rgb;
+    }
+    // The spire tapers inside the tower footprint. Restrict broken
+    // lintels to masonry so they cannot hang in the sky beside it.
+    if (!middle && age<0.6) || (p.y<180. && stone.b>stone.r) {return stone;}
+    // Broken lintels catch gold on one face and expose dark interiors
+    // below. Short, stepped fissures stop before the next intact storey.
+    let brick = floor(p.x/6.)+floor(p.y/6.)*13.;
+    let grit = fract(brick*0.618+floor(p.y/4.)*0.29);
+    let cut = fract((dx+floor(p.y/6.)*2.+4.*chip)/28.);
+    if depth < 4.+6.*chip {
+        return mix(vec3f(0.27,0.15,0.19),vec3f(1.,0.76,0.41),grit);
+    }
+    if depth < 16.+block*12. || (cut<0.12 && depth<40.) {
+        return stone*(0.18+0.62*grit)+vec3f(0.055,0.035,0.064);
+    }
+    return stone;
+}
+
 // The background strip holds the nine locations after Launch Bay. Keep
 // sampling on the native pixel grid, including in water and illuminated fog.
 fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec3f, bar: f32, cue: vec4f, position: f32, bands: vec3f) -> vec3f {
@@ -283,34 +338,15 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
         let shift = sin(y*437. + t*2. + sin(beat)*2.) + sin(y*90. + t*3.);
         pixel.x = u32(clamp(f32(pixel.x)+round(shift*(1.+energy)*motion),0.,639.));
     }
-    // The hotel loses its spire, then two floors of its crown. Stagger
-    // adjacent strips and expose the surrounding night behind them.
-    if bay==2u && level>=0. && abs(p.x-638.)<72. && p.y<310. && position>=98. {
-        let slab = floor(p.x/14.);
-        let delay = fract(slab*0.618)*0.74;
-        let age = position-delay;
-        let fall = 108.*pow(smoothstep(98.,100.,age),2.)+
-            101.*pow(smoothstep(160.,162.,age),2.)+
-            121.*pow(smoothstep(192.,194.,age),2.);
-        let debris = 18.*fract(0.125*slab*slab);
-        let height = fall+debris*min(1.,fall/48.);
-        if p.y < height {
-            // Take clean sky from the neighbouring gap. No repeated
-            // edge pixels or vertical streaks as the crown falls away.
-            pixel.x = 145u+u32((p.x-560.)*0.30);
-            pixel.y = u32(p.y*0.34);
-        } else if fall>0. {
-            // The broken top settles on the floors below, leaving a jagged rim.
-            let sink = min(38.,fall)*(1.-smoothstep(height,height+72.,p.y));
-            pixel.y = u32((p.y-sink)*0.5);
-        }
-    }
     let tile = vec2u(0u,144u+360u*(bay-2u));
     var paint: vec3f;
     if bay == 3u && level >= 0. {
         paint = express(tile,pixel,position,bands,cue.w);
     } else {
         paint = textureLoad(atlas,tile+pixel,0).rgb;
+        if bay==2u && level>=0. && position>=98. && abs(p.x-638.)<72. && p.y<400. {
+            paint = collapse(tile,p,position,paint);
+        }
     }
     if cue.w>0. && bay==6u {
         // Polar dawn. Keep the palace silhouette in front of the solar
@@ -407,11 +443,12 @@ fn location(bay: u32, p: vec2f, time: f32, phase: f32, level: f32, sections: vec
             fx += vec3f(1.,0.56,0.15)*(1.-smoothstep(0.,0.23,dust))*(0.08+drift*0.24);
             // Bass travels along the rails in short sections. High notes
             // pick out individual ties, with denser runs from the bridge on.
-            if p.x > 50. && p.y > 190. {
+            if p.y > 190. {
                 let depth = p.x-30.;
                 let height = (p.y-198.-depth*0.094)/(1.10+depth*0.0025);
                 let rails = min(abs(height-1.),abs(height-15.))*1.9;
-                let stretch = log(depth/136.);
+                // Continue the chase past the horizon at its tangent speed.
+                let stretch = log(max(depth,96.)/136.) + min(depth-96.,0.)/96.;
                 let tie = floor(stretch*38.);
                 let drive = smoothstep(112.,192.,position);
                 let chase = 0.5+0.5*cos(stretch*10.-position*3.141593);
@@ -712,10 +749,11 @@ fn rail(p: vec2f, size: vec2f, side: f32, signal: vec3f, drive: vec2f) -> vec3f 
 }
 
 // Address both faces by the shared boundary in unrotated cargo space.
-// The final two 20px strips hold matching contours for opposing faces.
+// The final two strips hold matching contours for opposing faces.
+const tear_depth = 32u;
 fn torn_edge(face: vec4f, seam: u32, along: u32, depth: u32, second: bool, lod: u32, metal: vec3f) -> vec4f {
     let x = seam%21u*120u + along;
-    let y = textureDimensions(yard).y - select(40u,20u,second) + depth;
+    let y = textureDimensions(yard).y - select(2u,1u,second)*tear_depth + depth;
     let rim = textureLoad(yard,vec2u(x,y) >> vec2u(lod),i32(lod));
     let glint = mix(metal,vec3f(1.),rim.g);
     let rgb = mix(mix(face.rgb,glint,rim.r),vec3f(0.065,0.045,0.13),rim.b);
@@ -723,14 +761,16 @@ fn torn_edge(face: vec4f, seam: u32, along: u32, depth: u32, second: bool, lod: 
 }
 
 fn tear(face: vec4f, origin: vec2u, p: vec2u, mask: u32, theme: u32, lod: u32) -> vec4f {
-    let sides = select(0u,1u,p.x<20u) | select(0u,2u,p.x>=100u)
-              | select(0u,4u,p.y<20u) | select(0u,8u,p.y>=100u);
+    let sides = select(0u,1u,p.x<tear_depth) | select(0u,2u,p.x>=120u-tear_depth)
+              | select(0u,4u,p.y<tear_depth) | select(0u,8u,p.y>=120u-tear_depth);
     let cut = mask & sides;
     if cut==0u { return face; }
     let finish=origin.y/240u;
     var metal=vec3f(0.85,0.58,0.32);
+    if finish==1u {metal=vec3f(0.56,0.68,0.77);}
     if finish==2u {metal=vec3f(1.,0.32,0.11);}
     if finish==3u {metal=vec3f(0.30,0.94,1.);}
+    if finish==4u {metal=vec3f(0.68,0.55,0.46);}
     if finish==5u {metal=vec3f(0.65,0.39,0.87);}
     if finish==6u {metal=vec3f(0.51,0.61,1.);}
     if finish==7u {metal=vec3f(1.,0.81,0.16);}
