@@ -61,6 +61,7 @@ pub struct Storage {
 }
 // Use paths local to a Windows user even when launched from a shell that
 // happens to provide HOME. Keep Unix and existing XDG overrides intact.
+#[cfg(any(test, feature = "steam", not(target_os = "android")))]
 fn data_home(windows: bool, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let absolute = |name: &str| env(name).filter(|p| p.is_absolute());
     let xdg = || absolute("XDG_DATA_HOME");
@@ -76,6 +77,7 @@ fn data_home(windows: bool, env: impl Fn(&str) -> Option<PathBuf>) -> Option<Pat
     }
 }
 impl Storage {
+    #[cfg(any(test, feature = "steam", not(target_os = "android")))]
     pub fn open(memory: bool) -> io::Result<Self> {
         if memory {
             return Self::load(None);
