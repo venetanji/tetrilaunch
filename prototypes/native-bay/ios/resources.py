@@ -19,6 +19,17 @@ def prepare(dest: Path, archive: bool = False) -> None:
     # The Rust target has no bridge controller or OAuth callback.
     for field in ("UIMainStoryboardFile", "CAPACITOR_DEBUG", "CFBundleURLTypes", "RevenueCatAPIKey"):
         info.pop(field, None)
+    # Only the Rust target owns this scene delegate. The Capacitor app shares
+    # the input plist but has its own startup path.
+    info["UIApplicationSceneManifest"] = {
+        "UIApplicationSupportsMultipleScenes": False,
+        "UISceneConfigurations": {
+            "UIWindowSceneSessionRoleApplication": [{
+                "UISceneConfigurationName": "Tetrilaunch",
+                "UISceneDelegateClassName": "TetrilaunchSceneDelegate",
+            }],
+        },
+    }
     if key:
         info["RevenueCatAPIKey"] = key
     (dest / "Info.plist").write_bytes(plistlib.dumps(info))

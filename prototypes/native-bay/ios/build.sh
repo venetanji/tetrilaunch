@@ -18,7 +18,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 # The application provides the Swift store symbol when Xcode links the archive.
 # Do not link the Android cdylib as a separate Apple product.
 cargo rustc --release --locked --lib --crate-type staticlib --target "$target"
-cp "$CARGO_TARGET_DIR/$target/release/libtetrilaunch_bay.a" ios/{main.m,StoreBridge.swift,project.yml} "$out"
+cp "$CARGO_TARGET_DIR/$target/release/libtetrilaunch_bay.a" ios/{main.m,StoreBridge.swift,GameScene.swift,project.yml} "$out"
 python3 ios/resources.py "$out" "$1"
 cd "$out"
 xcodegen generate --spec project.yml
@@ -47,6 +47,16 @@ import plistlib
 import sys
 
 plist = plistlib.loads(Path(sys.argv[1]).read_bytes())
+sdk = plist["DTSDKName"]
+if int(sdk.split(".")[0].removeprefix("iphonesimulator").removeprefix("iphoneos")) < 27:
+    sys.exit(f"Unexpected packaged SDK: {sdk}")
+print(f"Verified packaged SDK: {sdk}")
+if plist.get("ITSAppUsesNonExemptEncryption") is not False:
+    sys.exit("Review the export compliance setting before shipping")
+manifest = plist["UIApplicationSceneManifest"]
+configs = manifest["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"]
+if manifest["UIApplicationSupportsMultipleScenes"] or configs[0]["UISceneDelegateClassName"] != "TetrilaunchSceneDelegate":
+    sys.exit("The packaged app must use the game window scene")
 if plist.get("RevenueCatAPIKey", "") != os.environ.get("VITE_REVENUECAT_IOS_KEY", ""):
     sys.exit("The iOS store configuration did not survive packaging")
 PYTHON
