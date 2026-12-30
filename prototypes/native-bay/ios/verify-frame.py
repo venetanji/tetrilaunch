@@ -20,4 +20,12 @@ with open(sys.argv[2], "rb") as image:
 screen = (max(dimensions), min(dimensions))
 if any(abs(actual - expected) > 1 for actual, expected in zip(surface, screen)):
     raise SystemExit(f"Landscape surface {surface} does not fill the screen {screen}")
+areas = re.findall(r"safe area \[(\d+), (\d+), (\d+), (\d+)\]", log)
+if not areas:
+    raise SystemExit("No safe area measured during gameplay")
+x, y, width, height = map(int, areas[-1])
+if width == 0 or height == 0 or x + width > screen[0] or y + height > screen[1]:
+    raise SystemExit(f"Invalid safe area {areas[-1]} for {screen}")
+if screen[0] > 2 * screen[1] and height < 0.85 * screen[1]:
+    raise SystemExit(f"Safe area {areas[-1]} leaves too little usable landscape height")
 print(f"Tetrilaunch presented a full-screen landscape frame at {surface}")

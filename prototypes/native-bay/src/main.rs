@@ -244,6 +244,39 @@ fn right_rail_never_covers_the_field_or_clips_on_a_phone() {
     assert_eq!(field(2376, 1080, true), [204., 0., 1920., 1080.]);
 }
 
+// During UIKit scene attachment a landscape iPhone can report its portrait
+// camera and home margins against landscape bounds. Only correct that shape.
+// Retain the home margin and reserve the camera margin at either short edge.
+#[cfg(any(target_os = "ios", test))]
+fn ios_content(w: u32, h: u32, safe: [u32; 4]) -> [u32; 4] {
+    let [x, y, width, height] = safe;
+    let bottom = h.saturating_sub(y + height);
+    if w > 2 * h && x == 0 && width == w && y > h / 10 && y > bottom && bottom > 0 {
+        [y, 0, w - 2 * y, h - bottom]
+    } else {
+        safe
+    }
+}
+
+#[test]
+fn landscape_scene_uses_the_camera_margin_on_the_sides() {
+    let stale = [0, 186, 2622, 918];
+    let fixed = ios_content(2622, 1206, stale);
+    assert_eq!(fixed, [186, 0, 2250, 1104]);
+    let phone = [186, 0, 2250, 1146];
+    for mirrored in [false, true] {
+        let [x, y, w, h] = play_field(fixed, 1206, true, mirrored);
+        let [_, _, normal_w, normal_h] = play_field(phone, 1206, true, mirrored);
+        assert_eq!((w, h), (normal_w, normal_h));
+        assert!(x >= 186. && x + w <= 2436. && y + h <= 1104.);
+    }
+    assert_eq!(ios_content(2622, 1206, phone), phone);
+    let tablet = [0, 48, 2752, 1976];
+    assert_eq!(ios_content(2752, 2064, tablet), tablet);
+    let banner = [0, 60, 2622, 1086];
+    assert_eq!(ios_content(2622, 1206, banner), banner);
+}
+
 struct Display {
     #[cfg(target_os = "ios")]
     presented: bool,
@@ -274,7 +307,7 @@ impl Display {
                     && size.width <= w.saturating_sub(x)
                     && size.height <= h.saturating_sub(y)
                 {
-                    return [x, y, size.width, size.height];
+                    return ios_content(w, h, [x, y, size.width, size.height]);
                 }
             }
         }
