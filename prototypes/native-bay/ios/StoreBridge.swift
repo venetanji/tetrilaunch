@@ -9,6 +9,18 @@ public func tetrilaunchStorePoll(_ action: Int32) -> Int32 {
     StoreBridge.shared.poll(action).rawValue
 }
 
+// A quote has no entitlement or checkout side effects. Copy on the
+// calling thread so neither side needs to own the other side's memory.
+@MainActor
+@_cdecl("tetrilaunch_store_price")
+public func tetrilaunchStorePrice(_ refresh: Int32, _ dest: UnsafeMutablePointer<UInt8>,
+                                  _ capacity: Int32) -> Int32 {
+    let bytes = StoreBridge.shared.price(refresh: refresh != 0).utf8
+    guard bytes.count <= Int(capacity) else { return 0 }
+    for (i, byte) in bytes.enumerated() { dest[i] = byte }
+    return Int32(bytes.count)
+}
+
 @MainActor
 private final class StoreBridge: NSObject, PurchasesDelegate {
     // Keep in sync with Career::store_result in src/store.rs.
@@ -22,6 +34,23 @@ private final class StoreBridge: NSObject, PurchasesDelegate {
     private var completion: Status?
     private var entitled: Bool?
     private var reported: Bool?
+    private var quote = ""
+    private var quoteRequest: Task<Void, Never>?
+
+    func price(refresh: Bool) -> String {
+        if refresh, let sdk {
+            quote = ""
+            quoteRequest?.cancel()
+            quoteRequest = Task {
+                guard let offers = try? await sdk.offerings(),
+                      !Task.isCancelled,
+                      let product = offers.current?.lifetime,
+                      product.storeProduct.productType == .nonConsumable else { return }
+                quote = product.localizedPriceString
+            }
+        }
+        return quote
+    }
 
     private override init() {
         super.init()

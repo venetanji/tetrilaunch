@@ -15,6 +15,7 @@ fn field(content: [u32; 4], menu: &Menu) -> [f32; 4] {
     // Center, occupied width/height and maximum extra column spacing.
     let (cx, cy, width, height, spread) = match menu.layout {
         Layout::Front => (648., 360., 1152., 524., 1.),
+        Layout::FullGame { .. } => (640., 360., 1200., 584., 1.08),
         Layout::Offer => (640., 360., 712., 556., 1.),
         Layout::Tower(_) => (632., 342., 800., 610., 1.6),
         Layout::Puzzles(_) => (640., 355., 1104., 690., 1.28),
@@ -159,6 +160,8 @@ mod tests {
         c.tier_s = true;
         for full in [false, true] {
             c.store.full = full;
+            c.offer_game("front");
+            check(c.menu.as_ref().unwrap());
             c.front_layout(true);
             let m = c.menu.as_ref().unwrap();
             check(m);
