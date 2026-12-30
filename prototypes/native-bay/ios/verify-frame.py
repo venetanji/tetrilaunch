@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 
 log = Path(sys.argv[1]).read_text()
+if "Tetrilaunch window attached to UIKit scene" not in log:
+    raise SystemExit("The renderer never attached to a visible UIKit scene")
 sizes = re.findall(r"(?:Render surface|presented first frame) (\d+)x(\d+) px", log)
 if not sizes:
     raise SystemExit("No render dimensions in the simulator log")

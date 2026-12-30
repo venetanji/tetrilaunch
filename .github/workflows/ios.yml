@@ -109,7 +109,7 @@ concurrency:
 jobs:
   rust-ios:
     if: github.event_name == 'pull_request'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 50
     defaults:
       run:
@@ -125,8 +125,7 @@ jobs:
         run: node ../../app/desktop/scripts/check-version.mjs
       - name: Select Xcode and install the project generator
         run: |
-          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_*.app | sort -V | tail -1)/Contents/Developer"
-          xcodebuild -version
+          ./ios/select-xcode.sh
           command -v xcodegen || brew install xcodegen
           xcodegen --version
           rustup show active-toolchain
@@ -156,7 +155,7 @@ jobs:
 
   testflight:
     if: github.event_name != 'pull_request'
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.capacitor && 'macos-15' || 'xcode-27' }}
     environment: ios-build
     env:
       # WHETHER THIS RUN SHIPS. Computed once, because three steps below ask the
@@ -199,13 +198,12 @@ jobs:
         if: env.CAPACITOR == 'true'
         run: npm ci
 
-      # The image's DEFAULT Xcode trails what the App Store accepts: run #6
-      # archived cleanly on the default (Xcode 16 / iOS 18.5 SDK) and the
-      # upload validator refused it — "all apps must be built with the iOS 26
-      # SDK or later". The runner ships several Xcodes side by side, so pick
-      # the newest by version sort and say which, so the log answers "what SDK
-      # did this build?" before Apple does.
-      - name: Select the newest Xcode
+      - name: Select the Rust archive SDK
+        if: env.CAPACITOR != 'true'
+        run: ../prototypes/native-bay/ios/select-xcode.sh
+
+      - name: Select Xcode for the legacy Capacitor rehearsal
+        if: env.CAPACITOR == 'true'
         run: |
           ls -d /Applications/Xcode*.app
           sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_*.app | sort -V | tail -1)/Contents/Developer"

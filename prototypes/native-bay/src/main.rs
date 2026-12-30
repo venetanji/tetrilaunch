@@ -316,6 +316,20 @@ impl Display {
                 .with_prefers_status_bar_hidden(true)
         };
         let window = Arc::new(el.create_window(attributes).unwrap());
+        #[cfg(target_os = "ios")]
+        {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            extern "C" {
+                fn tetrilaunch_attach_view(view: *mut std::ffi::c_void);
+            }
+            let RawWindowHandle::UiKit(handle) = window.window_handle().unwrap().as_raw() else {
+                unreachable!("iOS requires a UIKit window");
+            };
+            // winit 0.30 creates a screen-based window. Bind that exact view to
+            // the game scene on the main thread before sizing the Metal surface.
+            // SAFETY: window owns this UIView for the entire synchronous call.
+            unsafe { tetrilaunch_attach_view(handle.ui_view.as_ptr()) };
+        }
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
         let surface = instance.create_surface(window.clone()).unwrap();
         let adapter = instance

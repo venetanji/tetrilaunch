@@ -124,10 +124,10 @@ private final class StoreBridge: NSObject, PurchasesDelegate {
 
     private func confirm(_ package: RevenueCat.Package, sdk: Purchases) {
         if entitled == true { return finish(.full) }
-        // winit 0.30 creates a UIApplication window without a scene delegate.
-        let app = UIApplication.shared
-        guard app.applicationState == .active,
-              let controller = app.windows.first(where: { $0.isKeyWindow })?.rootViewController,
+        guard let window = GameScene.gameWindow,
+              window.windowScene?.activationState == .foregroundActive,
+              window.isKeyWindow,
+              let controller = window.rootViewController,
               controller.viewIfLoaded?.window != nil,
               controller.presentedViewController == nil else { return finish(.unavailable) }
 
