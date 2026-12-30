@@ -245,6 +245,8 @@ fn right_rail_never_covers_the_field_or_clips_on_a_phone() {
 }
 
 struct Display {
+    #[cfg(target_os = "ios")]
+    presented: bool,
     #[cfg(target_os = "android")]
     insets: android::Insets,
     window: Arc<Window>,
@@ -380,6 +382,8 @@ impl Display {
         Self {
             #[cfg(target_os = "android")]
             insets: android::read(el),
+            #[cfg(target_os = "ios")]
+            presented: false,
             window,
             surface,
             device,
@@ -408,15 +412,23 @@ impl Display {
         self.queue.submit([encoder.finish()]);
         frame.present();
         #[cfg(target_os = "ios")]
-        {
-            static FIRST: std::sync::Once = std::sync::Once::new();
-            FIRST.call_once(|| {
-                eprintln!(
-                    "Tetrilaunch presented first frame {}x{} px",
-                    self.config.width, self.config.height
-                )
-            });
+        if !self.presented {
+            self.presented = true;
+            eprintln!(
+                "Tetrilaunch presented first frame {}x{} px",
+                self.config.width, self.config.height
+            );
         }
+    }
+
+    fn pause_on_window_loss(&self) -> bool {
+        // Moving winit's window to its UIKit scene can briefly resign its key
+        // status during startup. A real app suspension still pauses immediately.
+        #[cfg(target_os = "ios")]
+        if !self.presented {
+            return false;
+        }
+        true
     }
 }
 const DIGITS: [Key; 10] = [

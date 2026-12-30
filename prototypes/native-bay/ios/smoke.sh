@@ -35,6 +35,7 @@ for ((i=0; i<90; i++)); do
     kill -0 "$console" 2>/dev/null || break
     sleep 1
 done
+xcrun simctl io "$udid" screenshot "$out/smoke/stalled.png" || true
 cat "$log" >&2
 echo "::error::The simulator did not sustain 30 frames and four timer changes without touch input." >&2
 exit 1

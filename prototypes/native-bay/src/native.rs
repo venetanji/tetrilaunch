@@ -1174,6 +1174,19 @@ impl Native {
         }
         d.draw(frame, &scene, v, &self.events);
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        {
+            static FIRST: std::sync::Once = std::sync::Once::new();
+            FIRST.call_once(|| {
+                eprintln!(
+                    "First simulator draw: paused={}, menu={}, song={}, focused={}",
+                    v.paused,
+                    scene.menu.is_some(),
+                    scene.song_run,
+                    self.focused
+                );
+            });
+        }
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
         if scene.song_run && !v.paused && scene.menu.is_none() {
             // simctl launches a fresh, disposable Bay 1 without any input.
             // Count actual presents and check that the gameplay clock moved.
@@ -1255,7 +1268,7 @@ impl Native {
                 if !f {
                     self.stop_rumble();
                     self.release();
-                    if self.c.menu.is_none() {
+                    if d.pause_on_window_loss() && self.c.menu.is_none() {
                         self.c.pause();
                     }
                 }
@@ -1265,7 +1278,7 @@ impl Native {
                 self.release();
                 self.suspended = size.width == 0 || size.height == 0;
                 if self.suspended {
-                    if self.c.menu.is_none() {
+                    if d.pause_on_window_loss() && self.c.menu.is_none() {
                         self.c.pause();
                     }
                     self.audio.update(true, false, &[]);
