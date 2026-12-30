@@ -20,12 +20,10 @@ landing page; an onward playable link has not been approved by the reviewer.
 
 ## Store readiness
 
-Lead with Steam wishlists, then offer the mobile options below the PC screenshots.
-The public App Store listing is now available at
-https://apps.apple.com/hk/app/tetrilaunch/id6807063851 (app ID 6807063851).
-Steam's public product page is https://store.steampowered.com/app/5270760/Tetrilaunch/;
-it is linked as a wishlist for the upcoming desktop release, not a purchase.
-No release date is promised. Android remains a non-interactive pending card
+Link to Steam first, followed by the App Store, both above and below the screenshots.
+Use https://store.steampowered.com/app/5270760/Tetrilaunch/ and the region-neutral
+https://apps.apple.com/app/tetrilaunch/id6807063851 so Apple can select the storefront.
+Android remains a non-interactive pending card
 until its specific public listing is verified. Do not substitute a generic
 store homepage or GitHub Releases (which would bypass the paid desktop store).
 

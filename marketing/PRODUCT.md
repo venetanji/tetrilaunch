@@ -1,7 +1,7 @@
 # Tetrilaunch
 
 ## Audience
-PC players deciding whether to wishlist the game on Steam. Mobile players need a clear route to available versions below the Steam introduction.
+PC players deciding whether to buy the game on Steam. Keep the App Store download visible beside the Steam link for iPhone and iPad players.
 
 ## Game
 Aim a cannon and fire breakable tetrominoes. Fill rows in a compactor, manage funds and carry salvage to the Workshop. The Rust game pairs ten bays with ten tracks. The screenshots show the new PC build.

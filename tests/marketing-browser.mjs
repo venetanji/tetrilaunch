@@ -58,12 +58,21 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   const shotDir = process.env.MARKETING_SCREENSHOT_DIR || '/tmp/tetrilaunch-marketing-shots';
   await mkdir(shotDir, { recursive: true });
+  const stores = [
+    ['Get on Steam', 'https://store.steampowered.com/app/5270760/Tetrilaunch/'],
+    ['Download on the App Store', 'https://apps.apple.com/app/tetrilaunch/id6807063851'],
+  ];
   for (const [name, width, height] of [['phone', 375, 812], ['small-phone', 320, 568], ['tablet', 768, 1024], ['desktop', 1440, 1000]]) {
     await page.setViewportSize({ width, height });
     await page.goto(origin, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('h1').count(), 1, `${name}: one descriptive H1`);
     assert.equal(await page.locator('canvas, iframe, link[rel="manifest"]').count(), 0, `${name}: marketing only`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${name}: no horizontal overflow`);
+    for (const [label, url] of stores) {
+      const link = page.locator('.hero').getByRole('link', { name: label, exact: true });
+      assert.equal(await link.getAttribute('href'), url, `${name}: ${label} destination`);
+      await link.click({ trial: true });
+    }
     for (const image of await page.locator('img:visible').all()) {
       await image.scrollIntoViewIfNeeded();
       await image.evaluate(image => image.decode());
@@ -109,11 +118,7 @@ try {
   }
   assert.ok(hrefs.some(href => /privacy/.test(href)), 'Privacy link');
   assert.ok(hrefs.some(href => /support/.test(href)), 'Support link');
-  const stores = [
-    ['Wishlist on Steam', 'https://store.steampowered.com/app/5270760/Tetrilaunch/'],
-    ['Download on the App Store', 'https://apps.apple.com/hk/app/tetrilaunch/id6807063851'],
-  ];
-  assert.deepEqual(hrefs.filter(h => /store\.steampowered\.com|apps\.apple\.com|play\.google\.com/.test(h)), [stores[0][1], stores[0][1], stores[1][1]]);
+  assert.deepEqual(hrefs.filter(h => /store\.steampowered\.com|apps\.apple\.com|play\.google\.com/.test(h)), [...stores, ...stores].map(([, url]) => url));
   assert.equal(await page.locator('main a').first().getAttribute('href'), stores[0][1], 'First CTA leads to the Steam listing');
   for (const [name, href] of stores) {
     const link = page.locator('#stores').getByRole('link', { name, exact: false });

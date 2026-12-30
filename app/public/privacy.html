@@ -8,15 +8,6 @@
   to load for a reviewer even if the game bundle is broken.
 
   IF YOU CHANGE WHAT THE APP COLLECTS, CHANGE THIS PAGE IN THE SAME COMMIT.
-  Today the claims below are true because:
-    - worker/index.ts stores only name/score/level/lines/created_at in D1, and
-      sanitizeName() strips everything outside [A-Z0-9 _-] to 12 chars.
-    - lib/telemetry.ts is opt-in, off by default, and has no network call.
-    - lib/store.ts keeps settings/name/best/meta in localStorage only.
-    - lib/auth.ts contacts Google or Apple only when the player chooses to
-      sign in, and keeps the resulting identity (provider, subject id, label)
-      in local storage — no server of ours ever stores account data.
-    - public/fonts/ removed the last third-party runtime request.
 -->
 <html lang="en">
   <head>
@@ -78,128 +69,81 @@
     <main>
       <p class="eyebrow">Tetrilaunch</p>
       <h1>Privacy Policy</h1>
-      <p class="updated">Last updated: 1 September 2026</p>
+      <p class="updated">Last updated 30 December 2026</p>
 
       <div class="callout">
         <p>
-          Tetrilaunch has no ads or advertising tracking. You may play as a guest,
-          or choose a Google or Apple account to recover purchases across devices.
+          Tetrilaunch has no ads or advertising tracking. In version 1.0.10,
+          you can play without a Tetrilaunch account. Your scores stay in your save.
         </p>
       </div>
 
-      <h2>What stays on your device</h2>
+      <h2>Game saves</h2>
       <p>
-        Your settings, the display name you last used, your best score and all
-        meta-progression (salvage, unlocks, upgrades) are stored locally in your
-        browser or app storage. This never reaches us. Deleting the app, or clearing
-        site data in your browser, erases it permanently — there is no cloud backup
-        and no way for us to restore it.
+        The game saves your settings, scores and career progress on your device.
+        You can remove local data by clearing the app’s storage or deleting its save files.
+        Deleting the mobile app can erase your progress. Restoring a purchase
+        restores access to the Full Game, not your career.
       </p>
 
-      <h2>What is sent, and only when you choose to</h2>
+      <h2>Mobile purchases</h2>
       <p>
-        When you submit a score to the online leaderboard, we receive the run's
-        result and nothing else:
-      </p>
-      <ul>
-        <li>the <strong>display name you typed</strong> — capped at 12 characters, and
-          stripped to letters, digits, spaces, hyphens and underscores</li>
-        <li>your <strong>score</strong></li>
-        <li>the <strong>board</strong> the run was flown on — the Tier, or Tier S, or
-          the Skydeck. Boards are ranked separately, so a score has to say which one
-          it belongs to</li>
-        <li>the <strong>highest bay reached</strong></li>
-        <li>the number of <strong>lines</strong> cleared</li>
-        <li>for a Skydeck run only, the <strong>board day</strong> it was flown on —
-          a calendar date in UTC, because the Skydeck is ranked one day at a time.
-          Every other board is all-time and stores no day at all</li>
-        <li>the <strong>time of submission</strong></li>
-      </ul>
-      <p>
-        That is the whole leaderboard record. We do not ask for your phone number,
-        contacts, location, photos or advertising ID.
-        The display name is whatever you type — <strong>please do not enter your real
-        name</strong> if you would rather not have it shown publicly, because the
-        leaderboard is public by design.
+        On iPhone, iPad and Android, we use RevenueCat to check whether you own
+        the Full Game. The app contacts RevenueCat at startup, when it looks up
+        the price and when you buy or restore the game. RevenueCat uses a random
+        anonymous app user ID and processes purchase records to confirm your access.
       </p>
       <p>
-        Leaderboard entries are stored on Cloudflare infrastructure. As with any
-        website, Cloudflare's servers process your IP address in transit in order to
-        deliver the response and to block abuse. We do not store IP addresses
-        alongside leaderboard entries, and we cannot link an entry back to a person.
+        Apple or Google processes the payment. We never receive your card details.
+        The store and RevenueCat may retain transaction records for purchase
+        verification, fraud prevention and legal obligations. Read
+        <a href="https://www.revenuecat.com/privacy/" rel="noopener">RevenueCat’s privacy policy</a>.
       </p>
 
-      <h2>Purchases</h2>
+      <h2>Steam</h2>
       <p>
-        If you buy anything in the app, the transaction is handled by Apple, Google
-        or a web payment provider and by RevenueCat, which tells the app
-        whether your purchase is active. We never see your card details. RevenueCat
-        uses a random anonymous ID for guests, or an identifier derived from your
-        Google or Apple sign-in. Neither is an advertising identifier. See
-        <a href="https://www.revenuecat.com/privacy/" rel="noopener">RevenueCat's privacy policy</a>.
+        The Steam edition uses your Steam ID to keep saves separate for each player.
+        It sends achievements and game activity to Steam. If you enable Steam Cloud,
+        Steam also syncs your save across devices. You can manage cloud saves and
+        activity visibility in Steam. See
+        <a href="https://store.steampowered.com/privacy_agreement/" rel="noopener">Valve’s privacy policy</a>.
       </p>
 
-      <h2>Optional player accounts</h2>
+      <h2>Earlier versions</h2>
       <p>
-        Sign-in is optional and does one thing: it keys your purchases to a durable
-        identity so they can be recovered on another device. If you choose Continue
-        with Google or Continue with Apple, that provider handles the sign-in, and
-        the game keeps a stable identifier from it plus a display label on your
-        device. The identifier also names your purchase record at RevenueCat. The
-        game stores no account data on its own servers — there is no account
-        database, and we never receive your password. We do not use any of this for
-        advertising.
+        If you share a result in an older version, the display name you choose,
+        score, board, run details and submission time may be public. We store these
+        results on Cloudflare until removed. To remove a result, email us the display
+        name, score and approximate date.
       </p>
       <p>
-        You can sign out or delete the account from Settings → Player Account.
-        Deletion removes the purchase-identity record (the RevenueCat customer) and
-        the identity stored on your device. It does not cancel or refund a purchase —
-        that stays with the store account that bought it, and Restore Purchases can
-        find it again — and it does not touch your local progress. Apple, Google and
-        RevenueCat may retain transaction records where required for purchases, fraud
-        prevention, tax or law.
+        Earlier versions let you sign in with Google or Apple to recover purchases.
+        Those versions store your sign-in identifier and display label on your device
+        and use an identifier derived from that sign-in for your RevenueCat record.
+        We never receive your password. A web payment provider may also hold records
+        of purchases made in the browser.
+      </p>
+      <p>
+        To delete an older player account, use <strong>Settings → Player Account →
+        Delete Account</strong>. This removes the sign-in from your device and the
+        associated RevenueCat customer record. It does not cancel or refund purchases.
+        If you have updated or no longer have that option, contact us below.
       </p>
 
-      <h2>Playtest recording</h2>
+      <h2>Website and support</h2>
       <p>
-        The app contains a developer tool that records gameplay timings for balance
-        testing. It is <strong>switched off by default</strong>, has to be enabled
-        deliberately from a developer console, and contains no network code at all —
-        the data is written to local storage and can only be exported by hand. It
-        does not run, and collects nothing, in normal play.
+        Cloudflare processes your IP address to deliver this website and protect
+        our services from abuse. We do not store IP addresses with shared results.
+        If you email us, we use your email address and the information you send to
+        respond to your request. Please leave out passwords and payment card details.
       </p>
 
       <h2>Children</h2>
       <p>
-        Tetrilaunch is not directed at children under 13 and we do not knowingly
-        collect personal information from them. Since the only field a player can
-        enter is a display name, the simplest protection is the one above: don't put
-        a real name in it.
+        Tetrilaunch is not directed at children under 13. We do not knowingly collect
+        personal information from them. Please contact us if you believe a child has
+        shared personal information so we can remove it.
       </p>
-
-      <h2>Third parties</h2>
-      <p>
-        Its fonts are bundled into the app rather than fetched from Google Fonts.
-        Guest gameplay does not contact an advertising network or analytics provider.
-      </p>
-      <p>
-        Outbound connections may go to our leaderboard API; to Google or
-        Apple when you use player-account features; and to RevenueCat, which the app
-        contacts when it starts in order to find out whether you already own the Full
-        Game, and again when you open the store or make a purchase. Apple, Google or
-        a web payment provider handle the payment itself. The purchase screen is
-        rendered by RevenueCat and may load its own resources.
-      </p>
-
-      <h2>Your choices</h2>
-      <ul>
-        <li><strong>Play as a guest</strong> if you do not want to create an account.</li>
-        <li><strong>Account deletion:</strong> use Settings → Player Account → Delete Account.</li>
-        <li><strong>Removal:</strong> to have a leaderboard entry deleted, contact us with the
-          display name, score and roughly when it was set, and we will remove it.</li>
-        <li><strong>Local data:</strong> clear it yourself at any time by deleting the app or
-          clearing the site's storage.</li>
-      </ul>
 
       <h2>Changes</h2>
       <p>
@@ -209,7 +153,7 @@
 
       <h2>Contact</h2>
       <p>
-        Questions, or a removal request:
+        For privacy questions or to request access to or deletion of your data, email
         <a href="mailto:gio@shicheng.com.hk">gio@shicheng.com.hk</a>
       </p>
 
