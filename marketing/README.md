@@ -20,7 +20,11 @@ landing page; an onward playable link has not been approved by the reviewer.
 
 ## Store readiness
 
-Link to Steam first, followed by the App Store, both above and below the screenshots.
+Use the [Apple download badge](https://developer.apple.com/assets/elements/badges/download-on-the-app-store.svg)
+first in the hero, followed by the inverse Steam logo from the games section of
+[Valve’s branding assets](https://partner.steamgames.com/doc/marketing/branding).
+The Steam SVG is the white horizontal mark from steam_brandAssets.eps exported as paths.
+Keep both images local and preserve their proportions. The platform list leads with Steam.
 Use https://store.steampowered.com/app/5270760/Tetrilaunch/ and the region-neutral
 https://apps.apple.com/app/tetrilaunch/id6807063851 so Apple can select the storefront.
 Android remains a non-interactive pending card

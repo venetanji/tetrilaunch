@@ -47,6 +47,11 @@ test('public pages link verified stores while keeping Android pending', () => {
   for (const page of ['index.html', 'about.html']) {
     const html = readFileSync(`${root}marketing/dist/${page}`, 'utf8');
     assert.doesNotMatch(html, /wishlist|upcoming PC/i);
+    for (const badge of ['app-store', 'steam']) {
+      const asset = `art/${badge}.svg`;
+      assert.ok(html.includes(`src="/${asset}"`));
+      assert.deepEqual(readFileSync(`${root}marketing/dist/${asset}`), readFileSync(`${root}marketing/${asset}`));
+    }
     assert.match(html, /<a\b[^>]*href="https:\/\/store\.steampowered\.com\/app\/5270760\/Tetrilaunch\/"[^>]*>[\s\S]*?Get on Steam[\s\S]*?<\/a>/,
       `${page}: Steam purchase link points at the verified product`);
     assert.match(html, /<a\b[^>]*href="https:\/\/apps\.apple\.com\/app\/tetrilaunch\/id6807063851"[^>]*>[\s\S]*?App Store[\s\S]*?<\/a>/,
