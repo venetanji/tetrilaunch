@@ -36,7 +36,8 @@ nav a, footer a { padding-block: .85rem }
 .brand img { width: 2.35rem }
 .brand, footer span { margin-right: auto }
 nav a:hover, footer a:hover { text-decoration: underline }
-footer { min-height: 6.5rem; color: var(--lilac) }
+footer { flex-wrap: wrap; row-gap: 0; padding-block: 1.6rem; color: var(--lilac) }
+footer small { flex-basis: 100%; margin-top: .45rem; font: 500 .95rem/1.4 Rajdhani, sans-serif }
 
 /* Anchor the sparks inside the painting. The mobile crop follows the TV. */
 .hero {
@@ -95,29 +96,17 @@ h1 { width: min(44.5%, 43rem); margin-left: -1.35% }
   margin: .24em 0 .88em;
   text-shadow: 0 2px 8px var(--deep), 0 1px 3px var(--deep);
 }
-.store-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; max-width: 54% }
-.app-store {
-  font: 700 clamp(.875rem, 1vw, 1.1rem)/1.3 var(--button);
-  color: var(--cream);
-  background: var(--deep);
-  border: 2px solid var(--lilac);
-  padding: .9em 1em;
-}
-.app-store:hover { border-color: var(--mint) }
-.steam, .challenge label {
-  display: inline-flex;
+.store-actions {
+  --badge: clamp(50px, 4.25vw, 76px);
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: .8em;
-  background: var(--mint);
-  color: var(--deep);
-  padding: 1em 1.65em;
-  font: 700 clamp(1rem, 1.32vw, 1.35rem)/1.3 var(--button);
-  border: 3px solid var(--deep);
-  box-shadow: inset 0 4px #d6fff5, inset 0 -5px #399f96, 0 6px 14px #0906234a;
+  flex-wrap: wrap;
+  gap: calc(var(--badge) * .48);
+  padding-block: calc(var(--badge) * .34);
 }
-.steam:hover { --mint: #bbffeb; color: var(--deep); transform: translateY(-2px) }
-.steam:active { transform: translateY(2px) }
+.store-actions img { width: auto; height: var(--badge) }
+.store-actions a:hover { transform: translateY(-2px) }
+.store-actions a:active { transform: translateY(1px) }
 
 #game { padding-block: var(--section) }
 .intro { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 5% }
@@ -172,11 +161,17 @@ fieldset input:checked + label::after {
 #puzzles .wrap { display: grid; grid-template-columns: 44% 1fr; gap: 5%; align-items: center; padding-block: var(--section) }
 .challenge p { margin-top: .85em; font-weight: 600; max-width: 44ch }
 .challenge label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .8em;
+  padding: 1em 1.65em;
+  border: 3px solid var(--deep);
   margin-top: 1.45rem;
   background: var(--ink);
   color: var(--cream);
   box-shadow: inset 0 4px #373451, inset 0 -5px #07071c;
-  font-size: 1rem;
+  font: 700 1rem/1.3 var(--button);
 }
 .challenge label:hover { color: var(--mint) }
 #solution:focus-visible + .challenge label { outline: 3px solid var(--ink); outline-offset: 5px }
@@ -249,8 +244,7 @@ details a { display: inline-block; padding: .65em 1em .65em 0 }
   .sky::before { display: none }
   h1 { width: min(77%, 20rem); margin: auto }
   .hero p { margin: 0 0 .65em; font-size: 1.45rem }
-  .store-actions { max-width: 100%; justify-content: center; margin-bottom: .75rem }
-  .steam { padding: .85em 1.25em }
+  .store-actions { justify-content: center; gap: 20px; margin-inline: -3% }
   .intro, #puzzles .wrap { display: flex; flex-direction: column; align-items: start; gap: 1rem }
   .intro br { display: none }
   .intro p { max-width: 62ch }

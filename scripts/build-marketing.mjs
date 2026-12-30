@@ -10,6 +10,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const output = resolve(root, process.argv.includes('--pages') ? 'app/dist' : 'marketing/dist');
 const sharedArt = ['art/library-logo.png', 'art/shortcut.png'];
 const marketingFiles = ['yard.css', 'help.css', 'art/launch-bay.webp', 'art/social-card.png',
+  'art/app-store.svg', 'art/steam.svg',
   'art/launch.webp', 'art/cryo.webp', 'art/gravity.webp', 'art/foundry.webp',
   'art/bumper.webp', 'art/keyboard.webp', 'art/skyline.webp', 'index.html', '404.html', 'support.html', 'sw.js', 'retire-pwa.js', '_headers'];
 const publicFiles = [

@@ -62,17 +62,24 @@ try {
     ['Get on Steam', 'https://store.steampowered.com/app/5270760/Tetrilaunch/'],
     ['Download on the App Store', 'https://apps.apple.com/app/tetrilaunch/id6807063851'],
   ];
+  const badges = [stores[1], stores[0]];
   for (const [name, width, height] of [['phone', 375, 812], ['small-phone', 320, 568], ['tablet', 768, 1024], ['desktop', 1440, 1000]]) {
     await page.setViewportSize({ width, height });
     await page.goto(origin, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('h1').count(), 1, `${name}: one descriptive H1`);
     assert.equal(await page.locator('canvas, iframe, link[rel="manifest"]').count(), 0, `${name}: marketing only`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${name}: no horizontal overflow`);
-    for (const [label, url] of stores) {
+    for (const [label, url] of badges) {
       const link = page.locator('.hero').getByRole('link', { name: label, exact: true });
       assert.equal(await link.getAttribute('href'), url, `${name}: ${label} destination`);
       await link.click({ trial: true });
+      const image = link.getByRole('img', { name: label, exact: true });
+      const bounds = await image.boundingBox();
+      assert.ok(bounds && bounds.height >= 50, `${name}: ${label} badge is legible`);
     }
+    const [apple, steam] = await page.locator('.store-actions a').evaluateAll(links =>
+      links.map(link => link.offsetTop));
+    assert.equal(apple === steam, width >= 360, `${name}: badges share a row when space permits`);
     for (const image of await page.locator('img:visible').all()) {
       await image.scrollIntoViewIfNeeded();
       await image.evaluate(image => image.decode());
@@ -118,8 +125,8 @@ try {
   }
   assert.ok(hrefs.some(href => /privacy/.test(href)), 'Privacy link');
   assert.ok(hrefs.some(href => /support/.test(href)), 'Support link');
-  assert.deepEqual(hrefs.filter(h => /store\.steampowered\.com|apps\.apple\.com|play\.google\.com/.test(h)), [...stores, ...stores].map(([, url]) => url));
-  assert.equal(await page.locator('main a').first().getAttribute('href'), stores[0][1], 'First CTA leads to the Steam listing');
+  assert.deepEqual(hrefs.filter(h => /store\.steampowered\.com|apps\.apple\.com|play\.google\.com/.test(h)), [...badges, ...stores].map(([, url]) => url));
+  assert.equal(await page.locator('main a').first().getAttribute('href'), badges[0][1], 'Apple comes first in the badge row');
   for (const [name, href] of stores) {
     const link = page.locator('#stores').getByRole('link', { name, exact: false });
     assert.equal(await link.count(), 1, `${name}: one accessible store link`);
