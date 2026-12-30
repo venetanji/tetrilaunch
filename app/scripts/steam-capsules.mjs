@@ -1,10 +1,9 @@
-// Rebuild the Steam store and library kit from the unlettered illustration.
+// Rebuild the Steam store and library kit from the three launch illustrations.
 // The mint and amber title uses a seven-row alphabet at two character widths.
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
 const root = fileURLToPath(new URL("../../store/steam/art/", import.meta.url));
-const dusk = root + "source/dusk.png";
 const alphabet = {
   T: ["1111111", "1111111", "0011100", "0011100", "0011100", "0011100", "0011100"],
   E: ["111111", "111111", "110000", "111110", "110000", "111111", "111111"],
@@ -61,102 +60,54 @@ const lettering =
 const logo = await sharp(lettering).resize(1280, 720).png().toBuffer();
 await sharp(logo).toFile(root + "library-logo.png");
 
-// In portrait the illustration sits below the title. Paint the extra sky
-// behind it and blend just the continuous upper edge into the original.
-async function capsule(name, width, height, { brand = true, fade = false } = {}) {
+// The panoramic illustration centers the television inside the library
+// crop. Steam draws the transparent title independently at lower left.
+// The portrait crop keeps sky above the antenna for the stacked title.
+async function capsule(name, width, height, titleWidth = 0, titleY = 0.5) {
   const vertical = height > width;
-  const sceneHeight = Math.min(height, Math.round(width * (vertical ? 0.79 : 3 / 7)));
-  const scene = vertical
-    ? sharp(dusk).extract({ left: 1380, top: 0, width: 1701, height: 1344 })
-    : sharp(dusk);
+  const art = vertical
+    ? "launch-portrait"
+    : width / height > 3
+    ? "launch-wide"
+    : "launch";
+  const scene = sharp(root + "source/" + art + ".png").resize(width, height, {
+    position: name === "vertical" ? "top" : "center",
+  });
   const layers = [];
-  if (sceneHeight === height) {
-    // Preserve the complete launch in panoramic slots. Leave the left
-    // side clear for the separate Steam library logo.
-    const sceneWidth = Math.round((height * 7) / 3);
-    const left = width - sceneWidth;
-    const skyWidth = left + Math.round(sceneWidth * 0.23);
-    const sky = sharp(dusk).extract({ left: 0, top: 0, width: 1200, height: 1344 });
-    const alpha =
-      Buffer.from(`<svg width="${sceneWidth}" height="${height}" xmlns="http://www.w3.org/2000/svg">
-      <linearGradient id="a"><stop stop-opacity="0"/><stop offset=".04" stop-opacity="0"/><stop offset=".22" stop-opacity="1"/></linearGradient>
-      <rect width="100%" height="100%" fill="url(#a)"/></svg>`);
+  if (titleWidth) {
+    const w = Math.round(width * titleWidth);
+    const label = await sharp(lettering).resize(w).png().toBuffer();
     layers.push({
-      input: await sky.resize(skyWidth, height, { fit: "fill" }).png().toBuffer(),
-      top: 0,
-      left: 0,
-    });
-    layers.push({
-      input: await scene
-        .resize(sceneWidth, height)
-        .ensureAlpha()
-        .composite([{ input: alpha, blend: "dest-in" }])
-        .png()
-        .toBuffer(),
-      top: 0,
-      left,
-    });
-  } else {
-    const top = height - sceneHeight;
-    const stars = Array.from({ length: 130 }, (_, i) => {
-      const x = (i * 317) % 997,
-        y = (i * i * 31) % 442;
-      const opacity = (i % 9) * 0.065 + 0.1;
-      return `<rect x="${x}" y="${y}" width="2" height="2" fill="#dfbfff" opacity="${opacity}"/>`;
-    }).join("");
-    const backdrop = Buffer.from(`<svg width="${width}" height="${height}" viewBox="0 0 1000 ${
-      (height * 1000) / width
-    }" xmlns="http://www.w3.org/2000/svg">
-      <defs><linearGradient id="night" x2="0" y2="1"><stop stop-color="#11112d"/><stop offset=".6" stop-color="#30205f"/></linearGradient></defs>
-      <rect width="100%" height="100%" fill="url(#night)"/>${stars}</svg>`);
-    const alpha =
-      Buffer.from(`<svg width="${width}" height="${sceneHeight}" xmlns="http://www.w3.org/2000/svg">
-      <linearGradient id="a" x2="0" y2="1"><stop stop-opacity="0"/><stop offset=".15" stop-opacity="1"/></linearGradient>
-      <rect width="100%" height="100%" fill="url(#a)"/></svg>`);
-    layers.push({ input: backdrop, top: 0, left: 0 });
-    layers.push({
-      input: await scene
-        .resize(width, sceneHeight)
-        .ensureAlpha()
-        .composite([{ input: alpha, blend: "dest-in" }])
-        .png()
-        .toBuffer(),
-      top,
-      left: 0,
+      input: label,
+      left: vertical ? Math.round((width - w) / 2) : 0,
+      top: Math.round(height * titleY - (w * 9) / 32),
     });
   }
-  if (brand) {
-    const w = Math.round(width * (vertical ? 0.96 : sceneHeight === height ? 0.5 : 0.46));
-    const label = await sharp(logo).resize(w).png().toBuffer();
-    const left = Math.round(width * (vertical ? 0.02 : 0.013));
-    const top = Math.round(((vertical ? height - sceneHeight + width * 0.12 : height) - (w * 9) / 16) / 2);
-    layers.push({ input: label, left, top });
-  }
-  if (fade) {
+  if (name === "page-background") {
     layers.push({
-      input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+      input:
+        Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
       <linearGradient id="fade" x2="0" y2="1"><stop stop-opacity=".42"/><stop offset=".65" stop-opacity=".48"/><stop offset="1" stop-opacity="1"/></linearGradient>
       <rect width="100%" height="100%" fill="url(#fade)"/></svg>`),
       top: 0,
       left: 0,
     });
   }
-  await sharp({ create: { width, height, channels: 3, background: "#11112d" } })
+  await scene
     .composite(layers)
-    .removeAlpha()
     .png()
     .toFile(root + name + ".png");
 }
-await capsule("main", 1232, 706);
-await capsule("header", 920, 430);
-await capsule("small", 462, 174);
-await capsule("vertical", 748, 896);
-await capsule("library-capsule", 600, 900);
-await capsule("library-header", 920, 430);
-await capsule("library-hero", 3840, 1240, { brand: false });
-await capsule("page-background", 1438, 810, { brand: false, fade: true });
-await capsule("event-header", 1920, 622);
-await capsule("event-cover", 800, 450);
+await capsule("main", 1232, 706, 0.46, 0.46);
+await capsule("header", 920, 430, 0.46, 0.47);
+await capsule("small", 462, 174, 0.455);
+await capsule("vertical", 748, 896, 0.97, 0.256);
+await capsule("library-capsule", 600, 900, 1, 0.2);
+await capsule("library-header", 920, 430, 0.46, 0.47);
+await capsule("library-hero", 3840, 1240);
+await capsule("page-background", 1438, 810);
+await capsule("event-header", 1920, 622, 0.405);
+await capsule("event-cover", 800, 450, 0.46, 0.46);
 
 // Both PC icons use the same flying television as the phone launcher.
 const icon = process.argv[2] || fileURLToPath(new URL("../../store/appstore/icon-1024.png", import.meta.url));
