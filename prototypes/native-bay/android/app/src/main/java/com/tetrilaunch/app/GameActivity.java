@@ -32,6 +32,39 @@ public final class GameActivity extends NativeActivity {
     // focus. Keep passive SDK updates separate so a cache notification cannot
     // complete a pending purchase or replace a cancellation or restore error.
     private boolean inFlight;
+    private volatile String quote = "";
+    private volatile int quoteGeneration;
+
+    // Rust can read a price while entitlement sync is running. Never use
+    // the checkout reply slot for a passive offering lookup.
+    public String storePrice(boolean refresh) {
+        if (refresh) {
+            int generation = ++quoteGeneration;
+            quote = "";
+            main.post(() -> {
+                if (sdk == null || isFinishing() || isDestroyed()) return;
+                try {
+                    sdk.getOfferings(new ReceiveOfferingsCallback() {
+                        @Override public void onReceived(Offerings offerings) {
+                            Offering current = offerings.getCurrent();
+                            Package item = current == null ? null : current.getLifetime();
+                            if (item != null && item.getProduct().getType() == ProductType.INAPP
+                                    && generation == quoteGeneration) {
+                                quote = item.getProduct().getPrice().getFormatted();
+                            }
+                        }
+                        @Override public void onError(PurchasesError error) {
+                            // The native price confirmation can retry on demand.
+                        }
+                    });
+                } catch (RuntimeException unavailable) {
+                    // The fallback button can still request a fresh checkout.
+                }
+            });
+        }
+        return quote;
+    }
+
     private int reply, latestAccess, reportedAccess;
 
     public synchronized int pollStore(int action) {

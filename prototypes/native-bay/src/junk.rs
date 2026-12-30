@@ -39,7 +39,8 @@ fn read_sheet(bytes: &[u8], width: u32, height: u32, pixels: &mut [u8]) {
 }
 
 pub(super) const CONTROL_Y: u32 = 144 + 360 * 9;
-const SCENERY_HEIGHT: u32 = CONTROL_Y + 512;
+pub(super) const UNLOCK_Y: u32 = CONTROL_Y + 512;
+const SCENERY_HEIGHT: u32 = UNLOCK_Y + if crate::MOBILE { 512 } else { 0 };
 const TYPE_HEIGHT: u32 = 640;
 
 fn scenery() -> Vec<u8> {
@@ -62,7 +63,11 @@ fn scenery() -> Vec<u8> {
         lettering,
     );
     let (background, tools) = background.split_at_mut(640 * CONTROL_Y as usize * 4);
+    let (tools, offer) = tools.split_at_mut(640 * 512 * 4);
     read_sheet(include_bytes!("../assets/controls.png"), 640, 512, tools);
+    if crate::MOBILE {
+        unlock_art(offer);
+    }
     read_sheet(
         include_bytes!("../assets/locations.png"),
         640,
@@ -70,6 +75,46 @@ fn scenery() -> Vec<u8> {
         &mut background[640 * 144 * 4..],
     );
     rgba
+}
+
+// The phone listing and the unlock screen share the same square artwork.
+// This RGB export occupies its own rows before the font in the mobile atlas.
+fn unlock_art(rows: &mut [u8]) {
+    let bytes = include_bytes!("../../../store/play/iap-full-game-512.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .unwrap();
+    let mut rgb = vec![0; 512 * 512 * 3];
+    let frame = reader.next_frame(&mut rgb).unwrap();
+    assert_eq!(
+        (frame.width, frame.height, frame.color_type),
+        (512, 512, png::ColorType::Rgb)
+    );
+    for (source, dest) in rgb
+        .as_chunks::<{ 512 * 3 }>()
+        .0
+        .iter()
+        .zip(rows.as_chunks_mut::<{ 640 * 4 }>().0)
+    {
+        for (pixel, out) in source
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(dest.as_chunks_mut::<4>().0)
+        {
+            out.copy_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+}
+
+#[test]
+fn unlock_picture_keeps_the_atlas_gutter_empty() {
+    let mut image = vec![0; 640 * 512 * 4];
+    unlock_art(&mut image);
+    for row in image.as_chunks::<{ 640 * 4 }>().0 {
+        assert_eq!(row[512 * 4 - 1], 255);
+        assert!(row[512 * 4..].iter().all(|p| *p == 0));
+    }
 }
 
 fn foreground() -> Vec<u8> {

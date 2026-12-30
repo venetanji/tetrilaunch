@@ -130,6 +130,7 @@ impl Lobby {
                     b.lobby_button(c.bounds.unwrap(), &c.label, i == focus, i == 0, false);
                 }
             }
+            Layout::FullGame { owned } => b.full_game(m, focus, *owned),
             Layout::Puzzles(bays) => b.puzzle_board(m, bays, focus),
             Layout::Tower(h) => {
                 let goal = h.floor.min(11) as f32;
@@ -303,6 +304,58 @@ impl Batch {
         self.rect(x, badge, w, 53., 0x825330);
         self.rect(x, badge, w - 4., 49., 0x30202a);
         self.caption(x, badge, 302., 18., GOLD, "* FULL GAME");
+    }
+
+    fn full_game(&mut self, m: &Menu, focus: usize, owned: bool) {
+        self.casing(640., 360., 1176., 562.);
+        self.rect(640., 360., 1140., 528., NAVY);
+        self.refit_sprite([338., 330., 452., 452.], [0, junk::UNLOCK_Y, 512, 512], 0.);
+        self.caption(338., 586., 496., 22., GOLD, &m.subtitle);
+
+        self.fit(634., 122., 538., 19., COOL, "TETRILAUNCH");
+        self.fit(
+            630.,
+            165.,
+            540.,
+            44.,
+            GOLD,
+            if owned {
+                "FULL GAME OWNED"
+            } else {
+                "UNLOCK FULL GAME"
+            },
+        );
+        self.rect(903., 230., 542., 2., STEEL);
+        for (x, num, what) in [
+            (763., if owned { "10" } else { "+7" }, "TIERS"),
+            (1044., if owned { "30" } else { "+21" }, "PUZZLES"),
+        ] {
+            self.caption(x, 283., 200., 44., COOL, num);
+            self.caption(x, 329., 225., 21., WHITE, what);
+        }
+        self.rect(903., 290., 2., 88., STEEL);
+        self.caption(
+            903.,
+            381.,
+            540.,
+            20.,
+            WHITE,
+            if owned {
+                "Keep climbing to open each tier."
+            } else {
+                "One-time purchase. No subscription."
+            },
+        );
+        self.caption(903., 415., 544., 17., LABEL, &m.info);
+        for (i, c) in m.items.iter().enumerate() {
+            self.lobby_button(
+                c.bounds.unwrap(),
+                &c.label,
+                i == focus,
+                c.action == "store:buy" || (owned && c.action != "store:restore"),
+                c.disabled,
+            );
+        }
     }
 
     fn puzzle_board(&mut self, m: &Menu, bays: &[Bay], focus: usize) {

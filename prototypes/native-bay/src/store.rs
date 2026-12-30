@@ -1,7 +1,7 @@
 // Store ownership belongs to the platform account, never to a pilot save.
 // Desktop and Steam include the game. On phones only an SDK entitlement
 // can open paid content. A network failure is not evidence of revocation.
-use crate::campaign::{Career, Choice, Menu};
+use crate::campaign::{Career, Choice, Layout, Menu};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -14,6 +14,8 @@ const STORE: &str = "Full game";
 pub(crate) struct Store {
     pub full: bool,
     busy: bool,
+    price: Option<String>,
+    request_price: bool,
     pending: i32,
     message: &'static str,
     back: &'static str,
@@ -25,6 +27,8 @@ impl Default for Store {
         Self {
             full: !crate::MOBILE,
             busy: false,
+            price: None,
+            request_price: false,
             pending: if crate::MOBILE { 3 } else { 0 },
             message: "",
             back: "front",
@@ -47,27 +51,52 @@ impl Career {
     }
     pub(crate) fn offer_game(&mut self, back: &'static str) {
         self.store.back = back;
+        self.store.price = None;
+        self.store.request_price = !self.store.full;
         self.store.message = "";
         self.show_store()
     }
     fn show_store(&mut self) {
         let s = &self.store;
-        let mut menu=Menu::new(STORE).back(s.back)
-            .subtitle(if s.full {"Full game unlocked"}else{"Free through Tier 3   /   9 puzzles included"})
-            .info(if s.busy {"Waiting for the store..."}
-                else if !s.message.is_empty(){s.message}
-                else if s.full {"All ten tiers are included. Progress through the lift to open each set."}
-                else {"One purchase includes all ten tiers and 30 puzzles. See your local price before confirming. Your progress stays on this device."});
+        let mut menu = Menu::new(STORE)
+            .back(s.back)
+            .subtitle(if s.full {
+                "All tiers included"
+            } else {
+                "FREE  /  3 tiers  +  9 puzzles"
+            })
+            .info(if s.busy {
+                "Waiting for the store..."
+            } else if !s.message.is_empty() {
+                s.message
+            } else if s.full {
+                "Your progress stays on this device."
+            } else {
+                "10 tiers and 30 puzzles as you progress."
+            });
+        menu.layout = Layout::FullGame { owned: s.full };
+        let buy = [903., 489., 544., 86.];
+        let restore = [792., 579., 322., 70.];
+        let back = [1074., 579., 202., 70.];
         if !s.full {
-            menu.items
-                .push(Choice::new("View price and unlock", "store:buy").disabled(s.busy));
+            let title = s.price.as_ref().map_or_else(
+                || "View price and unlock".to_owned(),
+                |price| format!("Unlock for {price}"),
+            );
+            menu.panel(Choice::new(title, "store:buy").disabled(s.busy), buy);
         }
-        menu.items
-            .push(Choice::new("Restore purchases", "store:restore").disabled(s.busy));
-        menu.items.push(Choice::new(
-            if s.full { "Continue" } else { "Back" },
-            s.back,
-        ));
+        menu.panel(
+            Choice::new("Restore purchases", "store:restore").disabled(s.busy),
+            if s.full {
+                [903., 579., 544., 70.]
+            } else {
+                restore
+            },
+        );
+        menu.panel(
+            Choice::new(if s.full { "Continue" } else { "Back" }, s.back),
+            if s.full { buy } else { back },
+        );
         self.show(menu);
         if self.store.busy || self.store.full {
             self.focus = self.menu.as_ref().unwrap().items.len() - 1;
@@ -113,16 +142,16 @@ impl Career {
             }
             2 => {
                 s.full = true;
-                "Your full game is ready. Progress and puzzle sets unlock as you clear each tier."
+                "Your full game is ready."
             }
             3 => "",
-            4 => "Store unavailable. Check your connection and use the store version of the game.",
+            4 => "Store unavailable. Check your connection.",
             5 => "Purchase cancelled.",
             7 => {
                 s.full = false;
-                "No full game purchase found. Check the store account used to buy the game."
+                "No purchase found on this account."
             }
-            _ => "Store request failed. Try again or restore purchases.",
+            _ => "Store request failed. Please retry.",
         };
         if before == (s.full, s.busy, s.message) {
             return;
@@ -142,9 +171,33 @@ impl Career {
         }
     }
 
+    // The font atlas is ASCII. Never silently drop a currency symbol or
+    // a digit. Unsupported formats use the native localized confirmation.
+    #[cfg(any(test, target_os = "android", target_os = "ios"))]
+    fn update_price(&mut self, formatted: &str) {
+        let mut text = String::new();
+        for c in formatted.trim().chars() {
+            match c {
+                '€' => text.push_str("EUR"),
+                '£' => text.push_str("GBP"),
+                '\u{a0}' | '\u{202f}' => text.push(' '),
+                _ => text.push(c),
+            }
+        }
+        let valid = text.len() <= 22
+            && text.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+            && text.bytes().any(|b| b.is_ascii_digit());
+        let next = valid.then_some(text);
+        if next != self.store.price {
+            self.store.price = next;
+            self.show_store();
+        }
+    }
+
     #[cfg(any(target_os = "android", target_os = "ios"))]
     pub(crate) fn refresh_store(&mut self) {
         if !self.store.busy && self.store.pending == 0 {
+            self.store.request_price = !self.store.full;
             self.store.pending = 3
         }
     }
@@ -162,6 +215,20 @@ impl Career {
         #[cfg(target_os = "ios")]
         let status = ios::poll(el, action);
         self.store_result(status);
+        // Quoting never starts checkout or blocks restoring an existing purchase.
+        if !self.store.full
+            && self
+                .menu
+                .as_ref()
+                .is_some_and(|m| matches!(m.layout, Layout::FullGame { .. }))
+        {
+            let request = std::mem::take(&mut self.store.request_price);
+            #[cfg(target_os = "android")]
+            let quote = android::price(el, request);
+            #[cfg(target_os = "ios")]
+            let quote = ios::price(request);
+            self.update_price(&quote);
+        };
     }
 }
 
@@ -176,6 +243,40 @@ mod tests {
         c.tier = 3;
         c.home();
         c
+    }
+    #[test]
+    fn quoting_is_not_a_purchase_and_keeps_restore_focused() {
+        let mut c = trial();
+        c.offer_game("front");
+        c.focus = 1;
+        c.update_price("HK$ 22.00");
+        assert_eq!(c.focus, 1);
+        assert_eq!(
+            c.menu.as_ref().unwrap().items[0].label,
+            "Unlock for HK$ 22.00"
+        );
+        c.update_price("2,99\u{a0}€");
+        assert_eq!(
+            c.menu.as_ref().unwrap().items[0].label,
+            "Unlock for 2,99 EUR"
+        );
+        for price in ["", "₹199", "£", "not a price", "USD 123456789012345678901"] {
+            c.update_price(price);
+            assert_eq!(
+                c.menu.as_ref().unwrap().items[0].label,
+                "View price and unlock"
+            );
+        }
+        assert!(!c.store.full && !c.store.busy && c.store.request_price);
+        assert_eq!(c.store.pending, 0);
+        c.store_result(2);
+        assert!(c
+            .menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .all(|i| i.action != "store:buy"));
     }
     #[test]
     fn trial_preserves_win_until_confirmed_entitlement() {

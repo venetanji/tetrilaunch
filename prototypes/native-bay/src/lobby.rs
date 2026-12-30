@@ -10,6 +10,9 @@ pub enum Layout {
     List,
     Front,
     Offer,
+    FullGame {
+        owned: bool,
+    },
     Tower(Hub),
     Puzzles(std::sync::Arc<[super::Bay]>),
     Workshop(Box<crate::progression::Workshop>),
