@@ -46,9 +46,10 @@ test('Pages builds from app emit the marketing artifact instead of the full game
 test('public pages link verified stores while keeping Android pending', () => {
   for (const page of ['index.html', 'about.html']) {
     const html = readFileSync(`${root}marketing/dist/${page}`, 'utf8');
-    assert.match(html, /<a\b[^>]*href="https:\/\/store\.steampowered\.com\/app\/5270760\/Tetrilaunch\/"[^>]*>[\s\S]*?Wishlist on Steam[\s\S]*?<\/a>/,
-      `${page}: Steam wishlist points at the verified product`);
-    assert.match(html, /<a\b[^>]*href="https:\/\/apps\.apple\.com\/hk\/app\/tetrilaunch\/id6807063851"[^>]*>[\s\S]*?App Store[\s\S]*?<\/a>/,
+    assert.doesNotMatch(html, /wishlist|upcoming PC/i);
+    assert.match(html, /<a\b[^>]*href="https:\/\/store\.steampowered\.com\/app\/5270760\/Tetrilaunch\/"[^>]*>[\s\S]*?Get on Steam[\s\S]*?<\/a>/,
+      `${page}: Steam purchase link points at the verified product`);
+    assert.match(html, /<a\b[^>]*href="https:\/\/apps\.apple\.com\/app\/tetrilaunch\/id6807063851"[^>]*>[\s\S]*?App Store[\s\S]*?<\/a>/,
       `${page}: App Store points at the verified app`);
     assert.match(html, /<div\b[^>]*aria-disabled="true"[^>]*>[\s\S]*?Android[\s\S]*?Public store listing pending[\s\S]*?<\/div>/,
       `${page}: Android remains an honest pending card`);
@@ -61,5 +62,13 @@ test('the website presents the same policy text as the native applications', () 
     const authoritative = policy('app/public');
     assert.ok(authoritative, `${path} has a policy body`);
     assert.equal(policy('marketing/dist'), authoritative, path);
+  }
+});
+test('mobile support and privacy reflect the new game while preserving removal instructions', () => {
+  for (const path of ['privacy.html', 'support.html']) {
+    const html = readFileSync(`${root}marketing/dist/${path}`, 'utf8');
+    assert.doesNotMatch(html, /leaderboard/i);
+    assert.match(html, /Delete Account/);
+    assert.match(html, /mailto:gio@shicheng.com.hk/);
   }
 });
