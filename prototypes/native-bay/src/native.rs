@@ -241,6 +241,7 @@ impl Native {
     pub fn new(_el: &ActiveEventLoop) -> std::io::Result<Self> {
         let practice = std::env::args().any(|s| s == "--practice");
         let song_run = std::env::args().any(|s| s == "--song-run");
+        #[cfg(any(feature = "steam", not(target_os = "android")))]
         let disposable = std::env::args().any(|s| disposable_flag(&s));
         #[cfg(feature = "steam")]
         let (steam, mut storage) = if disposable {

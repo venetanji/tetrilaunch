@@ -37,6 +37,7 @@ const STEP: f64 = 1. / 120.;
 const SEED: u64 = 140;
 
 // Decide before Steam can relaunch the executable or open account storage.
+#[cfg(any(test, feature = "steam", not(target_os = "android")))]
 fn disposable_flag(arg: &str) -> bool {
     matches!(
         arg,
